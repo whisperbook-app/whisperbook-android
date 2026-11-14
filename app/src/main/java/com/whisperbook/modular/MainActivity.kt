@@ -210,6 +210,12 @@ class MainActivity : ComponentActivity() {
         val player = controller ?: return
         if (playlist.length() == 0) return
         val currentBook = book ?: return
+        try {
+            composition.cancelChapterRequest(currentBook.getString("id"))
+        } catch (failure: Exception) {
+            message = failure.message ?: "Could not save the new listening request."
+            return
+        }
         val snapshot = composition.observe(currentBook.getString("id")).getJSONObject("snapshot")
         val (selected, positionMs) = ReaderLibrary.playbackStart(playlist, snapshot, index)
         val queueToken = UUID.randomUUID().toString()

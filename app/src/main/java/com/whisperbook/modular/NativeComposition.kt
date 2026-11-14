@@ -68,9 +68,18 @@ class NativeComposition(val context: Context) {
                     "This import attempt ended before it could activate a book. Retry the import."
                 }
             if (!book.has("opened_at")) book.put("opened_at", System.currentTimeMillis())
-            atomic(File(booksHome, "$id.json"), book.toString().toByteArray())
+            val saved = File(booksHome, "$id.json")
+            val previous = if (saved.exists()) JSONObject(saved.readText()) else null
+            val merged =
+                JSONObject(
+                    BookMetadata.merge(previous?.let { metadataRecord(it) }, metadataRecord(book))
+                )
+            atomic(saved, merged.toString().toByteArray())
             if (activate || current()?.optString("id") == id)
-                atomic(bookFile, book.toString().toByteArray())
+                atomic(bookFile, merged.toString().toByteArray())
+            // Rebase a long-running worker's local metadata onto the committed owner fields.
+            book.keys().asSequence().toList().forEach { book.remove(it) }
+            merged.keys().forEach { book.put(it, merged.get(it)) }
             if (importAttempt != null)
                 atomic(
                     File(home, "imports/$importAttempt/status.json"),
@@ -790,13 +799,98 @@ class NativeComposition(val context: Context) {
             )
         withLibraryLock {
             check(current()?.optString("id") == bookId) { "A different book is open." }
+            val previous = JSONObject(File(booksHome, "$bookId.json").readText())
             val fresh =
-                JSONObject(File(booksHome, "$bookId.json").readText())
-                    .put("requested_chapter_id", chapterId)
+                JSONObject(
+                    BookMetadata.request(
+                        metadataRecord(previous),
+                        chapterId,
+                        UUID.randomUUID().toString(),
+                    )
+                )
             atomic(File(booksHome, "$bookId.json"), fresh.toString().toByteArray())
             atomic(bookFile, fresh.toString().toByteArray())
         }
     }
+
+    /** Exact command journaling closes the Conductor-commit/metadata-clear crash window. */
+    fun consumeChapterRequest(
+        bookId: String,
+        chapterId: String,
+        token: String?,
+        logicalUtteranceId: String,
+    ): Boolean = withLibraryLock {
+        if (current()?.optString("id") != bookId) return@withLibraryLock false
+        val saved = File(booksHome, "$bookId.json")
+        var pending = metadataRecord(JSONObject(saved.readText()))
+        if (BookMetadata.consume(pending, chapterId, token) == null) return@withLibraryLock false
+        repeat(3) { attempt ->
+            val proposed =
+                if (pending["requested_chapter_command"] is Map<*, *>) emptyMap()
+                else
+                    mapOf(
+                        "command_id" to UUID.randomUUID().toString(),
+                        "book_id" to bookId,
+                        "expected_revision" to
+                            observe(bookId).getJSONObject("snapshot").getLong("revision"),
+                        "type" to "set_listening_position",
+                        "payload" to
+                            mapOf("logical_utterance_id" to logicalUtteranceId, "sample_frame" to 0),
+                    )
+            pending =
+                BookMetadata.journalConsumption(pending, chapterId, token, proposed)
+                    ?: return@withLibraryLock false
+            writeOwnedMetadata(bookId, JSONObject(pending))
+            val envelope = JSONObject(pending).getJSONObject("requested_chapter_command")
+            val receipt = conductor(JSONObject().put("action", "command").put("command", envelope))
+            if (receipt.optBoolean("accepted")) {
+                val consumed =
+                    BookMetadata.consume(pending, chapterId, token) ?: return@withLibraryLock false
+                writeOwnedMetadata(bookId, JSONObject(consumed))
+                return@withLibraryLock true
+            }
+            val error = receipt.optJSONObject("error")
+            val conflict =
+                error?.optString("code") == "revision_conflict" ||
+                    error?.optString("message")?.startsWith("revision_conflict:") == true
+            if (!conflict || attempt == 2)
+                throw IllegalStateException(
+                    error?.optString("message") ?: "The library rejected this chapter request."
+                )
+            // The old rejected receipt is durable: rotate ID/revision only after observing it.
+            pending =
+                BookMetadata.retireRejectedCommand(pending, envelope.getString("command_id"))
+                    ?: return@withLibraryLock false
+            writeOwnedMetadata(bookId, JSONObject(pending))
+        }
+        false
+    }
+
+    fun cancelChapterRequest(bookId: String): Boolean = withLibraryLock {
+        val saved = File(booksHome, "$bookId.json")
+        if (!saved.exists()) return@withLibraryLock false
+        val previous = metadataRecord(JSONObject(saved.readText()))
+        val cancelled = BookMetadata.cancelRequest(previous)
+        if (cancelled == previous) return@withLibraryLock false
+        writeOwnedMetadata(bookId, JSONObject(cancelled))
+        true
+    }
+
+    private fun writeOwnedMetadata(bookId: String, value: JSONObject) {
+        atomic(File(booksHome, "$bookId.json"), value.toString().toByteArray())
+        if (current()?.optString("id") == bookId) atomic(bookFile, value.toString().toByteArray())
+    }
+
+    private fun metadataRecord(value: JSONObject): Map<String, Any?> =
+        value.keys().asSequence().associateWith { key -> metadataValue(value.get(key)) }
+
+    private fun metadataValue(value: Any?): Any? =
+        when {
+            value == null || value === JSONObject.NULL -> null
+            value is JSONObject -> metadataRecord(value)
+            value is JSONArray -> (0 until value.length()).map { metadataValue(value.get(it)) }
+            else -> value
+        }
 
     /**
      * One neural chapter at a time; it does not mutate accepted voices, scripts or listening state.

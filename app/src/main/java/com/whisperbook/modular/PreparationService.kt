@@ -528,19 +528,21 @@ class PreparationService : Service() {
                         it.getString("chapter_id") == chapterId && it.optBoolean("included", true)
                     }
                     ?.let { target ->
-                        composition.command(
-                            book.getString("id"),
-                            "set_listening_position",
-                            JSONObject()
-                                .put(
-                                    "logical_utterance_id",
-                                    target.getString("logical_utterance_id"),
-                                )
-                                .put("sample_frame", 0),
-                        )
-                        book.remove("requested_chapter_id")
-                        snapshot =
-                            composition.observe(book.getString("id")).getJSONObject("snapshot")
+                        val consumed =
+                            composition.consumeChapterRequest(
+                                book.getString("id"),
+                                chapterId,
+                                book.optString("requested_chapter_token").takeIf {
+                                    it.isNotEmpty() && it != "null"
+                                },
+                                target.getString("logical_utterance_id"),
+                            )
+                        if (consumed) {
+                            book.remove("requested_chapter_id")
+                            book.remove("requested_chapter_token")
+                            snapshot =
+                                composition.observe(book.getString("id")).getJSONObject("snapshot")
+                        }
                     }
             }
         val effectiveScripts = snapshot.getJSONObject("script_refs")
@@ -571,6 +573,7 @@ class PreparationService : Service() {
         book
             .put("script_refs", effectiveScripts)
             .put("script", JSONObject().put("utterances", utterances))
+            .put("script_revision", snapshot.getLong("revision"))
             .put("voice", selected.name)
             .put(
                 "voices",

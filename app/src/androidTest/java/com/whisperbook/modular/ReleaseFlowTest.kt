@@ -422,6 +422,41 @@ class ReleaseFlowTest {
     }
 
     @Test
+    fun chapterPrioritySurvivesAnOlderWorkerMetadataWrite() = runBlocking {
+        foreground()
+        val packs = ModelPacks(context)
+        packs.select("voice", true)
+        packs.select("cast", false)
+        val host = NativeComposition(context)
+        val book =
+            host.importOnWorker(
+                "Concurrent chapter priority",
+                "Chapter 1\n\nThe garden was quiet.\n\nChapter 2\n\nThe sea was calm.\n\nChapter 3\n\nThe light returned."
+                    .toByteArray(),
+                "text/plain",
+                "en",
+            )
+        val staleWorkerBook = JSONObject(host.current()!!.toString())
+        val chapters = objects(book.getJSONObject("reading").getJSONArray("chapters"))
+        val requested = chapters.last().getString("chapter_id")
+        host.prioritizeChapter(book.getString("id"), requested)
+        assertEquals(requested, host.current()!!.getString("requested_chapter_id"))
+        host.persist(staleWorkerBook, activate = false)
+        assertEquals(
+            "A worker finishing older work must preserve the listener's newer Start here request",
+            requested,
+            host.current()!!.optString("requested_chapter_id"),
+        )
+        assertEquals(
+            requested,
+            NativeComposition(context)
+                .books()
+                .single { it.getString("id") == book.getString("id") }
+                .getString("requested_chapter_id"),
+        )
+    }
+
+    @Test
     fun isolatedImportDeathIsVisibleAndRetryPreservesPreviousBook() = runBlocking {
         foreground()
         val host = NativeComposition(context)

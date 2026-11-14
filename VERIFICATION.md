@@ -1,6 +1,23 @@
 # Verification — 2026-11-14
 
+## 1.0.1 chapter-priority fix — focused checks
+
+Version **1.0.1 / versionCode 7** fixes an older Voice/Cast worker snapshot overwriting a listener's newer **Start here** request. Book metadata writes now merge forward-only chapter results and artifact grants under the library lock, retain frozen inputs, derive pending chapters from committed plans, and rebase worker snapshots. Listener requests have unique tokens. Their exact complete Conductor command envelope, including expected revision, is saved before dispatch and replayed unchanged after a crash; a durable revision-conflict receipt is required before issuing a replacement command ID. Token consumption shares the library lock. New explicit seeks invalidate older requests, while asynchronous app queue clearing does not cancel a newer Start here request. Media commands use the actual media item's book identity. A stale worker cannot consume a renewed request or reintroduce a consumed one.
+
+Twenty-nine JVM tests pass, including eleven metadata regressions for stale writes, envelope replay, cancellation, token renewal/consumption, appended plans/grants, frozen assignments and library recency, plus three playback-intent tests. Main and instrumentation Kotlin compilation, Android Lint, pinned formatting and the whitespace check pass. The final focused command completed in 16 seconds; its raw console log is retained locally at `build/verification/1.0.1-focused-checks.log`, with JUnit XML under `app/build/test-results/testDebugUnitTest/`. The additional `PlaybackAcceptanceTest` and `ProgressiveAcceptanceTest` fixtures compile but have not been executed.
+
+The actual `chapterPrioritySurvivesAnOlderWorkerMetadataWrite` instrumentation regression failed on the archived 1.0.0 APK in 3.465 seconds before this fix. Its fixed app rerun is **deferred by the latest user instruction**. No 1.0.1 APK was assembled, installed or run for these focused checks. Unit/static success does not establish app acceptance; full progressive, UI and the new playback edge-case fixtures remain deferred.
+
+## Later bounded acceptance of archived 1.0.0
+
+Before the latest deferral, the exact archived 1.0.0 debug APK `c7ea69a7cf8f6550fa524f59e4701a58994bb263de6c521d6e2a1bd2f18f37e8` passed emulator-only pack activation (9.966 s), real English/French TTS plus Media3 exact-take heard checkpoints (118.775 s), and a full English/French Qwen Cast → Supertonic/Piper Voice → Media3 exact-take heard check (one test, 475.479 s). These are bounded functional checks, not general attribution accuracy, speech-quality or latency claims. The integration workspace retains the logs under `artifacts/acceptance-1.0.0/`.
+
+Those results apply to 1.0.0, not the unrun 1.0.1 metadata fix. Full progressive/UI acceptance remains deferred. Root force-stopped the app, confirmed no app/import/preparation processes, and stopped the task emulator after the latest instruction. No phone was used.
+
+
 ## 1.0.0 implementation candidate
+
+This subsection records the original creation-time checkpoint, before the later bounded emulator checks described above.
 
 Version **1.0.0 / versionCode 6** composes Document `48467ee`, Cast `8a02990`, Voice `936928d` and Conductor `dae2502` from the independently verified ARM64 bundle. Its manifest SHA-256 is `47ddae376b9581d55cd4f90763016937562652736cc3dd188791f03dc02f64b8`. The final APK retains all four processor libraries and three runtime libraries byte-for-byte from that bundle; all nine packaged ELF libraries have 16 KiB LOAD alignment, and APK zip alignment passes.
 

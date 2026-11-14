@@ -7,6 +7,7 @@ import androidx.media3.common.*
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import androidx.media3.session.SessionResult
 import kotlinx.coroutines.*
 import org.json.JSONObject
 
@@ -51,7 +52,39 @@ class PlaybackService : MediaSessionService() {
             true,
         )
         player.setHandleAudioBecomingNoisy(true)
-        session = MediaSession.Builder(this, player).build()
+        session =
+            MediaSession.Builder(this, player)
+                .setCallback(
+                    object : MediaSession.Callback {
+                        override fun onPlayerCommandRequest(
+                            session: MediaSession,
+                            controller: MediaSession.ControllerInfo,
+                            playerCommand: Int,
+                        ): Int {
+                            if (
+                                PlaybackIntentPolicy.supersedesChapterRequest(
+                                    playerCommand,
+                                    controller.packageName == this@PlaybackService.packageName,
+                                )
+                            ) {
+                                val bookId =
+                                    session.player.currentMediaItem
+                                        ?.mediaMetadata
+                                        ?.extras
+                                        ?.getString("book_id")
+                                        ?: composition.current()?.optString("id")
+                                if (
+                                    bookId != null &&
+                                        runCatching { composition.cancelChapterRequest(bookId) }
+                                            .isFailure
+                                )
+                                    return SessionResult.RESULT_ERROR_UNKNOWN
+                            }
+                            return SessionResult.RESULT_SUCCESS
+                        }
+                    }
+                )
+                .build()
         player.addListener(
             object : Player.Listener {
                 override fun onMediaItemTransition(item: MediaItem?, reason: Int) {

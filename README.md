@@ -1,6 +1,6 @@
 # Whisperbook Android
 
-Native Kotlin/Compose reader and platform composition host, version 1.0.0 candidate. The application source is MIT licensed; model and runtime notices remain separate. This repository owns Android import, model setup, processor composition, artifact resolution and Media3 playback. Document, Cast, Voice and Conductor implementations remain independent releases accessed through their C ABI. Full app acceptance is deferred by the owner; builds and focused tests do not establish end-to-end acceptance.
+Native Kotlin/Compose reader and platform composition host, version 1.0.1 candidate. The application source is MIT licensed; model and runtime notices remain separate. This repository owns Android import, model setup, processor composition, artifact resolution and Media3 playback. Document, Cast, Voice and Conductor implementations remain independent releases accessed through their C ABI. Full app acceptance is deferred by the owner; builds and focused tests do not establish end-to-end acceptance.
 
 ## Build
 
@@ -9,7 +9,7 @@ Native Kotlin/Compose reader and platform composition host, version 1.0.0 candid
 3. Run `./gradlew :app:assembleDebug :app:assembleDebugAndroidTest`. `scripts/build-android.sh` provides repository-local Gradle and Android homes for restricted workspaces.
 4. With a connected ARM64 Android device, run `./gradlew :app:connectedDebugAndroidTest` or install the debug APK. The debug package is **com.whisperbook.modular.debug**, distinct from the existing Whisperbook app.
 
-The Gradle wrapper is pinned to 8.13. Application version is 1.0.0 / versionCode 6; bump both before a commit that changes the app. No credentials or model weights are bundled. The APK includes pinned ARM64 sherpa-onnx 2.0.1 and separately named Piper 1.13.8 C APIs with their shared exact ONNX Runtime dependency; inference implementations stay in their independent processor releases.
+The Gradle wrapper is pinned to 8.13. Application version is 1.0.1 / versionCode 7; bump both before a commit that changes the app. No credentials or model weights are bundled. The APK includes pinned ARM64 sherpa-onnx 2.0.1 and separately named Piper 1.13.8 C APIs with their shared exact ONNX Runtime dependency; inference implementations stay in their independent processor releases.
 
 ## Runtime
 
@@ -29,7 +29,7 @@ Voice prepares engine text, synthesizes Supertonic or Piper WAV bytes at the pin
 
 Media3 playback consumes immutable adopted WAV artifacts independently of preparation. It handles audio focus, headset disconnection, media notifications and listening-position updates. The book and accepted state persist locally across app restarts. A killed preparation job is reported as interrupted and can be retried; no automatic model redownload occurs. System voices may differ by device; missing EN/FR offline voices produce an actionable error when that alternative is selected.
 
-The library reopens saved books with their accepted state, corrections and exact listening passage/sample position. Playback queues contain a contiguous run of accepted recordings from the requested position and stop at the first missing included passage. Media items bind their book identity before asynchronous checkpoints are dispatched. Each book keeps its original narration profile, library and initial voice assignment; global model choices apply to new books. Character voice suggestions remain editable and names beyond the listening position stay hidden until explicitly revealed.
+The library reopens saved books with their accepted state, corrections and exact listening passage/sample position. Playback queues contain a contiguous run of accepted recordings from the requested position and stop at the first missing included passage. Media items bind their book identity before asynchronous checkpoints are dispatched. Each book keeps its original narration profile, library and initial voice assignment; global model choices apply to new books. Background metadata writes preserve newer listener chapter requests and append stage results; a pending seek journals its exact Conductor command so crash recovery does not replay an already-accepted seek. New explicit playback seeks supersede older queued chapter requests. Character voice suggestions remain editable and names beyond the listening position stay hidden until explicitly revealed.
 
 **Contents and cleanup** selects narrated chapters and exposes preserved excluded text. Touch and hold a passage to edit its text, speaker or voice, skip/restore it, or request a fresh recording. Corrections use immutable original source anchors through the source map; unresolved or zero-effect changes remain visibly flagged. The correction history supports Undo. Chapter selections and corrections regenerate affected audio while preserving the sounding recording through its boundary.
 
