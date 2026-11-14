@@ -697,6 +697,7 @@ class PreparationService : Service() {
                     AudioScreening.requireAcceptable(
                         composition.objectFile(take.getJSONObject("audio")).readBytes(),
                         render.getString("engine_text"),
+                        AudioScreening.speedFactor(render.optJSONObject("settings")),
                     )
                     sourceRates.put(info.sampleRate)
                 } else {
@@ -716,7 +717,12 @@ class PreparationService : Service() {
                             synthesisJob?.isActive == false
                         }
                     val info = WavInfo.parse(bytes)
-                    AudioScreening.requireAcceptable(bytes, render.getString("engine_text"))
+                    AudioScreening.requireAcceptable(
+                        bytes,
+                        render.getString("engine_text"),
+                        null,
+                        AudioScreening.DurationRule.SYSTEM_SPEECH,
+                    )
                     currentCoroutineContext().ensureActive()
                     val audio = composition.put(bytes, "whisperbook.audio_bytes", "audio/wav")
                     all.add(audio)
