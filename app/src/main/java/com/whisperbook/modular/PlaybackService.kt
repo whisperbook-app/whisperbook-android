@@ -1,0 +1,288 @@
+package com.whisperbook.modular
+
+import android.content.Intent
+import android.os.Handler
+import android.os.Looper
+import androidx.media3.common.*
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.session.MediaSession
+import androidx.media3.session.MediaSessionService
+import kotlinx.coroutines.*
+import org.json.JSONObject
+
+/** Playback consumes only verified adopted audio independently of the preparation process. */
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+class PlaybackService : MediaSessionService() {
+    private var session: MediaSession? = null
+    private lateinit var composition: NativeComposition
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
+    private val handler = Handler(Looper.getMainLooper())
+    private val media = mutableMapOf<String, MediaItem>()
+    private var desiredPlaying = false
+    private var reportedPlaying: Boolean? = null
+    private var positionedId: String? = null
+    private val checkpoints = PlaybackCheckpointTracker { id, start, end ->
+        val item = media[id]
+        val take = item?.mediaMetadata?.extras?.getString("take")
+        if (take != null)
+            enqueue { host, book ->
+                host.command(
+                    book,
+                    "record_playback",
+                    JSONObject()
+                        .put("logical_utterance_id", id)
+                        .put("take", JSONObject(take))
+                        .put("start_frame", start)
+                        .put("end_frame", end),
+                )
+            }
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        composition = NativeComposition(this)
+        val player = ExoPlayer.Builder(this).build()
+        player.setAudioAttributes(
+            AudioAttributes.Builder()
+                .setUsage(C.USAGE_MEDIA)
+                .setContentType(C.AUDIO_CONTENT_TYPE_SPEECH)
+                .build(),
+            true,
+        )
+        player.setHandleAudioBecomingNoisy(true)
+        session = MediaSession.Builder(this, player).build()
+        player.addListener(
+            object : Player.Listener {
+                override fun onMediaItemTransition(item: MediaItem?, reason: Int) {
+                    item?.let {
+                        media[it.mediaId] = it
+                        position(it, player.currentPosition)
+                    }
+                    checkpoint()
+                }
+
+                override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                    desiredPlaying = playWhenReady
+                    if (BuildConfig.DEBUG)
+                        android.util.Log.d(
+                            "WhisperbookPlayback",
+                            "intent=$playWhenReady reason=$reason suppression=${player.playbackSuppressionReason} state=${player.playbackState}",
+                        )
+                    checkpoint()
+                }
+
+                override fun onPositionDiscontinuity(
+                    oldPosition: Player.PositionInfo,
+                    newPosition: Player.PositionInfo,
+                    reason: Int,
+                ) {
+                    val old = oldPosition.mediaItem
+                    val next = newPosition.mediaItem
+                    if (old != null && next != null) {
+                        media[old.mediaId] = old
+                        media[next.mediaId] = next
+                        val oldFrame =
+                            if (reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION)
+                                totalFrames(old)
+                            else frames(old, oldPosition.positionMs)
+                        checkpoints.discontinuity(
+                            old.mediaId,
+                            oldFrame,
+                            next.mediaId,
+                            frames(next, newPosition.positionMs),
+                            player.isPlaying,
+                        )
+                    }
+                    next?.let { position(it, newPosition.positionMs) }
+                    checkpoint()
+                }
+
+                override fun onIsPlayingChanged(playing: Boolean) {
+                    checkpoint()
+                }
+
+                override fun onPlaybackStateChanged(state: Int) {
+                    if (state == Player.STATE_ENDED)
+                        player.currentMediaItem?.let { item ->
+                            media[item.mediaId] = item
+                            checkpoints.finish(item.mediaId, totalFrames(item))
+                        }
+                    checkpoint()
+                }
+
+                override fun onPlayerError(error: PlaybackException) {
+                    checkpoint()
+                }
+            }
+        )
+        handler.post(ticker)
+    }
+
+    private val ticker =
+        object : Runnable {
+            override fun run() {
+                checkpoint()
+                syncQueue()
+                handler.postDelayed(this, 1000)
+            }
+        }
+
+    private fun frames(item: MediaItem, milliseconds: Long): Long {
+        val rate = item.mediaMetadata.extras?.getInt("sample_rate", 22050) ?: 22050
+        return (milliseconds.coerceAtLeast(0) * rate / 1000).coerceAtMost(totalFrames(item))
+    }
+
+    private fun totalFrames(item: MediaItem) =
+        item.mediaMetadata.extras?.getLong("sample_frames", Long.MAX_VALUE) ?: Long.MAX_VALUE
+
+    private fun enqueue(action: (NativeComposition, String) -> Unit) {
+        scope.launch {
+            runCatching { composition.current()?.getString("id")?.let { action(composition, it) } }
+        }
+    }
+
+    private fun checkpoint() {
+        val player = session?.player ?: return
+        val item = player.currentMediaItem ?: return
+        media[item.mediaId] = item
+        val frame = frames(item, player.currentPosition)
+        val playing = player.isPlaying
+        checkpoints.progress(item.mediaId, frame, playing)
+        if (reportedPlaying != desiredPlaying) {
+            reportedPlaying = desiredPlaying
+            val intent = desiredPlaying
+            enqueue { host, book ->
+                host.command(
+                    book,
+                    "set_playback",
+                    JSONObject().put("intent", if (intent) "playing" else "paused"),
+                )
+            }
+        }
+    }
+
+    private fun position(item: MediaItem, milliseconds: Long) {
+        positionedId = item.mediaId
+        val frame = frames(item, milliseconds)
+        val intent = desiredPlaying
+        enqueue { host, book ->
+            host.command(
+                book,
+                "set_listening_position",
+                JSONObject().put("logical_utterance_id", item.mediaId).put("sample_frame", frame),
+            )
+            host.command(
+                book,
+                "set_playback",
+                JSONObject().put("intent", if (intent) "playing" else "paused"),
+            )
+        }
+    }
+
+    private fun syncQueue() {
+        val player = session?.player ?: return
+        val current = player.currentMediaItem ?: return
+        val currentIndex = player.currentMediaItemIndex
+        val currentId = current.mediaId
+        scope.launch {
+            runCatching {
+                val book = composition.current() ?: return@runCatching
+                val snapshot = composition.observe(book.getString("id")).getJSONObject("snapshot")
+                val utterances = snapshot.getJSONArray("utterances")
+                val ordered = (0 until utterances.length()).map { utterances.getJSONObject(it) }
+                val index =
+                    ordered.indexOfFirst { it.getString("logical_utterance_id") == currentId }
+                if (index < 0) return@runCatching
+                val playlistFile = java.io.File(composition.home, "playlist.json")
+                if (!playlistFile.exists()) return@runCatching
+                val playlist = org.json.JSONArray(playlistFile.readText())
+                val entries =
+                    (0 until playlist.length())
+                        .map { playlist.getJSONObject(it) }
+                        .associateBy { it.getString("logical_id") }
+                val next = mutableListOf<MediaItem>()
+                for (utterance in ordered.drop(index + 1)) {
+                    if (!utterance.optBoolean("included", true)) continue
+                    val entry = entries[utterance.getString("logical_utterance_id")] ?: break
+                    val adopted = utterance.optJSONObject("adopted_take") ?: break
+                    if (
+                        adopted.getJSONObject("take").getString("sha256") !=
+                            entry.getJSONObject("take").getString("sha256")
+                    )
+                        break
+                    val item =
+                        MediaItem.Builder()
+                            .setMediaId(entry.getString("logical_id"))
+                            .setUri(
+                                android.net.Uri.fromFile(
+                                    composition.objectFile(entry.getJSONObject("audio"))
+                                )
+                            )
+                            .setMediaMetadata(
+                                MediaMetadata.Builder()
+                                    .setTitle(book.getString("name"))
+                                    .setArtist("Whisperbook")
+                                    .setExtras(
+                                        android.os.Bundle().apply {
+                                            putInt("sample_rate", entry.getInt("sample_rate"))
+                                            putLong("sample_frames", entry.getLong("sample_frames"))
+                                            putString(
+                                                "take",
+                                                entry.getJSONObject("take").toString(),
+                                            )
+                                        }
+                                    )
+                                    .build()
+                            )
+                            .build()
+                    next.add(item)
+                }
+                handler.post {
+                    if (
+                        player.currentMediaItem?.mediaId != currentId ||
+                            player.currentMediaItemIndex != currentIndex
+                    )
+                        return@post
+                    val existing =
+                        (currentIndex + 1 until player.mediaItemCount).map {
+                            player.getMediaItemAt(it).mediaId to
+                                player.getMediaItemAt(it).mediaMetadata.extras?.getString("take")
+                        }
+                    val proposed =
+                        next.map { it.mediaId to it.mediaMetadata.extras?.getString("take") }
+                    if (existing != proposed) {
+                        player.removeMediaItems(currentIndex + 1, player.mediaItemCount)
+                        player.addMediaItems(next)
+                    }
+                    if (
+                        player.playbackState == Player.STATE_ENDED &&
+                            desiredPlaying &&
+                            next.isNotEmpty()
+                    ) {
+                        player.seekTo(currentIndex + 1, 0)
+                        player.prepare()
+                        player.play()
+                    }
+                }
+            }
+        }
+    }
+
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo) = session
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        if (!desiredPlaying) stopSelf()
+    }
+
+    override fun onDestroy() {
+        handler.removeCallbacks(ticker)
+        checkpoint()
+        session?.let {
+            it.player.release()
+            it.release()
+        }
+        session = null
+        scope.launch { scope.cancel() }
+        super.onDestroy()
+    }
+}

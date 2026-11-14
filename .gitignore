@@ -1,0 +1,14 @@
+.gradle/
+.kotlin/
+**/build/
+local.properties
+.toolchain/
+app/src/main/jniLibs/**/*.so
+captures/
+*.iml
+.toolchain/
+**/.cxx/
+__pycache__/
+*.gguf
+*.onnx
+model-packs/

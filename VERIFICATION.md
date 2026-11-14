@@ -1,0 +1,64 @@
+# Verification — 2026-11-14
+
+The functional evidence below was captured at version 0.1.0 / versionCode 1, before the initial repository commits. The feature commit bumps the app to 0.1.1 / versionCode 2; its version-only build and lint checks are retained in `build/commit-0.1.1-build.txt`. The physical phone retains the previously validated 0.1.0 APK; this commit does not redeploy it.
+
+## Build and interface checks
+
+- Debug APK, instrumentation APK and Android Lint pass with JDK 17 / Gradle 8.13 / SDK 36 / NDK 27.1.12297006.
+- All Kotlin sources pass pinned ktfmt 0.54. Every processor ELF LOAD segment uses 16 KB alignment; APK `zipalign -c -P 16` passes.
+- Native libraries are independent ARM64 release candidates consumed only through C ABI. Development source crossbuilds use `--locked`; the manifest installer verifies pinned release artifacts without sibling source dependencies.
+- Public source path/credential-pattern scan passed. Toolchains, native binaries, generated artifacts, caches and captures remain ignored outputs.
+
+## Physical device evidence
+
+- Installed only `com.whisperbook.modular.debug`; the existing Whisperbook app and data were not modified.
+- Five final nonforeground device checks passed: French/emoji JNI fidelity, explicit transitive grant rejection, pause/seek checkpoint behavior, real installed offline English speech WAV production and public observation export.
+- A controlled two-chapter end-to-end test passed in 12.28 seconds: Document/Cast → Conductor → Voice preparation → isolated Android speech worker → four actual WAV takes with timing → adopted playlist → Media3 playback → four exact-take `heard_complete` checkpoints. An earlier run was interrupted before completion; the controlled rerun passed.
+- Contract validation subsequently found the Android manual audio producer used the wrong raw audio schema ID. The producer now writes `whisperbook.audio_bytes`. A fresh background-only conformance test passed in 2.798 seconds and generated four real adopted WAV takes across two chapters. This fresh fixture was deliberately not played, preserving the phone's current foreground activity.
+- That earlier export contained 36 verified referenced artifacts. The final French export under `build/verification/` contains six takes and 46 referenced artifacts, as recorded below.
+- Companion client owner verified four device tests against a real synthetic pinned HTTPS server: exact profile enforcement, encrypted credential reload, wrong-pin rejection, capture/extract/prepare/cast execution and capture resume. Per-import routing additionally binds the expected destination against the same immutable connection used for network operations.
+
+## UI and limits
+
+Root inspected the final reader, active sentence highlighting, voice selector and per-import companion controls on a read-only Android emulator. The final screenshots are retained in the integration workspace's `artifacts/android-ui/`. Changing the narrator to the French (France) voice regenerated all six takes and returned all six passages to ready. Physical-phone screenshots were not accepted because the phone's existing foreground activity repeatedly resumed; no other app was stopped to obtain a capture. Reader, voices, URL import and per-import companion configuration are real Compose controls. Missing offline voices and unsupported input remain explicit errors.
+
+Actual device speech evidence uses an installed Android system voice. No ONNX/model-pack execution or human speech-quality verdict is claimed. Timing is coarse utterance-boundary timing with no forced alignment. Device pipeline fixtures use authored plaintext; binary extraction is covered by the independent Document implementation's tests. SAF binary chooser and public-page URL import were not exercised end to end on the physical device.
+
+The last device preparation worker finished and was not left synthesizing. Agent-owned companion test servers were stopped. The root-owned UI emulator was stopped without saving a snapshot. The final APK was installed without opening the activity, and the installed APK hash was independently matched to the release record.
+
+## Final sample-rate and scheduling regressions
+
+- The emulator's actual French reader exposed a global profile-rate mutation that invalidated earlier takes when later system WAVs used another rate. The adapter now pins its output rate once, normalizes complete PCM with the versioned `pcm16-sinc-hann64-v1` adapter, and never changes the profile in response to one take. No audio is published before transformation completes.
+- The pre-fix French regression failed on multiple profile updates. After the fix and Cast's quote-closer correction, the exact authored French sample has six meaningful passages: all six remain adopted and ready, with one profile event. A final rerun passed in 1.788 seconds.
+- Signal tests verify 22.05→24 kHz duration/energy preservation, 48→24 kHz suppression of an 18 kHz above-Nyquist test tone, and unchanged samples when rates match. These are DSP checks, not speech-quality claims.
+- A dedicated worker regression confirms deferred current audio stays `preparing` rather than reporting whole-book readiness, then refreshes desired work and adopts its replacement after a listening boundary change. It passed in 1.496 seconds.
+- Normalized actual Media3 playback of four takes across two chapters passed with all exact-take heard checkpoints in 9.428 seconds on the emulator.
+- Final French conformance export contains the public observation, an artifact manifest and exactly 46 referenced objects. Root independently validated all applicable schemas, canonical JSON bytes, hashes and lengths; all six takes use the pinned 24 kHz profile and remain contiguously ready. This conformance fixture was deliberately unplayed; playback is covered by the separate checks above.
+
+
+## Neural integration — 2026-11-14
+
+The pinned Supertonic 3 int8 pack and Qwen3 4B Instruct 2507 Q4_K_M pack are real local inference inputs, installed through the same exact-byte verification used by the Models import screen. Source assets include manifests only. The official sherpa-onnx 2.0.1 Android C API and ONNX Runtime dependency bytes retain their pinned SHA-256 inside the APK; all six packaged native libraries have 16 KB ELF LOAD alignment. Native processors remain independent C ABI releases; the Android bridge retains library handles for each worker's lifetime.
+
+An ARM64 Android API 37 emulator reports a 16,384-byte page size. With both Wi-Fi and mobile data disabled and `ConnectivityManager.activeNetwork == null`, `NeuralIntegrationTest#offlineNeuralCastAndVoiceEnglishAndFrench` passed in 56.227 seconds: local Cast prepared EN/FR dialogue, local Supertonic produced actual WAVs, Conductor adopted every take, and each output was 44,100 Hz. `neuralVoiceEnglishAndFrenchProducesAdoptedWav` independently passed in 9.949 seconds. These are functional runs, not stable latency benchmarks or voice-quality judgments. The Cast assertions establish executed inference and DTO/adoption compatibility; they do not establish general speaker-attribution accuracy.
+
+A physical Nothing Phone (3) silent probe passed the EN/FR Cast+Voice chain in 100.301 seconds instrumentation time (103.092 seconds including sampled host orchestration). No Activity was launched and no audio was played. The phone had no resumed Activity before and after this probe. One-second sampled peak PSS was 2,908,461 KiB for `:import`, 369,848 KiB for `:preparation`, and 176,982 KiB for the reader process; sampling may miss shorter peaks. Existing current-book, playlist and preparation files were restored byte-for-byte afterward. Model packs remain installed; temporary staging was removed. This initial physical run predates the final Cast candidate-classification refinement.
+
+The visible Models download control also resumed a deliberately partial `tts.json` at byte 4096: the pinned HTTPS source returned HTTP 206 and the completed exact SHA-256 passed before the pack became ready. The imported pack path and this download path do not set readiness without verification. The setup UI uses worker liveness during hashing/import, displays missing packs explicitly, and labels character understanding Experimental with editable speaker proposals.
+
+Local import and speech have separate `:import` and `:preparation` processes, independent watchdogs (660/120 seconds), interruption errors, and model release on service stop. Accepted playback remains independent. Cast's own cooperative bounds are 600 seconds per invocation and 120 seconds per utterance. A process death during import is detected after a five-second startup grace. These are bounded stages, not a streaming or interruptible-native-graph claim.
+
+Artifacts and logs are kept locally under the dated Codex `whisperbook-neural-android` evidence folder and ignored build outputs. The APK remains version 0.1.0 (1); the repository is on initial `main` with no commits or pushes. Source attribution quality review is separate from device execution and is still required before claiming broad accuracy.
+
+
+### Final v2 package and focused checks
+
+The v2 candidate-classification profile passed the offline EN/FR emulator chain plus actual Cast-local/Document-companion routing check in 73.196 seconds (two tests). The silent physical v2 EN/FR chain passed in 154.000 seconds instrumentation time (156.493 seconds sampled orchestration); sampled peak PSS was 2,914,050 KiB for import, 407,635 KiB for speech preparation, and 182,334 KiB for the reader. Original reader files were again restored exactly and staging removed. The exact v2 probe APK SHA-256 is `2a3ce376d4ef5ce9f775c4956bf40342f91d5e0d44c338b35c7e698c5d83f317`.
+
+The final APK includes the final Cast typed-error/citation-abstention robustness changes and the explicit experimental opt-in policy. After rebuilding it, focused emulator checks passed three tests in 5.635 seconds: a missing selected model returns a normative typed unavailable error without a completed rule fallback; installing Cast does not enable it, while an explicit selection survives verification; selected neural Cast remains local despite an unpaired companion target. The original eight document/grant/checkpoint/PCM/conductor/companion-boundary regression checks also passed. Kotlin formatting, app/test builds and lint passed (existing warnings remain), the native installer rejects tampered dependencies before any mutation, and all six final native libraries retain 16 KB alignment.
+
+Neural Voice defaults on. Experimental neural Cast defaults off when no selection exists; its model download/import does not enable it. A paired import sends Document work to the companion and keeps an explicitly selected neural Cast on-device. A structural Cast profile may be sent to the companion only when that baseline was explicitly selected. CompanionClient remains unchanged. The worker return path waits for the import process to exit before Voice starts.
+
+The existing Reading voices control was exercised with Narrator → Supertonic F2; all four previously default-assigned passages were regenerated and their actual render requests use preset `1`. This fixture had no frozen per-character voice override, so all four default assignments changed together. Voice quality was not scored.
+
+Final APK SHA-256: `2e1c672495035d49435771d1ad525eca2c8417fc75d53e83dd67f53b76c7df06` (40,316,069 bytes), verified equal to the silently installed phone package. The full physical matrix above uses the separate probe APK; it was not repeated for the final wire-error/citation policy and default-selection changes. Both verified packs remain installed, reader/playback state is restored, no inference worker remains running on the phone, and no Activity or playback was started by physical probes. Only generated engine staging symlinks were removed after workers stopped; weight objects remain intact. Branch is initial main, with no commit or push.

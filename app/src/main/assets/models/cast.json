@@ -1,0 +1,23 @@
+{
+  "pack_id": "qwen3-4b-instruct-q4-2026-11-14",
+  "profile_id": "neural-qwen3-4b-instruct-q4-v2",
+  "module": "cast",
+  "title": "Character understanding",
+  "description": "Qwen3 4B Instruct \u00b7 English and French \u00b7 offline speaker proposals",
+  "license": "Apache-2.0",
+  "license_url": "https://huggingface.co/Qwen/Qwen3-4B-Instruct-2507/blob/main/LICENSE",
+  "settings": {},
+  "files": [
+    {
+      "filename": "Qwen_Qwen3-4B-Instruct-2507-Q4_K_M.gguf",
+      "url": "https://huggingface.co/bartowski/Qwen_Qwen3-4B-Instruct-2507-GGUF/resolve/ae44f08e1392f39c0e474af10c3ff8355c8b6688/Qwen_Qwen3-4B-Instruct-2507-Q4_K_M.gguf",
+      "artifact": {
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "2fde00ce69dd4899c70d020845e2638353015bba0fdf161b3eb965f2bca4464e",
+        "media_type": "application/vnd.gguf",
+        "byte_length": 2497280736
+      }
+    }
+  ]
+}

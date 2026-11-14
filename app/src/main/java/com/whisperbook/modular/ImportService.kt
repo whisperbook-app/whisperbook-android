@@ -1,0 +1,221 @@
+package com.whisperbook.modular
+
+import android.app.*
+import android.content.Intent
+import android.os.Process
+import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
+import java.io.File
+import java.util.UUID
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.*
+import org.json.JSONObject
+
+/** A blocked native graph can be terminated without stopping the reader or playback. */
+object NativeDeadline {
+    private val clock =
+        Executors.newSingleThreadScheduledExecutor { task ->
+            Thread(task, "native-deadline").apply { isDaemon = true }
+        }
+
+    fun <T> run(host: NativeComposition, module: String, block: () -> T): T {
+        val worker =
+            when (host.context) {
+                is ImportService -> "import"
+                is PreparationService -> "preparation"
+                else -> null
+            }
+        if (worker == null) return block()
+        val seconds = if (module == "cast") 660L else 120L
+        val deadline =
+            clock.schedule(
+                {
+                    val message =
+                        "$module preparation exceeded $seconds seconds. The isolated worker stopped; accepted passages are saved. Try a shorter passage."
+                    if (worker == "preparation")
+                        NativeComposition.atomic(
+                            File(host.home, "preparation.json"),
+                            JSONObject()
+                                .put("state", "error")
+                                .put("message", message)
+                                .put("updated_at", System.currentTimeMillis())
+                                .toString()
+                                .toByteArray(),
+                        )
+                    else {
+                        val active = File(host.home, "active-import.json")
+                        runCatching {
+                            val state = JSONObject(active.readText())
+                            NativeComposition.atomic(
+                                File(host.home, "imports/${state.getString("id")}/status.json"),
+                                JSONObject()
+                                    .put("state", "error")
+                                    .put("message", message)
+                                    .toString()
+                                    .toByteArray(),
+                            )
+                        }
+                    }
+                    (host.context as Service).stopSelf()
+                    Process.killProcess(Process.myPid())
+                },
+                seconds,
+                TimeUnit.SECONDS,
+            )
+        try {
+            return block()
+        } finally {
+            deadline.cancel(false)
+        }
+    }
+}
+
+suspend fun NativeComposition.importOnWorker(
+    name: String,
+    bytes: ByteArray,
+    mediaType: String,
+    language: String,
+    offload: OffloadTarget? = null,
+): JSONObject {
+    val id = UUID.randomUUID().toString()
+    val directory = File(home, "imports/$id").apply { mkdirs() }
+    NativeComposition.atomic(File(directory, "source"), bytes)
+    NativeComposition.atomic(
+        File(directory, "request.json"),
+        JSONObject()
+            .put("name", name)
+            .put("media_type", mediaType)
+            .put("language", language)
+            .put("offload", offload?.json() ?: JSONObject.NULL)
+            .toString()
+            .toByteArray(),
+    )
+    ContextCompat.startForegroundService(
+        context,
+        Intent(context, ImportService::class.java).putExtra("id", id),
+    )
+    val started = System.currentTimeMillis()
+    try {
+        return withTimeout(30 * 60_000L) {
+            while (true) {
+                val status =
+                    runCatching { JSONObject(File(directory, "status.json").readText()) }
+                        .getOrDefault(JSONObject())
+                if (status.optString("state") == "error") error(status.optString("message"))
+                if (status.optString("state") == "ready") {
+                    context.stopService(Intent(context, ImportService::class.java))
+                    // Release Cast's mmap and repacked weights before a Voice worker can start.
+                    withTimeout(5000) {
+                        while (
+                            context
+                                .getSystemService(android.app.ActivityManager::class.java)
+                                .runningAppProcesses
+                                .orEmpty()
+                                .any { it.processName == "${context.packageName}:import" }
+                        ) delay(25)
+                    }
+                    return@withTimeout current() ?: error("The prepared book could not be opened.")
+                }
+                if (System.currentTimeMillis() - started > 5000) {
+                    val alive =
+                        context
+                            .getSystemService(android.app.ActivityManager::class.java)
+                            .runningAppProcesses
+                            .orEmpty()
+                            .any { it.processName == "${context.packageName}:import" }
+                    check(alive) {
+                        "Book preparation was interrupted. Import again to resume from verified local artifacts."
+                    }
+                }
+                delay(250)
+            }
+            @Suppress("UNREACHABLE_CODE") error("Import stopped")
+        }
+    } finally {
+        context.stopService(Intent(context, ImportService::class.java))
+    }
+}
+
+class ImportService : Service() {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var directory: File? = null
+    private var completed = false
+
+    override fun onBind(intent: Intent?) = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (directory != null) return START_NOT_STICKY
+        val id = intent?.getStringExtra("id") ?: return START_NOT_STICKY
+        if (!id.matches(Regex("[a-f0-9-]{36}"))) return START_NOT_STICKY
+        val host = NativeComposition(this)
+        directory = File(host.home, "imports/$id")
+        getSystemService(NotificationManager::class.java)
+            .createNotificationChannel(
+                NotificationChannel("import", "Book import", NotificationManager.IMPORTANCE_LOW)
+            )
+        startForeground(
+            12,
+            NotificationCompat.Builder(this, "import")
+                .setSmallIcon(android.R.drawable.stat_notify_sync)
+                .setContentTitle("Understanding your book")
+                .setContentText("Text and character preparation runs in its own worker.")
+                .setOngoing(true)
+                .build(),
+        )
+        NativeComposition.atomic(
+            File(host.home, "active-import.json"),
+            JSONObject().put("id", id).toString().toByteArray(),
+        )
+        scope.launch {
+            try {
+                val request = JSONObject(File(directory, "request.json").readText())
+                val remote =
+                    request.optJSONObject("offload")?.let {
+                        OffloadTarget(
+                            it.getString("endpoint"),
+                            it.getString("certificate_sha256"),
+                            it.getString("client_id"),
+                            it.getString("remote_book_id"),
+                        )
+                    }
+                host.importDocument(
+                    request.getString("name"),
+                    File(directory, "source").readBytes(),
+                    request.getString("media_type"),
+                    request.getString("language"),
+                    remote,
+                )
+                report("ready", "Book ready")
+            } catch (e: Exception) {
+                report("error", e.message ?: "Book preparation stopped.")
+            } finally {
+                completed = true
+                File(directory, "source").delete()
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
+            }
+        }
+        return START_NOT_STICKY
+    }
+
+    private fun report(state: String, message: String) {
+        directory?.let {
+            NativeComposition.atomic(
+                File(it, "status.json"),
+                JSONObject().put("state", state).put("message", message).toString().toByteArray(),
+            )
+        }
+    }
+
+    override fun onDestroy() {
+        scope.cancel()
+        if (!completed)
+            report(
+                "error",
+                "Book preparation was interrupted. Import again to resume from verified local artifacts.",
+            )
+        super.onDestroy()
+        Process.killProcess(Process.myPid())
+    }
+}
