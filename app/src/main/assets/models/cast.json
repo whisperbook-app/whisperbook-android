@@ -1,6 +1,6 @@
 {
   "pack_id": "qwen3-4b-instruct-q4-2026-11-14",
-  "profile_id": "neural-qwen3-4b-instruct-q4-v2",
+  "profile_id": "neural-qwen3-4b-instruct-q4-v3",
   "module": "cast",
   "title": "Character understanding",
   "description": "Qwen3 4B Instruct \u00b7 English and French \u00b7 offline speaker proposals",

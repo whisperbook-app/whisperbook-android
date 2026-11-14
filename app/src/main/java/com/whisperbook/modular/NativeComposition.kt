@@ -26,8 +26,246 @@ class NativeComposition(val context: Context) {
 
     fun current(): JSONObject? = if (bookFile.exists()) JSONObject(bookFile.readText()) else null
 
-    fun persist(book: JSONObject) {
-        atomic(bookFile, book.toString().toByteArray())
+    private val booksHome
+        get() = File(home, "books").apply { mkdirs() }
+
+    fun books(includeArchived: Boolean = false): List<JSONObject> {
+        current()?.let { book ->
+            val saved = File(booksHome, "${book.getString("id")}.json")
+            if (!saved.exists()) atomic(saved, book.toString().toByteArray())
+        }
+        return booksHome
+            .listFiles()
+            .orEmpty()
+            .filter { it.extension == "json" }
+            .mapNotNull { runCatching { JSONObject(it.readText()) }.getOrNull() }
+            .map { it.put("archived", File(booksHome, "${it.getString("id")}.archived").exists()) }
+            .filter { includeArchived || !it.optBoolean("archived") }
+            .sortedByDescending { it.optLong("opened_at") }
+    }
+
+    fun openBook(id: String): JSONObject {
+        require(id.matches(Regex("[A-Za-z0-9_-]+")))
+        val book =
+            JSONObject(File(booksHome, "$id.json").readText())
+                .put("opened_at", System.currentTimeMillis())
+        persist(book)
+        File(home, "playlist.json").delete()
+        File(home, "preparation.json").delete()
+        return book
+    }
+
+    fun persist(book: JSONObject, activate: Boolean = true, importAttempt: String? = null) =
+        withLibraryLock {
+            val id = book.getString("id")
+            require(id.matches(Regex("[A-Za-z0-9_-]+")))
+            if (File(booksHome, "$id.archived").exists()) return@withLibraryLock
+            if (importAttempt != null)
+                check(importAttemptActive(importAttempt)) {
+                    "This import attempt ended before it could activate a book. Retry the import."
+                }
+            if (!book.has("opened_at")) book.put("opened_at", System.currentTimeMillis())
+            atomic(File(booksHome, "$id.json"), book.toString().toByteArray())
+            if (activate || current()?.optString("id") == id)
+                atomic(bookFile, book.toString().toByteArray())
+            if (importAttempt != null)
+                atomic(
+                    File(home, "imports/$importAttempt/status.json"),
+                    JSONObject()
+                        .put("state", "ready")
+                        .put("message", "Book ready")
+                        .put("book_id", id)
+                        .toString()
+                        .toByteArray(),
+                )
+        }
+
+    fun beginImportAttempt(id: String) = withLibraryLock {
+        require(id.matches(Regex("[a-f0-9-]{36}")))
+        atomic(
+            File(home, "requested-import.json"),
+            JSONObject().put("id", id).toString().toByteArray(),
+        )
+        atomic(
+            File(home, "imports/$id/status.json"),
+            JSONObject().put("state", "queued").toString().toByteArray(),
+        )
+    }
+
+    fun importAttemptActive(id: String): Boolean =
+        !File(home, "imports/$id/terminal").exists() &&
+            runCatching {
+                    JSONObject(File(home, "requested-import.json").readText()).optString("id") == id
+                }
+                .getOrDefault(false)
+
+    fun markImportStarted(id: String) = withLibraryLock {
+        check(importAttemptActive(id)) { "This import request has ended." }
+        atomic(
+            File(home, "active-import.json"),
+            JSONObject()
+                .put("id", id)
+                .put("pid", android.os.Process.myPid())
+                .toString()
+                .toByteArray(),
+        )
+    }
+
+    fun terminateImportAttempt(id: String): Boolean = withLibraryLock {
+        val active = importAttemptActive(id)
+        atomic(File(home, "imports/$id/terminal"), byteArrayOf())
+        atomic(
+            File(home, "imports/$id/status.json"),
+            JSONObject()
+                .put("state", "error")
+                .put(
+                    "message",
+                    "Book preparation was interrupted. Import again to resume from verified local artifacts.",
+                )
+                .toString()
+                .toByteArray(),
+        )
+        active
+    }
+
+    fun archiveBook(id: String) = withLibraryLock {
+        require(id.matches(Regex("[A-Za-z0-9_-]+")))
+        atomic(File(booksHome, "$id.archived"), byteArrayOf())
+        if (current()?.optString("id") == id) {
+            bookFile.delete()
+            File(home, "playlist.json").delete()
+            File(home, "preparation.json").delete()
+        }
+    }
+
+    private fun <T> withLibraryLock(action: () -> T): T =
+        synchronized(libraryLock) {
+            java.io.RandomAccessFile(File(home, "library.lock"), "rw").use { file ->
+                file.channel.lock().use { action() }
+            }
+        }
+
+    fun restoreBook(id: String) {
+        require(id.matches(Regex("[A-Za-z0-9_-]+")))
+        File(booksHome, "$id.archived").delete()
+    }
+
+    fun storageBytes(): Long = home.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+
+    fun requireStorage(bytesToWrite: Long = 0) {
+        check(
+            home.usableSpace >= STORAGE_RESERVE &&
+                bytesToWrite.coerceAtLeast(0) <= home.usableSpace - STORAGE_RESERVE
+        ) {
+            "Device storage is low. Free space in Android settings, then retry. Existing books and recordings remain saved."
+        }
+    }
+
+    /** Explicit listener acceptance of one source-evidenced proposal; never merges by name. */
+    fun acceptCharacterProposal(bookId: String, candidateId: String): String {
+        val book =
+            books(includeArchived = true).firstOrNull { it.getString("id") == bookId }
+                ?: error("This saved book is unavailable.")
+        val originalRef = book.getJSONObject("candidates")
+        val original = artifact(originalRef)
+        val candidate =
+            ReaderLibrary.objects(original.getJSONArray("candidates")).firstOrNull {
+                it.getString("candidate_id") == candidateId
+            } ?: error("This character proposal is unavailable.")
+        repeat(3) { attempt ->
+            val snapshot = observe(bookId).getJSONObject("snapshot")
+            snapshot
+                .getJSONObject("candidate_bindings")
+                .optString(candidateId)
+                .takeIf { it.isNotEmpty() }
+                ?.let {
+                    return it
+                }
+            val accepted =
+                if (snapshot.optLong("cast_revision") > 0)
+                    putJson(snapshot.getJSONObject("cast_snapshot"))
+                else null
+            val grants =
+                (closure(originalRef) + (accepted?.let { closure(it) } ?: emptyList()))
+                    .distinctBy { it.getString("sha256") }
+                    .toMutableList()
+            val proposal =
+                invoke(
+                        "cast",
+                        "cast.reconcile",
+                        JSONObject()
+                            .put("mention_sets", original.getJSONArray("mention_sets"))
+                            .apply { accepted?.let { put("accepted_cast", it) } },
+                        grants,
+                        pinnedProfile = baselineProfile("cast", JSONObject()),
+                    )
+                    .first { it.getString("schema_id") == "whisperbook.cast_candidates" }
+            grants.addAll(closure(proposal))
+            val reconciled =
+                ReaderLibrary.objects(artifact(proposal).getJSONArray("candidates")).firstOrNull {
+                    it.getString("candidate_id") == candidateId ||
+                        canonical(it.getJSONArray("evidence")) ==
+                            canonical(candidate.getJSONArray("evidence"))
+                }
+                    ?: error(
+                        "The character proposal changed. Reopen the passage before accepting it."
+                    )
+            command(
+                bookId,
+                "accept_artifacts",
+                JSONObject()
+                    .put("artifacts", JSONArray().put(proposal))
+                    .put("input_artifacts", JSONArray(grants)),
+            )
+            val fresh = observe(bookId).getJSONObject("snapshot")
+            val logicalId = "character-$candidateId"
+            try {
+                command(
+                    bookId,
+                    "accept_cast",
+                    JSONObject()
+                        .put("proposal", proposal)
+                        .put("base_revision", fresh.getLong("revision"))
+                        .put(
+                            "characters",
+                            JSONArray()
+                                .put(
+                                    JSONObject()
+                                        .put("candidate_id", reconciled.getString("candidate_id"))
+                                        .put("logical_character_id", logicalId)
+                                        .put("aliases", candidate.getJSONArray("labels"))
+                                ),
+                        ),
+                )
+                val assignmentRef =
+                    book.optJSONObject("voice_assignment")
+                        ?: run {
+                            val scripts = fresh.getJSONObject("script_refs")
+                            scripts.keys().asSequence().firstOrNull()?.let {
+                                artifact(scripts.getJSONObject(it))
+                                    .optJSONObject("voice_assignment")
+                            }
+                        }
+                val suggestedVoice =
+                    assignmentRef?.let { ref ->
+                        ReaderLibrary.objects(artifact(ref).optJSONArray("assignments"))
+                            .firstOrNull { it.optString("candidate_id") == candidateId }
+                            ?.optString("voice_id")
+                    }
+                if (!suggestedVoice.isNullOrEmpty())
+                    command(
+                        bookId,
+                        "set_voice",
+                        JSONObject()
+                            .put("logical_character_id", logicalId)
+                            .put("voice_id", suggestedVoice),
+                    )
+                return logicalId
+            } catch (failure: IllegalStateException) {
+                if (attempt == 2) throw failure
+            }
+        }
+        error("The cast changed while accepting this proposal. Try again.")
     }
 
     fun artifact(ref: JSONObject): JSONObject = JSONObject(objectFile(ref).readText())
@@ -95,11 +333,26 @@ class NativeComposition(val context: Context) {
         settings: JSONObject = JSONObject(),
         offload: OffloadTarget? = null,
         localScope: String? = null,
+        pinnedProfile: JSONObject? = null,
     ): List<JSONObject> {
         // A companion choice never replaces a selected local neural profile.
-        val target = if (module == "cast" && ModelPacks(context).selected("cast")) null else offload
+        val target =
+            if (
+                module == "cast" &&
+                    (pinnedProfile?.optString("profile_id")?.let { it != "default" }
+                        ?: ModelPacks(context).selected("cast"))
+            )
+                null
+            else offload
         val executionProfile =
-            if (target == null) profile(module, settings) else baselineProfile(module, settings)
+            if (pinnedProfile != null)
+                JSONObject(pinnedProfile.toString()).apply {
+                    val merged = JSONObject(getJSONObject("settings").toString())
+                    settings.keys().forEach { merged.put(it, settings.get(it)) }
+                    put("settings", merged)
+                }
+            else if (target == null) profile(module, settings)
+            else baselineProfile(module, settings)
         val granted =
             (inputs +
                     (executionProfile.getJSONArray("model_assets").let { array ->
@@ -177,11 +430,29 @@ class NativeComposition(val context: Context) {
         val completed =
             events.lastOrNull { it.optString("type") == "completed" }
                 ?: error("Processor did not complete")
+        if (module == "voice" && operation == "voice.synthesize") {
+            val observations =
+                completed.getJSONObject("result").optJSONArray("quality_observations")
+            val flagged =
+                ReaderLibrary.objects(observations).firstOrNull {
+                    it.optString("code") in
+                        setOf(
+                            "mostly_silent_audio",
+                            "near_full_scale_audio",
+                            "implausible_duration",
+                        )
+                }
+            check(flagged == null) { "audio_quality: ${flagged?.optString("message")}" }
+        }
         val refs = completed.getJSONObject("result").getJSONArray("output_refs")
         return (0 until refs.length()).map { refs.getJSONObject(it) }
     }
 
     fun command(bookId: String, kind: String, payload: JSONObject = JSONObject()): JSONObject {
+        when (kind) {
+            "set_chapter_selection" -> requireFeature("conductor.chapter_selection.v1")
+            "undo_correction" -> requireFeature("conductor.undo_correction.v1")
+        }
         repeat(3) { attempt ->
             val revision =
                 if (kind == "open_book") 0
@@ -218,8 +489,33 @@ class NativeComposition(val context: Context) {
 
     fun observe(bookId: String, cursor: Long = 0): JSONObject =
         conductor(
-            JSONObject().put("action", "observe").put("book_id", bookId).put("cursor", cursor)
-        )
+                JSONObject().put("action", "observe").put("book_id", bookId).put("cursor", cursor)
+            )
+            .also {
+                val version = it.getJSONObject("snapshot").optInt("schema_version", 1)
+                check(version in 1..2) { "This library snapshot requires a newer app." }
+                if (version == 2) requireFeature("conductor.snapshot.v2")
+            }
+
+    private var conductorFeatures: Set<String>? = null
+
+    private fun requireFeature(feature: String) {
+        if (conductorFeatures == null) {
+            val capabilities = conductor(JSONObject().put("action", "describe"))
+            val operations = capabilities.getJSONArray("operations")
+            conductorFeatures =
+                (0 until operations.length())
+                    .flatMap { i ->
+                        val values =
+                            operations.getJSONObject(i).optJSONArray("features") ?: JSONArray()
+                        (0 until values.length()).map { values.getString(it) }
+                    }
+                    .toSet()
+        }
+        check(feature in conductorFeatures.orEmpty()) {
+            "The installed library does not support this action. Update the app."
+        }
+    }
 
     private fun conductor(request: JSONObject): JSONObject {
         request.put("schema_version", 1).put("store_path", store.path)
@@ -239,7 +535,7 @@ class NativeComposition(val context: Context) {
         JSONObject()
             .put("profile_id", if (module == "voice") "android-system-tts-v1" else "default")
             .put("adapter_id", "whisperbook-$module")
-            .put("adapter_version", "0.1.0")
+            .put("adapter_version", "1.0.0")
             .put("model_assets", JSONArray())
             .put("settings", settings)
 
@@ -252,7 +548,9 @@ class NativeComposition(val context: Context) {
         mediaType: String,
         language: String,
         offload: OffloadTarget? = null,
+        importAttempt: String? = null,
     ): JSONObject {
+        requireStorage(bytes.size.toLong() * 2)
         val attemptFile = File(home, "pending-import.json")
         val fingerprint =
             digest(
@@ -278,9 +576,18 @@ class NativeComposition(val context: Context) {
                 .toByteArray(),
         )
         val all = mutableListOf<JSONObject>()
+        val castProfile = profile("cast", JSONObject())
         fun run(module: String, operation: String, payload: JSONObject): JSONObject {
             val outputs =
-                invoke(module, operation, payload, all, offload = offload, localScope = bookId)
+                invoke(
+                    module,
+                    operation,
+                    payload,
+                    all,
+                    offload = offload,
+                    localScope = bookId,
+                    pinnedProfile = if (module == "cast") castProfile else null,
+                )
             all.addAll(outputs)
             val schema =
                 when (operation) {
@@ -375,7 +682,8 @@ class NativeComposition(val context: Context) {
                     .put("source_snapshot", source)
                     .put(
                         "profile",
-                        if (ModelPacks(context).installed("voice")) profile("voice", JSONObject())
+                        if (ModelPacks(context).selected("voice"))
+                            ModelPacks(context).pinnedProfile("voice", JSONObject())
                         else baselineProfile("voice", JSONObject()),
                     )
                     .put("input_artifacts", JSONArray(all)),
@@ -397,14 +705,18 @@ class NativeComposition(val context: Context) {
                 .put("reading", readingData)
                 .put("chapter_plans", chapterPlans)
                 .put("candidates", candidates)
+                .put("cast_profile", castProfile)
                 .put("grants", JSONArray(all))
         offload?.let { book.put("companion", it.json()) }
-        persist(book)
+        persist(book, importAttempt = importAttempt)
         attemptFile.delete()
         return book
     }
 
     companion object {
+        private val libraryLock = Any()
+        const val STORAGE_RESERVE = 128L * 1024 * 1024
+
         fun digest(file: File): String {
             val hash = MessageDigest.getInstance("SHA-256")
             file.inputStream().use { input ->

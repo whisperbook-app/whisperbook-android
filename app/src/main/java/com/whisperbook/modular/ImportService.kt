@@ -10,7 +10,11 @@ import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONObject
+
+private val importRequests = Mutex()
 
 /** A blocked native graph can be terminated without stopping the reader or playback. */
 object NativeDeadline {
@@ -77,7 +81,17 @@ suspend fun NativeComposition.importOnWorker(
     mediaType: String,
     language: String,
     offload: OffloadTarget? = null,
+): JSONObject =
+    importRequests.withLock { importOnWorkerLocked(name, bytes, mediaType, language, offload) }
+
+private suspend fun NativeComposition.importOnWorkerLocked(
+    name: String,
+    bytes: ByteArray,
+    mediaType: String,
+    language: String,
+    offload: OffloadTarget?,
 ): JSONObject {
+    requireStorage(bytes.size.toLong() * 2)
     val id = UUID.randomUUID().toString()
     val directory = File(home, "imports/$id").apply { mkdirs() }
     NativeComposition.atomic(File(directory, "source"), bytes)
@@ -91,14 +105,23 @@ suspend fun NativeComposition.importOnWorker(
             .toString()
             .toByteArray(),
     )
-    ContextCompat.startForegroundService(
-        context,
-        Intent(context, ImportService::class.java).putExtra("id", id),
-    )
+    beginImportAttempt(id)
     val started = System.currentTimeMillis()
+    var succeeded = false
+    var workerPid: Int? = null
     try {
+        ContextCompat.startForegroundService(
+            context,
+            Intent(context, ImportService::class.java).putExtra("id", id),
+        )
         return withTimeout(30 * 60_000L) {
             while (true) {
+                runCatching { JSONObject(File(home, "active-import.json").readText()) }
+                    .getOrNull()
+                    ?.takeIf { it.optString("id") == id }
+                    ?.optInt("pid")
+                    ?.takeIf { it > 0 }
+                    ?.let { workerPid = it }
                 val status =
                     runCatching { JSONObject(File(directory, "status.json").readText()) }
                         .getOrDefault(JSONObject())
@@ -115,7 +138,15 @@ suspend fun NativeComposition.importOnWorker(
                                 .any { it.processName == "${context.packageName}:import" }
                         ) delay(25)
                     }
-                    return@withTimeout current() ?: error("The prepared book could not be opened.")
+                    val bookId = status.getString("book_id")
+                    val book =
+                        books().firstOrNull { it.getString("id") == bookId }
+                            ?: error("The imported book could not be reopened.")
+                    check(current()?.optString("id") == bookId) {
+                        "A newer import replaced this request."
+                    }
+                    succeeded = true
+                    return@withTimeout book
                 }
                 if (System.currentTimeMillis() - started > 5000) {
                     val alive =
@@ -133,7 +164,24 @@ suspend fun NativeComposition.importOnWorker(
             @Suppress("UNREACHABLE_CODE") error("Import stopped")
         }
     } finally {
-        context.stopService(Intent(context, ImportService::class.java))
+        withContext(NonCancellable) {
+            val stopOwnWorker =
+                if (!succeeded) terminateImportAttempt(id) else importAttemptActive(id)
+            if (stopOwnWorker) context.stopService(Intent(context, ImportService::class.java))
+            // stopService is asynchronous. A retry must not enter the worker that is dying.
+            withTimeoutOrNull(5000) {
+                while (
+                    context
+                        .getSystemService(android.app.ActivityManager::class.java)
+                        .runningAppProcesses
+                        .orEmpty()
+                        .any {
+                            it.processName == "${context.packageName}:import" &&
+                                (workerPid == null || it.pid == workerPid)
+                        }
+                ) delay(25)
+            }
+        }
     }
 }
 
@@ -149,6 +197,11 @@ class ImportService : Service() {
         val id = intent?.getStringExtra("id") ?: return START_NOT_STICKY
         if (!id.matches(Regex("[a-f0-9-]{36}"))) return START_NOT_STICKY
         val host = NativeComposition(this)
+        if (!host.importAttemptActive(id)) {
+            completed = true
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
         directory = File(host.home, "imports/$id")
         getSystemService(NotificationManager::class.java)
             .createNotificationChannel(
@@ -163,12 +216,11 @@ class ImportService : Service() {
                 .setOngoing(true)
                 .build(),
         )
-        NativeComposition.atomic(
-            File(host.home, "active-import.json"),
-            JSONObject().put("id", id).toString().toByteArray(),
-        )
         scope.launch {
             try {
+                check(host.importAttemptActive(id)) { "This import request has ended." }
+                host.markImportStarted(id)
+                report("preparing", "Preparing source text and character proposals")
                 val request = JSONObject(File(directory, "request.json").readText())
                 val remote =
                     request.optJSONObject("offload")?.let {
@@ -185,8 +237,8 @@ class ImportService : Service() {
                     request.getString("media_type"),
                     request.getString("language"),
                     remote,
+                    importAttempt = id,
                 )
-                report("ready", "Book ready")
             } catch (e: Exception) {
                 report("error", e.message ?: "Book preparation stopped.")
             } finally {
@@ -201,6 +253,7 @@ class ImportService : Service() {
 
     private fun report(state: String, message: String) {
         directory?.let {
+            if (!NativeComposition(this).importAttemptActive(it.name)) return
             NativeComposition.atomic(
                 File(it, "status.json"),
                 JSONObject().put("state", state).put("message", message).toString().toByteArray(),

@@ -9,7 +9,7 @@ Native Kotlin/Compose reader and platform composition host, version 0.1.1. MIT l
 3. Run `./gradlew :app:assembleDebug :app:assembleDebugAndroidTest`. `scripts/build-android.sh` provides repository-local Gradle and Android homes for restricted workspaces.
 4. With a connected ARM64 Android device, run `./gradlew :app:connectedDebugAndroidTest` or install the debug APK. The debug package is **com.whisperbook.modular.debug**, distinct from the existing Whisperbook app.
 
-The Gradle wrapper is pinned to 8.13. Application version is 0.1.1 / versionCode 2; bump both before a commit that changes the app. No credentials or model weights are bundled. The APK includes the pinned ARM64 sherpa-onnx 2.0.1 C API and ONNX Runtime libraries; inference implementations stay in their independent processor releases.
+The Gradle wrapper is pinned to 8.13. Application version is 0.2.0 / versionCode 3; bump both before a commit that changes the app. No credentials or model weights are bundled. The APK includes the pinned ARM64 sherpa-onnx 2.0.1 C API and ONNX Runtime libraries; inference implementations stay in their independent processor releases.
 
 ## Runtime
 
@@ -24,6 +24,14 @@ Local book preparation runs in `:import`; neural narration runs in `:preparation
 Voice prepares engine text, synthesizes actual Supertonic WAV bytes at its pinned 44,100 Hz output rate, then generates utterance-boundary timing and Conductor-adopted takes. System speech remains an explicitly selected alternative: its exact installed engine/version and offline voice library fingerprint are pinned, and actual system PCM is normalized to one output rate with the versioned 64-tap Hann-windowed sinc filter. Timing is coarse utterance boundary timing, with no forced alignment or observed-word claim. The Conductor queue is refreshed after every take, and a deferred sounding passage waits until its listening boundary changes. The private playlist exposes accepted takes only.
 
 Media3 playback consumes immutable adopted WAV artifacts independently of preparation. It handles audio focus, headset disconnection, media notifications and listening-position updates. The book and accepted state persist locally across app restarts. A killed preparation job is reported as interrupted and can be retried; no automatic model redownload occurs. System voices may differ by device; missing EN/FR offline voices produce an actionable error when that alternative is selected.
+
+The library reopens saved books with their accepted state, corrections and exact listening passage/sample position. Playback queues contain a contiguous run of accepted recordings from the requested position and stop at the first missing included passage. Media items bind their book identity before asynchronous checkpoints are dispatched. Each book keeps its original narration profile, library and initial voice assignment; global model choices apply to new books. Character voice suggestions remain editable and names beyond the listening position stay hidden until explicitly revealed.
+
+**Contents and cleanup** selects narrated chapters and exposes preserved excluded text. Touch and hold a passage to edit its text, speaker or voice, skip/restore it, or request a fresh recording. Corrections use immutable original source anchors through the source map; unresolved or zero-effect changes remain visibly flagged. The correction history supports Undo. Chapter selections and corrections regenerate affected audio while preserving the sounding recording through its boundary.
+
+Conservative neural audio screening retries a flagged recording once with an explicit new variant/seed before adoption. A repeated flag stops preparation with a reviewable error; screening does not establish intelligibility or voice quality. Import, model copying/downloading and synthesis check a 128 MiB free-space reserve plus the pending copy or synthesis margin. Existing playback remains available when storage is low. Archive is reversible through **Show archived books** and retains sources, recordings and corrections; it does not reclaim storage. The library reports total local storage. There is no automatic eviction or destructive garbage collection in this version.
+
+The host applies the same screening to neural and system WAVs: less than 50 ms of audio, more than 98% of PCM16 samples at magnitude 32 or below, more than 1% at magnitude 32,760 or above, or at least 20 alphanumeric characters outside the broad 1–100 characters/second duration range. These deliberately broad thresholds catch signal failures; no perceptual score is inferred.
 
 ## Interface boundary
 

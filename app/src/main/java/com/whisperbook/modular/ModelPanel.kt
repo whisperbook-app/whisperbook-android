@@ -74,8 +74,8 @@ fun ModelPanel(
                     )
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Text(
-                            if (module == "voice") "Use neural narration"
-                            else "Use neural character proposals",
+                            if (module == "voice") "Neural narration for new books"
+                            else "Neural character proposals for new imports",
                             Modifier.weight(1f),
                             style = MaterialTheme.typography.bodyMedium,
                         )
@@ -91,7 +91,7 @@ fun ModelPanel(
                     if (!selected)
                         Text(
                             if (module == "voice")
-                                "Using installed Android system voices. Missing offline voices remain an error."
+                                "New books use installed Android system voices. Existing books keep their pinned narration profiles. Missing offline voices remain an error."
                             else
                                 "Using structural character proposals. Neural speaker understanding is disabled for future imports.",
                             style = MaterialTheme.typography.bodySmall,
@@ -154,7 +154,7 @@ fun ModelPanel(
                 if (module == "voice") HorizontalDivider()
             }
             Text(
-                "Changed models apply to future preparation. Accepted recordings and listening progress stay in your library.",
+                "Model defaults apply to new imports. Existing books keep their pinned profiles, accepted recordings and listening progress.",
                 style = MaterialTheme.typography.bodySmall,
             )
         }

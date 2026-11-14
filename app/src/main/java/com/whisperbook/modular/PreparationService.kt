@@ -154,14 +154,20 @@ class PreparationService : Service() {
     }
 
     private suspend fun prepare(requestedVoice: String?) {
+        composition.requireStorage(8L * 1024 * 1024)
         val packs = ModelPacks(this)
-        val neural = packs.selected("voice")
+        val book = composition.current() ?: error("Import a book first.")
+        preparingBookId = book.getString("id")
+        val pinned =
+            composition
+                .observe(preparingBookId!!)
+                .getJSONObject("snapshot")
+                .getJSONObject("profile")
+        val neural = pinned.getString("profile_id") == "supertonic3-v1"
         status(
             "preparing",
             if (neural) "Loading neural voices…" else "Finding an offline system voice…",
         )
-        val book = composition.current() ?: error("Import a book first.")
-        preparingBookId = book.getString("id")
         val language = book.getString("language")
         val engine = if (neural) null else engine()
         data class Choice(val name: String, val language: String, val label: String)
@@ -169,7 +175,7 @@ class PreparationService : Service() {
         val settings: JSONObject
         if (neural) {
             check(packs.installed("voice")) {
-                "Open Models and download Neural voices, or explicitly select Android system voices."
+                "Open Models and install this book’s pinned Neural voices pack before preparing more audio. Model choices apply to new books."
             }
             voices =
                 (0..9).map {
@@ -179,7 +185,14 @@ class PreparationService : Service() {
                         if (it < 5) "Supertonic F${it + 1}" else "Supertonic M${it - 4}",
                     )
                 }
-            settings = JSONObject(packs.catalog("voice").getJSONObject("settings").toString())
+            val availableProfile = packs.profile("voice", JSONObject())
+            check(
+                NativeComposition.canonical(availableProfile.getJSONArray("model_assets")) ==
+                    NativeComposition.canonical(pinned.getJSONArray("model_assets"))
+            ) {
+                "This book uses a different pinned neural voice pack. Restore that pack before preparing more audio."
+            }
+            settings = JSONObject(pinned.getJSONObject("settings").toString())
         } else {
             check(
                 engine!!.setSpeechRate(1.0f) == TextToSpeech.SUCCESS &&
@@ -228,7 +241,7 @@ class PreparationService : Service() {
                             }
                             .toByteArray()
                     )
-            settings =
+            val discoveredSettings =
                 JSONObject()
                     .put(
                         "sample_rate",
@@ -238,12 +251,33 @@ class PreparationService : Service() {
                     .put("voice_binding_version", "android-${PlatformAudio.NORMALIZATION_VERSION}")
                     .put("platform_voice_fingerprint", fingerprint)
                     .put("system_engine_version", "${engine.defaultEngine}:${engineVersion}")
+            val pinnedSettings = pinned.getJSONObject("settings")
+            check(
+                !pinnedSettings.has("platform_voice_fingerprint") ||
+                    pinnedSettings.getString("platform_voice_fingerprint") == fingerprint
+            ) {
+                "The system voice engine changed since this book was prepared. Restore its original offline engine or import a new copy with the current voice settings."
+            }
+            settings =
+                if (pinnedSettings.has("platform_voice_fingerprint"))
+                    JSONObject(pinnedSettings.toString())
+                else discoveredSettings
         }
+        // An unprepared legacy/system book binds its exact installed engine once.
+        val executionProfile =
+            JSONObject(pinned.toString()).put("settings", JSONObject(settings.toString()))
+        if (NativeComposition.canonical(executionProfile) != NativeComposition.canonical(pinned))
+            composition.command(
+                book.getString("id"),
+                "set_profile",
+                JSONObject().put("profile", executionProfile),
+            )
+        val wantedVoice = requestedVoice ?: book.optString("voice").takeIf { it.isNotEmpty() }
         val selected =
-            voices.firstOrNull { it.name == (requestedVoice ?: book.optString("voice")) }
-                ?: voices.firstOrNull()
+            (if (wantedVoice == null) voices.firstOrNull()
+            else voices.firstOrNull { it.name == wantedVoice })
                 ?: error(
-                    "No offline ${if (language == "fr") "French" else "English"} system voice is installed. Add one in Android speech settings or install Neural voices in Models."
+                    "The book’s assigned offline voice is unavailable. Restore it before preparing this book."
                 )
         val grants = book.getJSONArray("grants")
         val all = (0 until grants.length()).map { grants.getJSONObject(it) }.toMutableList()
@@ -285,91 +319,112 @@ class PreparationService : Service() {
                     payload,
                     all,
                     if (module == "voice") settings else JSONObject(),
+                    pinnedProfile = if (module == "voice") executionProfile else null,
                 )
             all.addAll(output)
             return output
         }
-        // Explicit selected voice is frozen in an immutable assignment input.
-        val proposal =
-            run(
-                    "voice",
-                    "voice.suggest",
-                    JSONObject()
-                        .put("cast_candidates", book.getJSONObject("candidates"))
-                        .put("voice_library", libraryRef),
-                )
-                .first()
-        val assignment = composition.artifact(proposal).put("narrator_voice_id", selected.name)
-        val assignments = assignment.getJSONArray("assignments")
-        for (i in 0 until assignments.length()) assignments
-            .getJSONObject(i)
-            .put("voice_id", selected.name)
-        val assignmentRef = composition.putJson(assignment)
-        all.add(assignmentRef)
         val chapterPlans = book.getJSONArray("chapter_plans")
-        val plannedScripts =
-            (0 until chapterPlans.length()).map { n ->
-                val chapter = chapterPlans.getJSONObject(n)
+        val existingSnapshot = composition.observe(book.getString("id")).getJSONObject("snapshot")
+        if (existingSnapshot.getJSONObject("script_refs").length() == 0) {
+            // Explicit selected voice is frozen in an immutable assignment input.
+            val proposal =
                 run(
-                        "conductor",
-                        "conductor.plan",
+                        "voice",
+                        "voice.suggest",
                         JSONObject()
-                            .put("reading_book", book.getJSONObject("reading_ref"))
-                            .put("segmentation", chapter.getJSONObject("segmentation"))
-                            .put("attribution", chapter.getJSONObject("attribution"))
-                            .put("voice_assignment", assignmentRef),
+                            .put("cast_candidates", book.getJSONObject("candidates"))
+                            .put("voice_library", libraryRef),
                     )
                     .first()
-            }
-        composition.command(
-            book.getString("id"),
-            "set_profile",
-            JSONObject().put("profile", composition.profile("voice", settings)),
-        )
-        composition.command(
-            book.getString("id"),
-            "accept_artifacts",
-            JSONObject()
-                .put("artifacts", JSONArray().put(book.getJSONObject("candidates")))
-                .put("input_artifacts", JSONArray(all)),
-        )
-        val candidates =
-            composition.artifact(book.getJSONObject("candidates")).getJSONArray("candidates")
-        val castSnapshot = composition.observe(book.getString("id")).getJSONObject("snapshot")
-        val castRevision = castSnapshot.getLong("revision")
-        if (
-            castSnapshot.optJSONObject("cast_proposal")?.optString("sha256") !=
-                book.getJSONObject("candidates").getString("sha256")
-        )
+            val assignment = composition.artifact(proposal).put("narrator_voice_id", selected.name)
+            val assignmentRef = composition.putJson(assignment)
+            all.add(assignmentRef)
+            val plannedScripts =
+                (0 until chapterPlans.length()).map { n ->
+                    val chapter = chapterPlans.getJSONObject(n)
+                    run(
+                            "conductor",
+                            "conductor.plan",
+                            JSONObject()
+                                .put("reading_book", book.getJSONObject("reading_ref"))
+                                .put("segmentation", chapter.getJSONObject("segmentation"))
+                                .put("attribution", chapter.getJSONObject("attribution"))
+                                .put("voice_assignment", assignmentRef),
+                        )
+                        .first()
+                }
             composition.command(
                 book.getString("id"),
-                "accept_cast",
+                "accept_artifacts",
                 JSONObject()
-                    .put("proposal", book.getJSONObject("candidates"))
-                    .put("base_revision", castRevision)
-                    .put(
-                        "characters",
-                        JSONArray(
-                            (0 until candidates.length()).map { n ->
-                                val candidate = candidates.getJSONObject(n)
-                                JSONObject()
-                                    .put("candidate_id", candidate.getString("candidate_id"))
-                                    .put(
-                                        "logical_character_id",
-                                        "character-${candidate.getString("candidate_id")}",
-                                    )
-                                    .put("aliases", candidate.getJSONArray("labels"))
-                            }
-                        ),
-                    ),
+                    .put("artifacts", JSONArray().put(book.getJSONObject("candidates")))
+                    .put("input_artifacts", JSONArray(all)),
             )
-        composition.command(
-            book.getString("id"),
-            "accept_artifacts",
-            JSONObject()
-                .put("artifacts", JSONArray(plannedScripts))
-                .put("input_artifacts", JSONArray(all)),
-        )
+            val candidates =
+                composition.artifact(book.getJSONObject("candidates")).getJSONArray("candidates")
+            val usedCandidates =
+                ReaderLibrary.objects(chapterPlans)
+                    .flatMap { chapter ->
+                        ReaderLibrary.objects(
+                            composition
+                                .artifact(chapter.getJSONObject("attribution"))
+                                .getJSONArray("decisions")
+                        )
+                    }
+                    .filter {
+                        it.optString("speaker_kind") == "candidate" &&
+                            (it.optJSONArray("evidence")?.length() ?: 0) > 0
+                    }
+                    .map { it.getString("candidate_id") }
+                    .toSet()
+            val castSnapshot = composition.observe(book.getString("id")).getJSONObject("snapshot")
+            val castRevision = castSnapshot.getLong("revision")
+            if (
+                castSnapshot.optJSONObject("cast_proposal")?.optString("sha256") !=
+                    book.getJSONObject("candidates").getString("sha256")
+            )
+                composition.command(
+                    book.getString("id"),
+                    "accept_cast",
+                    JSONObject()
+                        .put("proposal", book.getJSONObject("candidates"))
+                        .put("base_revision", castRevision)
+                        .put(
+                            "characters",
+                            JSONArray(
+                                ReaderLibrary.objects(candidates)
+                                    .filter { it.getString("candidate_id") in usedCandidates }
+                                    .map { candidate ->
+                                        JSONObject()
+                                            .put(
+                                                "candidate_id",
+                                                candidate.getString("candidate_id"),
+                                            )
+                                            .put(
+                                                "logical_character_id",
+                                                "character-${candidate.getString("candidate_id")}",
+                                            )
+                                            .put("aliases", candidate.getJSONArray("labels"))
+                                    }
+                            ),
+                        ),
+                )
+            composition.command(
+                book.getString("id"),
+                "accept_artifacts",
+                JSONObject()
+                    .put("artifacts", JSONArray(plannedScripts))
+                    .put("input_artifacts", JSONArray(all)),
+            )
+            book.put("voice_library", libraryRef).put("voice_assignment", assignmentRef)
+        } else if (requestedVoice != null && requestedVoice != book.optString("voice")) {
+            composition.command(
+                book.getString("id"),
+                "set_voice",
+                JSONObject().put("logical_character_id", "narrator").put("voice_id", selected.name),
+            )
+        }
         val snapshot = composition.observe(book.getString("id")).getJSONObject("snapshot")
         val effectiveScripts = snapshot.getJSONObject("script_refs")
         val utterancePairs = mutableListOf<Pair<JSONObject, JSONObject>>()
@@ -387,29 +442,8 @@ class PreparationService : Service() {
         }
         val utterances = JSONArray(utterancePairs.map { it.first })
         fun publishPlaylist(): JSONArray {
-            val view =
-                composition
-                    .observe(book.getString("id"))
-                    .getJSONObject("snapshot")
-                    .getJSONArray("utterances")
-            val entries = JSONArray()
-            for (n in 0 until view.length()) {
-                val u = view.getJSONObject(n)
-                if (!u.optBoolean("included", true)) continue
-                val adopted = u.optJSONObject("adopted_take") ?: continue
-                entries.put(
-                    JSONObject()
-                        .put("book_id", book.getString("id"))
-                        .put("utterance_id", u.getString("script_utterance_id"))
-                        .put("logical_id", u.getString("logical_utterance_id"))
-                        .put("text", u.getString("text"))
-                        .put("audio", adopted.getJSONObject("audio"))
-                        .put("take", adopted.getJSONObject("take"))
-                        .put("timing", adopted.optJSONObject("timing"))
-                        .put("sample_rate", adopted.getInt("sample_rate"))
-                        .put("sample_frames", adopted.getLong("sample_frames"))
-                )
-            }
+            val view = composition.observe(book.getString("id")).getJSONObject("snapshot")
+            val entries = ReaderLibrary.playlist(book.getString("id"), view)
             NativeComposition.atomic(
                 File(composition.home, "playlist.json"),
                 entries.toString().toByteArray(),
@@ -433,14 +467,16 @@ class PreparationService : Service() {
                     }
                 ),
             )
-        composition.persist(book)
+        composition.persist(book, activate = false)
         book
             .put("sample_rate", settings.getInt("sample_rate"))
             .put("pcm_normalization", PlatformAudio.NORMALIZATION_VERSION)
-        composition.persist(book)
+        composition.persist(book, activate = false)
         val sourceRates = JSONArray()
-        while (true) {
+        val qualityRetried = mutableSetOf<String>()
+        preparation@ while (true) {
             currentCoroutineContext().ensureActive()
+            composition.requireStorage(8L * 1024 * 1024)
             check(composition.current()?.optString("id") == preparingBookId) {
                 "A different book is now open."
             }
@@ -496,6 +532,7 @@ class PreparationService : Service() {
                     }
             val requestedSettings =
                 requested.getJSONObject("execution_profile").getJSONObject("settings")
+            if (requestedSettings.has("seed")) settings.put("seed", requestedSettings.get("seed"))
             if (requestedSettings.has("variant_id"))
                 settings.put("variant_id", requestedSettings.getString("variant_id"))
             else settings.remove("variant_id")
@@ -516,50 +553,101 @@ class PreparationService : Service() {
                 prepared.first { it.getString("schema_id") == "whisperbook.render_request" }
             val render = composition.artifact(renderRef)
             val takeRef: JSONObject
-            if (neural) {
-                val synthesized =
-                    run("voice", "voice.synthesize", JSONObject().put("render_request", renderRef))
-                takeRef = synthesized.first { it.getString("schema_id") == "whisperbook.take" }
-                val take = composition.artifact(takeRef)
-                val info =
-                    WavInfo.parse(composition.objectFile(take.getJSONObject("audio")).readBytes())
-                check(info.sampleRate == settings.getInt("sample_rate") && info.frames > 0) {
-                    "Neural speech returned an incompatible WAV."
-                }
-                sourceRates.put(info.sampleRate)
-            } else {
-                val wav = File(composition.cacheDir(), "${UUID.randomUUID()}.wav")
-                val effectiveVoice =
-                    engine!!.voices.firstOrNull { it.name == render.getString("preset_id") }
-                        ?: error("The voice assigned to this passage is no longer installed.")
-                check(engine.setVoice(effectiveVoice) == TextToSpeech.SUCCESS) {
-                    "The assigned offline voice is unavailable."
-                }
-                withTimeout(90_000) { synthesize(engine, render.getString("engine_text"), wav) }
-                val rawBytes = wav.readBytes()
-                sourceRates.put(WavInfo.parse(rawBytes).sampleRate)
-                val synthesisJob = currentCoroutineContext()[Job]
-                val bytes =
-                    PlatformAudio.normalizeWav(rawBytes, settings.getInt("sample_rate")) {
-                        synthesisJob?.isActive == false
+            try {
+                if (neural) {
+                    val synthesized =
+                        run(
+                            "voice",
+                            "voice.synthesize",
+                            JSONObject().put("render_request", renderRef),
+                        )
+                    takeRef = synthesized.first { it.getString("schema_id") == "whisperbook.take" }
+                    val take = composition.artifact(takeRef)
+                    val info =
+                        WavInfo.parse(
+                            composition.objectFile(take.getJSONObject("audio")).readBytes()
+                        )
+                    check(info.sampleRate == settings.getInt("sample_rate") && info.frames > 0) {
+                        "Neural speech returned an incompatible WAV."
                     }
-                val info = WavInfo.parse(bytes)
-                currentCoroutineContext().ensureActive()
-                val audio = composition.put(bytes, "whisperbook.audio_bytes", "audio/wav")
-                all.add(audio)
-                val take =
-                    NativeComposition.envelope("take")
-                        .put("render_request", renderRef)
-                        .put("audio", audio)
-                        .put("take_id", UUID.randomUUID().toString())
-                        .put("sample_rate", info.sampleRate)
-                        .put("channels", info.channels)
-                        .put("sample_frames", info.frames)
-                        .put("encoding", "wav")
-                        .put("variant_id", render.getString("variant_id"))
-                takeRef = composition.putJson(take)
-                all.add(takeRef)
-                wav.delete()
+                    AudioScreening.requireAcceptable(
+                        composition.objectFile(take.getJSONObject("audio")).readBytes(),
+                        render.getString("engine_text"),
+                    )
+                    sourceRates.put(info.sampleRate)
+                } else {
+                    val wav = File(composition.cacheDir(), "${UUID.randomUUID()}.wav")
+                    val effectiveVoice =
+                        engine!!.voices.firstOrNull { it.name == render.getString("preset_id") }
+                            ?: error("The voice assigned to this passage is no longer installed.")
+                    check(engine.setVoice(effectiveVoice) == TextToSpeech.SUCCESS) {
+                        "The assigned offline voice is unavailable."
+                    }
+                    withTimeout(90_000) { synthesize(engine, render.getString("engine_text"), wav) }
+                    val rawBytes = wav.readBytes()
+                    sourceRates.put(WavInfo.parse(rawBytes).sampleRate)
+                    val synthesisJob = currentCoroutineContext()[Job]
+                    val bytes =
+                        PlatformAudio.normalizeWav(rawBytes, settings.getInt("sample_rate")) {
+                            synthesisJob?.isActive == false
+                        }
+                    val info = WavInfo.parse(bytes)
+                    AudioScreening.requireAcceptable(bytes, render.getString("engine_text"))
+                    currentCoroutineContext().ensureActive()
+                    val audio = composition.put(bytes, "whisperbook.audio_bytes", "audio/wav")
+                    all.add(audio)
+                    val take =
+                        NativeComposition.envelope("take")
+                            .put("render_request", renderRef)
+                            .put("audio", audio)
+                            .put("take_id", UUID.randomUUID().toString())
+                            .put("sample_rate", info.sampleRate)
+                            .put("channels", info.channels)
+                            .put("sample_frames", info.frames)
+                            .put("encoding", "wav")
+                            .put("variant_id", render.getString("variant_id"))
+                    takeRef = composition.putJson(take)
+                    all.add(takeRef)
+                    wav.delete()
+                }
+            } catch (failure: IllegalStateException) {
+                if (failure.message?.contains("audio_quality:") != true) throw failure
+                val logicalId = target.getString("logical_utterance_id")
+                check(qualityRetried.add(logicalId)) {
+                    "Audio screening flagged this passage twice. Its recording was not adopted. Open the passage and choose Say it again to try another recording."
+                }
+                val correction =
+                    JSONObject()
+                        .put("correction_id", UUID.randomUUID().toString())
+                        .put("logical_target_id", logicalId)
+                        .put("kind", "regenerate")
+                        .put("value", "quality-retry-${UUID.randomUUID()}")
+                        .put("made_at", java.time.Instant.now().toString())
+                        .put(
+                            "anchor",
+                            ReaderLibrary.anchor(composition, book, currentSnapshot, target),
+                        )
+                val receipt =
+                    composition.command(
+                        book.getString("id"),
+                        "correct",
+                        JSONObject().put("correction", correction),
+                    )
+                check(
+                    receipt
+                        .getJSONObject("result")
+                        .getJSONArray("affected_utterance_ids")
+                        .length() > 0
+                ) {
+                    "Audio screening flagged this passage, but its retry could not be placed. Review the passage before retrying."
+                }
+                status(
+                    "preparing",
+                    "Audio screening flagged a recording; trying one new variant",
+                    publishPlaylist().length(),
+                    utterances.length(),
+                )
+                continue@preparation
             }
             currentCoroutineContext().ensureActive()
             composition.command(
@@ -617,7 +705,7 @@ class PreparationService : Service() {
             )
         }
         book.put("grants", JSONArray(all)).put("source_sample_rates", sourceRates)
-        composition.persist(book)
+        composition.persist(book, activate = false)
         val ready = publishPlaylist().length()
         status("ready", "Ready to listen", ready, utterances.length())
     }

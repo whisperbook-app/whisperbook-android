@@ -35,4 +35,12 @@ with tempfile.TemporaryDirectory() as tmp:
     module.install(path, hashlib.sha256(raw).hexdigest(), destination)
     assert (destination/'libonnxruntime.so').read_bytes() == data
     assert sentinel.read_bytes() == b'voice'
+    manifest['contract_version'] = '1.1.0'
+    raw = json.dumps(manifest).encode(); path.write_bytes(raw)
+    module.install(path, hashlib.sha256(raw).hexdigest(), destination)
+    manifest['contract_version'] = '1.2.0'
+    raw = json.dumps(manifest).encode(); path.write_bytes(raw)
+    try: module.install(path, hashlib.sha256(raw).hexdigest(), destination)
+    except ValueError: pass
+    else: raise AssertionError('Unknown contract semantics were accepted')
 print('Native bundle runtime verification and no-partial-mutation checks passed')

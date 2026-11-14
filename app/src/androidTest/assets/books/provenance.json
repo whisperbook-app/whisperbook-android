@@ -1,0 +1,25 @@
+{
+  "source_repository": "whisperbook-document",
+  "source_commit": "ef36809",
+  "authored_synthetic": true,
+  "generator": "tests/fixtures/generate.py",
+  "pdf_visual_inspection": "All five pages inspected by document release owner before ef36809",
+  "files": [
+    {
+      "file": "authored-en.pdf",
+      "sha256": "cb1897096a4925b28405a623eceb5fa8083fd20ba7f69c460d6cdff54196cfa1"
+    },
+    {
+      "file": "authored-en.epub",
+      "sha256": "6cf5228a7b85f3eec97a058011bb2c8fc3b40a819175f9e5ffc7c50565cdba88"
+    },
+    {
+      "file": "authored-fr.pdf",
+      "sha256": "5f2fec601323d37e16428c2894f126cb6de2a2b677d9dd593c4f520639f628e7"
+    },
+    {
+      "file": "authored-fr.epub",
+      "sha256": "cfcd1aeabd5b200fb3181f5a55f8f44236103116c00aed2339489379e8db5494"
+    }
+  ]
+}

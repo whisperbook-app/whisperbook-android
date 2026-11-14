@@ -17,7 +17,7 @@ def install(manifest_path: Path, expected_digest: str, destination: Path) -> Non
     manifest = json.loads(raw)
     if manifest["bundle_version"] != 1 or manifest["target"] != "aarch64-linux-android":
         raise ValueError("Unsupported bundle or target")
-    if manifest["contract_version"] != "1.0.0":
+    if manifest["contract_version"] not in {"1.0.0", "1.1.0"}:
         raise ValueError("Unsupported contract version")
     expected = {f"whisperbook-{owner}" for owner in ["document", "cast", "voice", "conductor"]}
     if {m["module_id"] for m in manifest["modules"]} != expected or len(manifest["modules"]) != 4:

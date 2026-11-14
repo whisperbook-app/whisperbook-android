@@ -61,17 +61,21 @@ class ModelPacks(private val context: Context) {
     }
 
     fun profile(module: String, settings: JSONObject): JSONObject {
-        val pack = catalog(module)
         check(installed(module)) {
-            "Open Models and install ${pack.getString("title")} before preparing this book."
+            "Open Models and install ${catalog(module).getString("title")} before preparing this book."
         }
         if (module == "voice") configureVoiceRuntime()
+        return pinnedProfile(module, settings)
+    }
+
+    fun pinnedProfile(module: String, settings: JSONObject): JSONObject {
+        val pack = catalog(module)
         val merged = JSONObject(pack.getJSONObject("settings").toString())
         settings.keys().forEach { merged.put(it, settings.get(it)) }
         return JSONObject()
             .put("profile_id", pack.getString("profile_id"))
             .put("adapter_id", "whisperbook-$module")
-            .put("adapter_version", "0.1.0")
+            .put("adapter_version", "1.0.0")
             .put("model_assets", JSONArray(refs(module)))
             .put("settings", merged)
     }
@@ -206,6 +210,7 @@ class ModelPacks(private val context: Context) {
                 } else part.delete()
             }
             val start = part.length()
+            host.requireStorage(size - start)
             var url = URL(file.getString("url"))
             var connection: HttpURLConnection? = null
             try {
@@ -304,6 +309,7 @@ class ModelPacks(private val context: Context) {
                 return
             }
             val part = File(home, "${ref.getString("sha256")}.import")
+            host.requireStorage(ref.getLong("byte_length"))
             input.use { source ->
                 FileOutputStream(part).use {
                     copyBounded(source, it, ref.getLong("byte_length")) { n -> progress(n) }
@@ -316,6 +322,8 @@ class ModelPacks(private val context: Context) {
                     val entry = zip.nextEntry ?: break
                     val ref = expected[entry.name.substringAfterLast('/')] ?: continue
                     if (entry.isDirectory) continue
+                    if (valid(objectFile(ref), ref)) continue
+                    host.requireStorage(ref.getLong("byte_length"))
                     val part = File(home, "${ref.getString("sha256")}.import")
                     FileOutputStream(part).use { output ->
                         copyBounded(zip, output, ref.getLong("byte_length")) { progress(it) }

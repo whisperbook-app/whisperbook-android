@@ -289,6 +289,7 @@ class NeuralIntegrationTest {
             val plans = book.getJSONArray("chapter_plans")
             val attribution = host.artifact(plans.getJSONObject(0).getJSONObject("attribution"))
             assertTrue(attribution.getJSONArray("decisions").length() > 0)
+            assertExplicitSpeaker(host, attribution, "Alice")
             NativeComposition.atomic(
                 File(context.filesDir, "verification/offline-cast-$language.json"),
                 attribution.toString(2).toByteArray(),
@@ -328,6 +329,7 @@ class NeuralIntegrationTest {
                     bytes,
                 )
             }
+            if (requireOffline) playEveryTake(host, book, utterances.length())
             if (requireOffline)
                 assertNull(
                     "Inference must finish with the device still offline",
@@ -336,6 +338,118 @@ class NeuralIntegrationTest {
             println(
                 "LOCAL_NEURAL_PIPELINE offline_verified=$requireOffline language=$language cast_profile=${packs.catalog("cast").getString("profile_id")} voice_profile=supertonic3-v1 passages=${utterances.length()}"
             )
+        }
+    }
+
+    private fun assertExplicitSpeaker(
+        host: NativeComposition,
+        attribution: JSONObject,
+        expected: String,
+    ) {
+        val spans = host.artifact(attribution.getJSONObject("segmentation")).getJSONArray("spans")
+        val dialogue =
+            (0 until spans.length())
+                .map { spans.getJSONObject(it) }
+                .filter { it.getString("kind") == "dialogue" }
+                .map { it.getString("span_id") }
+                .toSet()
+        assertTrue("Fixture must contain actual dialogue", dialogue.isNotEmpty())
+        val candidates =
+            host.artifact(attribution.getJSONObject("cast_candidates")).getJSONArray("candidates")
+        val decisions = attribution.getJSONArray("decisions")
+        for (i in 0 until decisions.length()) {
+            val decision = decisions.getJSONObject(i)
+            if (decision.getString("span_id") !in dialogue) continue
+            assertEquals(
+                "Explicit reporting clause must identify its speaker",
+                "candidate",
+                decision.getString("speaker_kind"),
+            )
+            val candidate =
+                (0 until candidates.length())
+                    .map { candidates.getJSONObject(it) }
+                    .single { it.getString("candidate_id") == decision.getString("candidate_id") }
+            val labels = candidate.getJSONArray("labels")
+            assertTrue(
+                "Expected $expected, received $candidate",
+                (0 until labels.length()).any { labels.getString(it) == expected },
+            )
+            assertTrue(
+                "Neural attribution must cite source evidence",
+                decision.getJSONArray("evidence").length() > 0,
+            )
+        }
+    }
+
+    private fun playEveryTake(host: NativeComposition, book: JSONObject, count: Int) {
+        val entries = JSONArray(File(host.home, "playlist.json").readText())
+        assertEquals(count, entries.length())
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val token =
+            androidx.media3.session.SessionToken(
+                context,
+                android.content.ComponentName(context, PlaybackService::class.java),
+            )
+        val player =
+            androidx.media3.session.MediaController.Builder(context, token)
+                .buildAsync()
+                .get(15, java.util.concurrent.TimeUnit.SECONDS)
+        try {
+            instrumentation.runOnMainSync {
+                val items =
+                    (0 until entries.length()).map { index ->
+                        val entry = entries.getJSONObject(index)
+                        androidx.media3.common.MediaItem.Builder()
+                            .setMediaId(entry.getString("logical_id"))
+                            .setUri(Uri.fromFile(host.objectFile(entry.getJSONObject("audio"))))
+                            .setMediaMetadata(
+                                androidx.media3.common.MediaMetadata.Builder()
+                                    .setTitle(book.getString("name"))
+                                    .setExtras(
+                                        android.os.Bundle().apply {
+                                            putString("book_id", book.getString("id"))
+                                            putInt("sample_rate", entry.getInt("sample_rate"))
+                                            putLong("sample_frames", entry.getLong("sample_frames"))
+                                            putString(
+                                                "take",
+                                                entry.getJSONObject("take").toString(),
+                                            )
+                                        }
+                                    )
+                                    .build()
+                            )
+                            .build()
+                    }
+                player.setMediaItems(items)
+                player.prepare()
+                player.play()
+            }
+            val deadline = System.currentTimeMillis() + 120_000
+            var heard = 0
+            while (System.currentTimeMillis() < deadline) {
+                val utterances =
+                    host
+                        .observe(book.getString("id"))
+                        .getJSONObject("snapshot")
+                        .getJSONArray("utterances")
+                heard =
+                    (0 until utterances.length()).count {
+                        utterances.getJSONObject(it).optBoolean("heard_complete")
+                    }
+                if (heard == count) break
+                Thread.sleep(200)
+            }
+            assertEquals(
+                "Actual neural Media3 playback must checkpoint every exact take",
+                count,
+                heard,
+            )
+            println("ACTUAL_NEURAL_PLAYBACK book=${book.getString("id")} heard=$heard total=$count")
+        } finally {
+            instrumentation.runOnMainSync {
+                player.pause()
+                player.release()
+            }
         }
     }
 

@@ -25,7 +25,7 @@ class PlaybackService : MediaSessionService() {
         val item = media[id]
         val take = item?.mediaMetadata?.extras?.getString("take")
         if (take != null)
-            enqueue { host, book ->
+            enqueue(item.mediaMetadata.extras?.getString("book_id")) { host, book ->
                 host.command(
                     book,
                     "record_playback",
@@ -135,10 +135,14 @@ class PlaybackService : MediaSessionService() {
     private fun totalFrames(item: MediaItem) =
         item.mediaMetadata.extras?.getLong("sample_frames", Long.MAX_VALUE) ?: Long.MAX_VALUE
 
-    private fun enqueue(action: (NativeComposition, String) -> Unit) {
-        scope.launch {
-            runCatching { composition.current()?.getString("id")?.let { action(composition, it) } }
-        }
+    private fun enqueue(
+        bookId: String? =
+            session?.player?.currentMediaItem?.mediaMetadata?.extras?.getString("book_id"),
+        action: (NativeComposition, String) -> Unit,
+    ) {
+        // Capture authority before dispatch: the library pointer may change while IO is queued.
+        val captured = bookId ?: composition.current()?.optString("id") ?: return
+        scope.launch { runCatching { action(composition, captured) } }
     }
 
     private fun checkpoint() {
@@ -165,7 +169,7 @@ class PlaybackService : MediaSessionService() {
         positionedId = item.mediaId
         val frame = frames(item, milliseconds)
         val intent = desiredPlaying
-        enqueue { host, book ->
+        enqueue(item.mediaMetadata.extras?.getString("book_id")) { host, book ->
             host.command(
                 book,
                 "set_listening_position",
@@ -186,19 +190,26 @@ class PlaybackService : MediaSessionService() {
         val currentId = current.mediaId
         scope.launch {
             runCatching {
-                val book = composition.current() ?: return@runCatching
-                val snapshot = composition.observe(book.getString("id")).getJSONObject("snapshot")
+                val bookId =
+                    current.mediaMetadata.extras?.getString("book_id")
+                        ?: composition.current()?.getString("id")
+                        ?: return@runCatching
+                val snapshot = composition.observe(bookId).getJSONObject("snapshot")
                 val utterances = snapshot.getJSONArray("utterances")
                 val ordered = (0 until utterances.length()).map { utterances.getJSONObject(it) }
                 val index =
                     ordered.indexOfFirst { it.getString("logical_utterance_id") == currentId }
                 if (index < 0) return@runCatching
-                val playlistFile = java.io.File(composition.home, "playlist.json")
-                if (!playlistFile.exists()) return@runCatching
-                val playlist = org.json.JSONArray(playlistFile.readText())
+                val nextId =
+                    ordered
+                        .drop(index + 1)
+                        .firstOrNull { it.optBoolean("included", true) }
+                        ?.getString("logical_utterance_id")
                 val entries =
-                    (0 until playlist.length())
-                        .map { playlist.getJSONObject(it) }
+                    ReaderLibrary.objects(
+                            if (nextId == null) org.json.JSONArray()
+                            else ReaderLibrary.playlist(bookId, snapshot, nextId)
+                        )
                         .associateBy { it.getString("logical_id") }
                 val next = mutableListOf<MediaItem>()
                 for (utterance in ordered.drop(index + 1)) {
@@ -220,10 +231,11 @@ class PlaybackService : MediaSessionService() {
                             )
                             .setMediaMetadata(
                                 MediaMetadata.Builder()
-                                    .setTitle(book.getString("name"))
+                                    .setTitle(current.mediaMetadata.title)
                                     .setArtist("Whisperbook")
                                     .setExtras(
                                         android.os.Bundle().apply {
+                                            putString("book_id", bookId)
                                             putInt("sample_rate", entry.getInt("sample_rate"))
                                             putLong("sample_frames", entry.getLong("sample_frames"))
                                             putString(

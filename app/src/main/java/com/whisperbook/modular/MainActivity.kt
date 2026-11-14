@@ -12,6 +12,7 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -141,6 +142,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         composition = NativeComposition(this)
         book = runCatching { composition.current() }.getOrNull()
+        composition.books()
         val future =
             MediaController.Builder(
                     this,
@@ -190,37 +192,27 @@ class MainActivity : ComponentActivity() {
         )
     }
 
-    private fun loadPlaylist(): JSONArray =
+    internal fun loadPlaylist(requestedId: String? = null): JSONArray =
         runCatching {
                 val current = composition.current() ?: return JSONArray()
                 val snapshot =
                     composition.observe(current.getString("id")).getJSONObject("snapshot")
-                val utterances = snapshot.getJSONArray("utterances")
-                val ready =
-                    (0 until utterances.length())
-                        .map { utterances.getJSONObject(it) }
-                        .associateBy { it.getString("logical_utterance_id") }
-                val entries = JSONArray(File(composition.home, "playlist.json").readText())
-                JSONArray(
-                    (0 until entries.length())
-                        .map { entries.getJSONObject(it) }
-                        .filter { entry ->
-                            entry.optString("book_id") == current.getString("id") &&
-                                ready[entry.optString("logical_id")]
-                                    ?.optJSONObject("adopted_take")
-                                    ?.optJSONObject("take")
-                                    ?.optString("sha256") ==
-                                    entry.getJSONObject("take").getString("sha256")
-                        }
-                )
+                ReaderLibrary.playlist(current.getString("id"), snapshot, requestedId).also {
+                    entries ->
+                    ReaderLibrary.objects(entries).forEach {
+                        composition.objectFile(it.getJSONObject("audio"))
+                    }
+                }
             }
             .getOrDefault(JSONArray())
 
-    private fun play(playlist: JSONArray, index: Int = 0) {
+    private fun play(playlist: JSONArray, index: Int? = null) {
         val player = controller ?: return
+        if (playlist.length() == 0) return
+        val currentBook = book ?: return
+        val snapshot = composition.observe(currentBook.getString("id")).getJSONObject("snapshot")
         val items =
-            (0 until playlist.length()).map { i ->
-                val entry = playlist.getJSONObject(i)
+            ReaderLibrary.objects(playlist).map { entry ->
                 MediaItem.Builder()
                     .setMediaId(entry.getString("logical_id"))
                     .setUri(
@@ -230,10 +222,11 @@ class MainActivity : ComponentActivity() {
                     )
                     .setMediaMetadata(
                         MediaMetadata.Builder()
-                            .setTitle(book?.getString("name"))
+                            .setTitle(currentBook.getString("name"))
                             .setArtist("Whisperbook")
                             .setExtras(
                                 Bundle().apply {
+                                    putString("book_id", currentBook.getString("id"))
                                     putInt("sample_rate", entry.getInt("sample_rate"))
                                     putLong("sample_frames", entry.getLong("sample_frames"))
                                     putString("take", entry.getJSONObject("take").toString())
@@ -243,14 +236,40 @@ class MainActivity : ComponentActivity() {
                     )
                     .build()
             }
-        player.setMediaItems(items, index.coerceIn(0, items.lastIndex), 0)
+        val (selected, positionMs) = ReaderLibrary.playbackStart(playlist, snapshot, index)
+        player.setMediaItems(items, selected, positionMs)
         player.prepare()
         player.play()
+    }
+
+    private fun openLibraryBook(id: String) {
+        stopService(Intent(this, PreparationService::class.java))
+        controller?.stop()
+        controller?.clearMediaItems()
+        runCatching { composition.openBook(id) }
+            .onSuccess {
+                book = it
+                library = false
+                message = null
+            }
+            .onFailure { message = it.message }
+    }
+
+    private fun refreshAfterChange(bookId: String) {
+        controller?.let { player ->
+            if (
+                player.currentMediaItemIndex >= 0 &&
+                    player.currentMediaItemIndex + 1 < player.mediaItemCount
+            )
+                player.removeMediaItems(player.currentMediaItemIndex + 1, player.mediaItemCount)
+        }
+        if (book?.optString("id") == bookId) book = composition.current()
     }
 
     @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
     @Composable
     private fun Reader() {
+        val readerList = rememberLazyListState()
         var status by remember { mutableStateOf(JSONObject()) }
         var playlist by remember { mutableStateOf(JSONArray()) }
         var playing by remember { mutableStateOf(false) }
@@ -263,6 +282,22 @@ class MainActivity : ComponentActivity() {
         var address by remember { mutableStateOf("") }
         var snapshot by remember { mutableStateOf(JSONObject()) }
         var selectedCharacter by remember { mutableStateOf("narrator") }
+        var savedBooks by remember { mutableStateOf(emptyList<JSONObject>()) }
+        var showArchived by remember { mutableStateOf(false) }
+        var storageBytes by remember { mutableLongStateOf(0) }
+        var contents by remember { mutableStateOf(false) }
+        var correctionHistory by remember { mutableStateOf(false) }
+        var editPassage by remember { mutableStateOf<JSONObject?>(null) }
+        var editedText by remember { mutableStateOf("") }
+        var showAllCharacters by remember(book?.optString("id")) { mutableStateOf(false) }
+        var revealCharacters by remember { mutableStateOf(false) }
+        var archiveCandidate by remember { mutableStateOf<JSONObject?>(null) }
+        LaunchedEffect(library, book?.optString("id"), showArchived) {
+            withContext(Dispatchers.IO) {
+                savedBooks = composition.books(showArchived)
+                storageBytes = composition.storageBytes()
+            }
+        }
         LaunchedEffect(book?.optString("id")) {
             while (true) {
                 withContext(Dispatchers.IO) {
@@ -314,9 +349,27 @@ class MainActivity : ComponentActivity() {
                 acceptedUtterances.getJSONObject(it).getString("logical_utterance_id") == currentId
             } && (controller?.mediaItemCount ?: 0) > 0
         val passages =
-            if (currentBook?.has("script") == true)
-                currentBook.getJSONObject("script").getJSONArray("utterances")
+            if (acceptedUtterances.length() > 0)
+                JSONArray(
+                    ReaderLibrary.objects(acceptedUtterances).map {
+                        JSONObject(it.toString())
+                            .put("utterance_id", it.getString("script_utterance_id"))
+                    }
+                )
             else currentBook?.getJSONObject("reading")?.getJSONArray("blocks") ?: JSONArray()
+        LaunchedEffect(currentId, playing) {
+            if (playing && !library) {
+                val at =
+                    ReaderLibrary.objects(passages).indexOfFirst {
+                        it.optString("logical_utterance_id") == currentId
+                    }
+                val headers =
+                    1 +
+                        (if (status.optString("state") in setOf("preparing", "error")) 1 else 0) +
+                        (if (message != null) 1 else 0)
+                if (at >= 0) readerList.animateScrollToItem(at + headers)
+            }
+        }
         Scaffold(
             containerColor = Paper,
             topBar = {
@@ -337,6 +390,11 @@ class MainActivity : ComponentActivity() {
                     actions = {
                         IconButton(onClick = { modelsPanel = true }) {
                             Icon(Icons.Rounded.DownloadForOffline, "Offline model setup")
+                        }
+                        if (currentBook != null && !library) {
+                            IconButton(onClick = { contents = true }) {
+                                Icon(Icons.Rounded.List, "Contents and cleanup")
+                            }
                         }
                         if (currentBook != null && !library)
                             IconButton(onClick = { voiceMenu = true }) {
@@ -443,22 +501,56 @@ class MainActivity : ComponentActivity() {
                         lineHeight = 28.sp,
                         color = Muted,
                     )
-                    if (currentBook != null) {
-                        HorizontalDivider(color = Hairline)
-                        ListItem(
-                            headlineContent = {
-                                Text(
-                                    currentBook.getString("name"),
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            },
-                            supportingContent = { Text("Continue reading") },
-                            leadingContent = { Icon(Icons.Rounded.MenuBook, null) },
-                            modifier = Modifier.clickable { library = false },
-                            colors = ListItemDefaults.colors(containerColor = Paper),
-                        )
+                    TextButton(onClick = { showArchived = !showArchived }) {
+                        Text(if (showArchived) "Hide archived books" else "Show archived books")
                     }
+                    if (savedBooks.isNotEmpty()) {
+                        HorizontalDivider(color = Hairline)
+                        savedBooks.forEach { saved ->
+                            ListItem(
+                                headlineContent = {
+                                    Text(
+                                        saved.getString("name"),
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                },
+                                supportingContent = {
+                                    Text(
+                                        if (saved.optBoolean("archived"))
+                                            "Archived · tap to restore"
+                                        else if (
+                                            saved.optString("id") == currentBook?.optString("id")
+                                        )
+                                            "Continue reading"
+                                        else "Open saved book"
+                                    )
+                                },
+                                leadingContent = { Icon(Icons.Rounded.MenuBook, null) },
+                                trailingContent = {
+                                    if (!saved.optBoolean("archived"))
+                                        IconButton(onClick = { archiveCandidate = saved }) {
+                                            Icon(
+                                                Icons.Rounded.Archive,
+                                                "Archive ${saved.getString("name")}",
+                                            )
+                                        }
+                                },
+                                modifier =
+                                    Modifier.clickable {
+                                        if (saved.optBoolean("archived"))
+                                            composition.restoreBook(saved.getString("id"))
+                                        openLibraryBook(saved.getString("id"))
+                                    },
+                                colors = ListItemDefaults.colors(containerColor = Paper),
+                            )
+                        }
+                    }
+                    Text(
+                        "Local storage: ${android.text.format.Formatter.formatFileSize(this@MainActivity, storageBytes)} · books, recordings and model packs",
+                        fontSize = 13.sp,
+                        color = Muted,
+                    )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf("en" to "English", "fr" to "Français").forEach { (code, label) ->
                             FilterChip(
@@ -554,6 +646,7 @@ class MainActivity : ComponentActivity() {
             } else {
                 LazyColumn(
                     Modifier.fillMaxSize().padding(padding),
+                    state = readerList,
                     contentPadding =
                         PaddingValues(start = 28.dp, end = 28.dp, top = 24.dp, bottom = 40.dp),
                     verticalArrangement = Arrangement.spacedBy(24.dp),
@@ -606,14 +699,17 @@ class MainActivity : ComponentActivity() {
                         },
                     ) { index, passage ->
                         val text = passage.getString("text")
-                        val entry =
-                            (0 until playlist.length())
-                                .map { playlist.getJSONObject(it) }
-                                .firstOrNull {
-                                    it.optString("utterance_id") ==
-                                        passage.optString("utterance_id")
-                                }
-                        val active = entry?.optString("logical_id") == currentId
+                        val logicalId = passage.optString("logical_utterance_id")
+                        val ready =
+                            passage.optJSONObject("adopted_take") != null &&
+                                passage.optBoolean("included", true)
+                        val active = logicalId.isNotEmpty() && logicalId == currentId
+                        if (passage.has("included") && !passage.optBoolean("included", true))
+                            Text(
+                                "Skipped for narration · hold to read this passage",
+                                fontSize = 13.sp,
+                                color = Muted,
+                            )
                         Text(
                             text,
                             fontSize = 21.sp,
@@ -628,13 +724,7 @@ class MainActivity : ComponentActivity() {
                                     )
                                     .combinedClickable(
                                         onClick = {
-                                            if (entry != null)
-                                                play(
-                                                    playlist,
-                                                    (0 until playlist.length()).first {
-                                                        playlist.getJSONObject(it) == entry
-                                                    },
-                                                )
+                                            if (ready) play(loadPlaylist(logicalId), 0)
                                             else if (currentBook.has("script"))
                                                 selectedPassage = passage
                                         },
@@ -715,6 +805,277 @@ class MainActivity : ComponentActivity() {
                     }
                 },
             )
+        if (contents && currentBook != null) {
+            val reading = snapshot.optJSONObject("reading") ?: currentBook.getJSONObject("reading")
+            val chapters = ReaderLibrary.objects(reading.optJSONArray("chapters"))
+            val selected = snapshot.optJSONArray("chapter_selection")
+            AlertDialog(
+                onDismissRequest = { contents = false },
+                containerColor = Paper,
+                title = { Text("Contents and cleanup") },
+                text = {
+                    Column(
+                        Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Text(
+                            "Choose chapters for narration. Your reading text stays available.",
+                            color = Muted,
+                        )
+                        chapters.forEach { chapter ->
+                            val id = chapter.getString("chapter_id")
+                            val included =
+                                selected == null ||
+                                    (0 until selected.length()).any { selected.getString(it) == id }
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Checkbox(
+                                    checked = included,
+                                    onCheckedChange = { enabled ->
+                                        activityScope.launch {
+                                            runCatching {
+                                                    withContext(Dispatchers.IO) {
+                                                        val fresh =
+                                                            composition
+                                                                .observe(
+                                                                    currentBook.getString("id")
+                                                                )
+                                                                .getJSONObject("snapshot")
+                                                        val prior =
+                                                            fresh.optJSONArray("chapter_selection")
+                                                        val ids =
+                                                            chapters
+                                                                .map { it.getString("chapter_id") }
+                                                                .filter {
+                                                                    if (it == id) enabled
+                                                                    else
+                                                                        prior == null ||
+                                                                            (0 until prior.length())
+                                                                                .any { n ->
+                                                                                    prior.getString(
+                                                                                        n
+                                                                                    ) == it
+                                                                                }
+                                                                }
+                                                        composition.command(
+                                                            currentBook.getString("id"),
+                                                            "set_chapter_selection",
+                                                            JSONObject()
+                                                                .put("chapter_ids", JSONArray(ids)),
+                                                        )
+                                                    }
+                                                }
+                                                .onSuccess {
+                                                    refreshAfterChange(currentBook.getString("id"))
+                                                    prepare()
+                                                }
+                                                .onFailure { message = it.message }
+                                        }
+                                    },
+                                )
+                                Text(chapter.optString("title", id), Modifier.weight(1f))
+                            }
+                        }
+                        HorizontalDivider(color = Hairline)
+                        TextButton(
+                            onClick = {
+                                contents = false
+                                correctionHistory = true
+                            }
+                        ) {
+                            Text("Review corrections and undo")
+                        }
+                        Text("Original cleanup review", fontWeight = FontWeight.SemiBold)
+                        Text(
+                            "Original text remains preserved. Touch and hold a skipped passage in the reader to read it aloud or edit it. Excluded page furniture is shown below for review.",
+                            fontSize = 14.sp,
+                            color = Muted,
+                        )
+                        val originalBlocks =
+                            ReaderLibrary.objects(
+                                currentBook.getJSONObject("reading").optJSONArray("blocks")
+                            )
+                        originalBlocks
+                            .filter {
+                                it.optString("role") !in setOf("narration", "dialogue", "heading")
+                            }
+                            .forEach { block ->
+                                Text(
+                                    block.optString("role").replace('_', ' '),
+                                    fontSize = 12.sp,
+                                    color = Muted,
+                                )
+                                Text(block.getString("text"), fontSize = 15.sp)
+                            }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { contents = false }) { Text("Close contents") }
+                },
+            )
+        }
+        if (correctionHistory && currentBook != null)
+            AlertDialog(
+                onDismissRequest = { correctionHistory = false },
+                containerColor = Paper,
+                title = { Text("Corrections") },
+                text = {
+                    Column(
+                        Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        val records =
+                            ReaderLibrary.objects(snapshot.optJSONArray("corrections")).asReversed()
+                        if (records.isEmpty())
+                            Text("No corrections yet. Touch and hold a passage to edit it.")
+                        records.forEach { record ->
+                            val correction = record.getJSONObject("correction")
+                            val active = record.optBoolean("active", true)
+                            val placement =
+                                record.optJSONObject("placement")?.optString("status", "unplaced")
+                                    ?: "unplaced"
+                            Text(
+                                "${correction.getString("kind").replaceFirstChar { it.uppercase() }} · ${if (!active) "undone" else placement}",
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                correction.getJSONObject("anchor").getString("quote"),
+                                fontSize = 14.sp,
+                                maxLines = 3,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (correction.getString("kind") == "text")
+                                Text("→ ${correction.getString("value")}", fontSize = 14.sp)
+                            if (active)
+                                TextButton(
+                                    onClick = {
+                                        activityScope.launch {
+                                            runCatching {
+                                                    withContext(Dispatchers.IO) {
+                                                        composition.command(
+                                                            currentBook.getString("id"),
+                                                            "undo_correction",
+                                                            JSONObject()
+                                                                .put(
+                                                                    "correction_id",
+                                                                    correction.getString(
+                                                                        "correction_id"
+                                                                    ),
+                                                                ),
+                                                        )
+                                                    }
+                                                }
+                                                .onSuccess {
+                                                    refreshAfterChange(currentBook.getString("id"))
+                                                    message = "Correction undone."
+                                                    prepare()
+                                                }
+                                                .onFailure { message = it.message }
+                                        }
+                                    }
+                                ) {
+                                    Text("Undo correction")
+                                }
+                            HorizontalDivider(color = Hairline)
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { correctionHistory = false }) {
+                        Text("Close corrections")
+                    }
+                },
+            )
+        if (editPassage != null && currentBook != null)
+            AlertDialog(
+                onDismissRequest = { editPassage = null },
+                containerColor = Paper,
+                title = { Text("Edit reading text") },
+                text = {
+                    OutlinedTextField(
+                        value = editedText,
+                        onValueChange = { editedText = it },
+                        label = { Text("Text for this passage") },
+                        minLines = 3,
+                        maxLines = 8,
+                    )
+                },
+                confirmButton = {
+                    TextButton(
+                        enabled = editedText.isNotBlank(),
+                        onClick = {
+                            saveCorrection(currentBook, editPassage!!, "text", editedText) {
+                                prepare()
+                            }
+                            editPassage = null
+                        },
+                    ) {
+                        Text("Save correction")
+                    }
+                },
+                dismissButton = { TextButton(onClick = { editPassage = null }) { Text("Cancel") } },
+            )
+        if (revealCharacters)
+            AlertDialog(
+                onDismissRequest = { revealCharacters = false },
+                containerColor = Paper,
+                title = { Text("Reveal all proposed characters?") },
+                text = {
+                    Text(
+                        "This includes names from chapters you have not reached. Speaker proposals may need correction."
+                    )
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            showAllCharacters = true
+                            revealCharacters = false
+                        }
+                    ) {
+                        Text("Reveal characters")
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { revealCharacters = false }) { Text("Keep names hidden") }
+                },
+            )
+        archiveCandidate?.let { saved ->
+            AlertDialog(
+                onDismissRequest = { archiveCandidate = null },
+                containerColor = Paper,
+                title = { Text("Archive this book?") },
+                text = {
+                    Text(
+                        "It will leave your library. Sources, recordings and corrections remain on this device; archiving does not reclaim storage."
+                    )
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            if (book?.optString("id") == saved.getString("id")) {
+                                stopService(
+                                    Intent(this@MainActivity, PreparationService::class.java)
+                                )
+                                controller?.stop()
+                                controller?.clearMediaItems()
+                            }
+                            composition.archiveBook(saved.getString("id"))
+                            book = composition.current()
+                            savedBooks = composition.books(showArchived)
+                            archiveCandidate = null
+                            library = true
+                        }
+                    ) {
+                        Text("Archive book")
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { archiveCandidate = null }) { Text("Keep book") }
+                },
+            )
+        }
         if (modelsPanel)
             ModelPanel(
                 ModelPacks(this),
@@ -745,11 +1106,16 @@ class MainActivity : ComponentActivity() {
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
                     Text(
-                        if (selectedPassage != null) "Passage voice" else "Reading voices",
+                        if (selectedPassage != null) "Edit passage" else "Reading voices",
                         fontSize = 24.sp,
                         fontWeight = FontWeight.Medium,
                     )
-                    val characters = snapshot.optJSONObject("characters") ?: JSONObject()
+                    val characters =
+                        ReaderLibrary.visibleCharacters(
+                            snapshot,
+                            showAllCharacters,
+                            selectedPassage?.optString("logical_utterance_id"),
+                        )
                     if (selectedPassage == null) {
                         Text("Choose a character, then a voice", fontSize = 14.sp, color = Muted)
                         FlowRow(
@@ -761,19 +1127,15 @@ class MainActivity : ComponentActivity() {
                                 onClick = { selectedCharacter = "narrator" },
                                 label = { Text("Narrator") },
                             )
-                            characters
-                                .keys()
-                                .asSequence()
-                                .filter { it != "narrator" && it != "unknown" }
-                                .forEach { id ->
-                                    val character = characters.getJSONObject(id)
-                                    val aliases = character.optJSONArray("aliases")
-                                    FilterChip(
-                                        selected = selectedCharacter == id,
-                                        onClick = { selectedCharacter = id },
-                                        label = { Text(aliases?.optString(0, id) ?: id) },
-                                    )
-                                }
+                            characters.forEach { (id, character) ->
+                                FilterChip(
+                                    selected = selectedCharacter == id,
+                                    onClick = { selectedCharacter = id },
+                                    label = {
+                                        Text(ReaderLibrary.characterLabel(snapshot, id, character))
+                                    },
+                                )
+                            }
                         }
                     }
                     selectedPassage?.let {
@@ -786,20 +1148,64 @@ class MainActivity : ComponentActivity() {
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    Text("Offline voices installed on this device", fontSize = 14.sp, color = Muted)
+                    if (!showAllCharacters)
+                        TextButton(onClick = { revealCharacters = true }) {
+                            Text("Show all proposed characters…")
+                        }
+                    selectedPassage?.let { passage ->
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            TextButton(
+                                onClick = {
+                                    editPassage = passage
+                                    editedText = passage.getString("text")
+                                    selectedPassage = null
+                                    voiceMenu = false
+                                }
+                            ) {
+                                Text("Edit text")
+                            }
+                            TextButton(
+                                onClick = {
+                                    saveCorrection(
+                                        currentBook!!,
+                                        passage,
+                                        "inclusion",
+                                        if (passage.optBoolean("included", true)) "false"
+                                        else "true",
+                                    ) {
+                                        prepare()
+                                    }
+                                    selectedPassage = null
+                                }
+                            ) {
+                                Text(
+                                    if (passage.optBoolean("included", true)) "Skip passage"
+                                    else "Read passage"
+                                )
+                            }
+                            TextButton(
+                                onClick = {
+                                    saveCorrection(
+                                        currentBook!!,
+                                        passage,
+                                        "regenerate",
+                                        "reader-${UUID.randomUUID()}",
+                                    ) {
+                                        prepare()
+                                    }
+                                    selectedPassage = null
+                                }
+                            ) {
+                                Text("Say it again")
+                            }
+                        }
+                    }
+                    Text("Offline voices pinned to this book", fontSize = 14.sp, color = Muted)
                     val cachedVoices = currentBook?.optJSONArray("voices") ?: JSONArray()
-                    val expectedEngine =
-                        if (ModelPacks(this@MainActivity).selected("voice")) "Supertonic 3"
-                        else "Android system"
-                    val voices =
-                        if (
-                            cachedVoices.length() > 0 &&
-                                cachedVoices
-                                    .getJSONObject(0)
-                                    .optString("engine", "Android system") == expectedEngine
-                        )
-                            cachedVoices
-                        else JSONArray()
+                    val voices = cachedVoices
                     if (voices.length() == 0) {
                         Text(
                             "Prepare the first passage to find voices for this book.",
@@ -842,7 +1248,30 @@ class MainActivity : ComponentActivity() {
                                     },
                                     leadingContent = {
                                         RadioButton(
-                                            selected = name == currentBook?.optString("voice"),
+                                            selected =
+                                                name ==
+                                                    (if (selectedPassage != null)
+                                                        selectedPassage?.optString("voice_id")
+                                                    else
+                                                        snapshot
+                                                            .optJSONObject("characters")
+                                                            ?.optJSONObject(selectedCharacter)
+                                                            ?.optString("voice_id")
+                                                            ?.takeIf { it.isNotEmpty() }
+                                                            ?: if (selectedCharacter == "narrator")
+                                                                currentBook?.optString("voice")
+                                                            else
+                                                                ReaderLibrary.objects(
+                                                                        snapshot.optJSONArray(
+                                                                            "utterances"
+                                                                        )
+                                                                    )
+                                                                    .firstOrNull {
+                                                                        it.optString(
+                                                                            "logical_character_id"
+                                                                        ) == selectedCharacter
+                                                                    }
+                                                                    ?.optString("voice_id")),
                                             onClick = null,
                                         )
                                     },
@@ -910,29 +1339,116 @@ class MainActivity : ComponentActivity() {
                             ) {
                                 Text("Narrator")
                             }
-                            characters
-                                .keys()
-                                .asSequence()
-                                .filter { it != "narrator" && it != "unknown" }
-                                .forEach { id ->
-                                    val aliases =
-                                        characters.getJSONObject(id).optJSONArray("aliases")
-                                    TextButton(
-                                        onClick = {
-                                            saveCorrection(
-                                                currentBook!!,
-                                                selectedPassage!!,
-                                                "speaker",
-                                                id,
-                                            ) {
-                                                prepare(currentBook.optString("voice"))
-                                            }
-                                            selectedPassage = null
-                                        }
+                            TextButton(
+                                onClick = {
+                                    saveCorrection(
+                                        currentBook!!,
+                                        selectedPassage!!,
+                                        "speaker",
+                                        "unknown",
                                     ) {
-                                        Text(aliases?.optString(0, id) ?: id)
+                                        prepare()
                                     }
+                                    selectedPassage = null
                                 }
+                            ) {
+                                Text("Unknown speaker")
+                            }
+                            characters.forEach { (id, character) ->
+                                TextButton(
+                                    onClick = {
+                                        saveCorrection(
+                                            currentBook!!,
+                                            selectedPassage!!,
+                                            "speaker",
+                                            id,
+                                        ) {
+                                            prepare(currentBook.optString("voice"))
+                                        }
+                                        selectedPassage = null
+                                    }
+                                ) {
+                                    Text(ReaderLibrary.characterLabel(snapshot, id, character))
+                                }
+                            }
+                        }
+                    }
+                    selectedPassage?.let { passage ->
+                        val proposals =
+                            remember(
+                                snapshot.optLong("revision"),
+                                passage.optString("logical_utterance_id"),
+                                showAllCharacters,
+                            ) {
+                                runCatching {
+                                    ReaderLibrary.characterProposals(
+                                        composition,
+                                        currentBook!!,
+                                        snapshot,
+                                        passage.optString("logical_utterance_id"),
+                                        showAllCharacters,
+                                    )
+                                }
+                            }
+                        proposals.exceptionOrNull()?.let {
+                            Text(
+                                it.message ?: "Character proposals are unavailable.",
+                                color = Muted,
+                                fontSize = 13.sp,
+                            )
+                        }
+                        val unconfirmed = proposals.getOrDefault(emptyList())
+                        if (unconfirmed.isNotEmpty()) {
+                            Text("Unconfirmed name proposals", fontWeight = FontWeight.SemiBold)
+                            Text(
+                                "Accept a source name only if it is this speaker. Names are separate proposals, including when their labels match.",
+                                fontSize = 13.sp,
+                                color = Muted,
+                            )
+                            unconfirmed.forEach { proposal ->
+                                ListItem(
+                                    headlineContent = { Text("${proposal.label} · Unconfirmed") },
+                                    supportingContent = {
+                                        Text(
+                                            "${proposal.chapter} · ${proposal.evidence}",
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    },
+                                    trailingContent = {
+                                        Text("Use speaker", color = Accent, fontSize = 13.sp)
+                                    },
+                                    modifier =
+                                        Modifier.clickable {
+                                            activityScope.launch {
+                                                runCatching {
+                                                        withContext(Dispatchers.IO) {
+                                                            composition.acceptCharacterProposal(
+                                                                currentBook!!.getString("id"),
+                                                                proposal.candidateId,
+                                                            )
+                                                        }
+                                                    }
+                                                    .onSuccess { logicalId ->
+                                                        saveCorrection(
+                                                            currentBook!!,
+                                                            passage,
+                                                            "speaker",
+                                                            logicalId,
+                                                        ) {
+                                                            prepare()
+                                                        }
+                                                        selectedPassage = null
+                                                    }
+                                                    .onFailure {
+                                                        message = it.message
+                                                        selectedPassage = null
+                                                    }
+                                            }
+                                        },
+                                    colors = ListItemDefaults.colors(containerColor = Paper),
+                                )
+                            }
                         }
                     }
                     Text(
@@ -966,21 +1482,8 @@ class MainActivity : ComponentActivity() {
                                     it.optString("script_utterance_id") ==
                                         passage.optString("utterance_id")
                                 } ?: error("Prepare narration before editing this passage.")
-                        val readingBlocks = book.getJSONObject("reading").getJSONArray("blocks")
-                        val block =
-                            (0 until readingBlocks.length())
-                                .map { readingBlocks.getJSONObject(it) }
-                                .first { it.getString("block_id") == passage.getString("block_id") }
-                        val sourceRange = block.getJSONArray("source_ranges").getJSONObject(0)
-                        val local =
-                            passage.optJSONObject("range")
-                                ?: JSONObject()
-                                    .put("start", 0)
-                                    .put("end", passage.getString("text").toByteArray().size)
-                        val range =
-                            JSONObject()
-                                .put("start", sourceRange.getLong("start") + local.getLong("start"))
-                                .put("end", sourceRange.getLong("start") + local.getLong("end"))
+                        val snapshot =
+                            composition.observe(book.getString("id")).getJSONObject("snapshot")
                         val correction =
                             JSONObject()
                                 .put("correction_id", UUID.randomUUID().toString())
@@ -990,12 +1493,7 @@ class MainActivity : ComponentActivity() {
                                 .put("made_at", Instant.now().toString())
                                 .put(
                                     "anchor",
-                                    JSONObject()
-                                        .put("source_snapshot", book.getJSONObject("source"))
-                                        .put("range", range)
-                                        .put("quote", passage.getString("text"))
-                                        .put("prefix", "")
-                                        .put("suffix", ""),
+                                    ReaderLibrary.anchor(composition, book, snapshot, logical),
                                 )
                         composition.command(
                             book.getString("id"),
@@ -1004,18 +1502,20 @@ class MainActivity : ComponentActivity() {
                         )
                     }
                 }
-                .onSuccess {
-                    controller?.let { player ->
-                        if (
-                            player.currentMediaItemIndex >= 0 &&
-                                player.currentMediaItemIndex + 1 < player.mediaItemCount
-                        )
-                            player.removeMediaItems(
-                                player.currentMediaItemIndex + 1,
-                                player.mediaItemCount,
-                            )
+                .onSuccess { receipt ->
+                    refreshAfterChange(book.getString("id"))
+                    val result = receipt.getJSONObject("result")
+                    val placement =
+                        result.optJSONObject("placement")?.optString("status", "unplaced")
+                            ?: "unplaced"
+                    val affected = result.optJSONArray("affected_utterance_ids")?.length() ?: 0
+                    if (placement != "attached" || affected == 0)
+                        message =
+                            "Correction saved for review: $placement, $affected passages affected. Open Contents → Corrections to review or undo."
+                    else {
+                        message = "Correction saved. You can undo it in Contents → Corrections."
+                        afterSuccess()
                     }
-                    afterSuccess()
                 }
                 .onFailure { message = it.message }
         }

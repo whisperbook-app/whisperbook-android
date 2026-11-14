@@ -1,5 +1,15 @@
 # Verification — 2026-11-14
 
+## Release candidate reader changes
+
+Version **0.2.0 / versionCode 3** adds multi-book reopening and reversible archival, chapter selection, exact saved-frame restoration, contiguous accepted-audio queues, book-bound playback checkpoints, pinned per-book narration, preserved voice suggestions, source-mapped passage corrections with Undo, spoiler-limited character controls, explicit acceptance of unconfirmed source-name proposals, conservative audio retry and a free-space reserve. Interrupted imports now retain durable attempt fences; a late worker cannot activate a terminated request, and ready receipts identify the exact imported book. Production Kotlin formatting, compilation, app/test assembly and the root integration checks pass.
+
+The root-owned ARM64 emulator run verified EN/FR EPUB and PDF imports with actual furniture read-back, text corrections, Undo, chapter selection, background preparation and library/archive restoration (128.798 s); explicit Unknown→Alice acceptance with a distinct frozen voice (24.850 s); cold reader Play at the saved sample position (17.530 s); process-kill recovery with immediate retry preserving the previous book and takes (18.812 s); and injected PCM silence/clipping/duration screening (0.126 s). The legacy 0.1 profile/take upgrade check passed in 14.748 s, and abbreviation/decimal preservation through adopted speech passed in 38.235 s. An explicit online HTTPS page capture followed by offline local HTML/Cast/Supertonic preparation passed in 15.310 s. These elapsed times describe functional test runs, not stable latency benchmarks.
+
+Reader and Contents screenshots were visually inspected on the emulator; the layout remained usable without clipping. All current changes were tested on the emulator only. No new physical-device evidence or general speaker/voice-quality claim is made. Progressive first-chapter analysis is a subsequent feature and is not covered by this candidate's evidence. Historical evidence below remains tied to its stated versions and artifacts.
+
+Tested 0.2.0 candidate APK: SHA-256 `75685a58d980a4db5501e47adb7e6b7c6c6e76e847ae77594139ffe839eb1ae4`, 43,005,569 bytes. The full EN/FR neural/playback repeat was still running when this candidate checkpoint was committed; its result belongs to the subsequent release evidence.
+
 The functional evidence below was captured at version 0.1.0 / versionCode 1, before the initial repository commits. The feature commit bumps the app to 0.1.1 / versionCode 2; its version-only build and lint checks are retained in `build/commit-0.1.1-build.txt`. The physical phone retains the previously validated 0.1.0 APK; this commit does not redeploy it.
 
 ## Build and interface checks
