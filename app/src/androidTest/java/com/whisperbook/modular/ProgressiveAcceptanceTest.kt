@@ -1,8 +1,10 @@
 package com.whisperbook.modular
 
+import android.Manifest
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Build
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.core.content.ContextCompat
@@ -225,6 +227,19 @@ class ProgressiveAcceptanceTest {
             "Never run these expensive acceptance gates on a phone",
             Build.HARDWARE in setOf("ranchu", "goldfish") || Build.MODEL.startsWith("sdk_gphone"),
         )
+        // Start here and retry use the reader's preparation action, which requests this permission.
+        // Set up its prerequisite so the system permission dialog cannot mask the controls under test.
+        if (Build.VERSION.SDK_INT >= 33) {
+            instrumentation.uiAutomation.grantRuntimePermission(
+                context.packageName,
+                Manifest.permission.POST_NOTIFICATIONS,
+            )
+            assertEquals(
+                "Notification permission must be settled before exercising reader controls",
+                PackageManager.PERMISSION_GRANTED,
+                context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS),
+            )
+        }
         val host = NativeComposition(context)
         val packs = ModelPacks(context)
         assertTrue("Install the pinned English Supertonic pack first", packs.installed("voice"))
