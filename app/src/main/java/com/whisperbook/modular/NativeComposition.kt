@@ -545,11 +545,17 @@ class NativeComposition(val context: Context) {
 
     private fun baselineProfile(module: String, settings: JSONObject): JSONObject {
         val actualSettings = JSONObject(settings.toString())
-        if (module == "voice") actualSettings.put("text_normalization", "enfr-reading-v1")
+        val profileId = if (module == "voice") "android-system-tts-v1" else "default"
+        val adapterVersion = VoiceRouting.defaultAdapterVersion(module)
+        if (module == "voice")
+            actualSettings.put(
+                "text_normalization",
+                voiceTextNormalization(store.path, profileId, adapterVersion),
+            )
         return JSONObject()
-            .put("profile_id", if (module == "voice") "android-system-tts-v1" else "default")
+            .put("profile_id", profileId)
             .put("adapter_id", "whisperbook-$module")
-            .put("adapter_version", VoiceRouting.defaultAdapterVersion(module))
+            .put("adapter_version", adapterVersion)
             .put("model_assets", JSONArray())
             .put("settings", actualSettings)
     }
@@ -700,24 +706,23 @@ class NativeComposition(val context: Context) {
                         .put("attribution", attribution)
                 }
             )
-        if (runCatching { observe(bookId) }.isFailure)
-            command(
-                bookId,
-                "open_book",
-                JSONObject()
-                    .put("source_snapshot", source)
-                    .put(
-                        "profile",
-                        if (ModelPacks(context).selected(VoiceRouting.moduleForLanguage(language)))
-                            ModelPacks(context)
-                                .pinnedProfile(
-                                    VoiceRouting.moduleForLanguage(language),
-                                    JSONObject(),
-                                )
-                        else baselineProfile("voice", JSONObject()),
-                    )
-                    .put("input_artifacts", JSONArray(all)),
-            )
+        val existing = runCatching { observe(bookId) }.getOrNull()
+        VoiceReadingPolicy.profileToOpen(existing) {
+                if (ModelPacks(context).selected(VoiceRouting.moduleForLanguage(language)))
+                    ModelPacks(context)
+                        .pinnedProfile(VoiceRouting.moduleForLanguage(language), JSONObject())
+                else baselineProfile("voice", JSONObject())
+            }
+            ?.let { profile ->
+                command(
+                    bookId,
+                    "open_book",
+                    JSONObject()
+                        .put("source_snapshot", source)
+                        .put("profile", profile)
+                        .put("input_artifacts", JSONArray(all)),
+                )
+            }
         command(
             bookId,
             "accept_artifacts",
@@ -969,6 +974,49 @@ class NativeComposition(val context: Context) {
 
     companion object {
         private val libraryLock = Any()
+        private var voiceCapabilities: Any? = null
+        private var voiceCapabilitiesLoaded = false
+
+        /**
+         * The loaded voice processor's `describe` document as plain maps/lists, asked once per
+         * process. Null when the processor does not answer a capability document.
+         */
+        @Synchronized
+        fun voiceCapabilities(path: String): Any? {
+            if (!voiceCapabilitiesLoaded) {
+                voiceCapabilities =
+                    runCatching {
+                            val request =
+                                JSONObject().put("schema_version", 1).put("action", "describe")
+                            val response =
+                                JSONObject(NativeBridge.call("voice", path, request.toString()))
+                            when {
+                                response.optBoolean("ok") -> response.getJSONObject("result")
+                                response.has("operations") -> response
+                                else -> null
+                            }?.let { plain(it) }
+                        }
+                        .getOrNull()
+                voiceCapabilitiesLoaded = true
+            }
+            return voiceCapabilities
+        }
+
+        private fun plain(value: Any?): Any? =
+            when (value) {
+                is JSONObject -> value.keys().asSequence().associateWith { plain(value.get(it)) }
+                is JSONArray -> (0 until value.length()).map { plain(value.get(it)) }
+                JSONObject.NULL -> null
+                else -> value
+            }
+
+        fun voiceTextNormalization(storePath: String, profileId: String, adapterVersion: String) =
+            VoiceReadingPolicy.textNormalization(
+                voiceCapabilities(storePath),
+                profileId,
+                adapterVersion,
+            )
+
         const val STORAGE_RESERVE = 128L * 1024 * 1024
 
         fun digest(file: File): String {
