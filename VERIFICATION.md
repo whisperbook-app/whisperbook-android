@@ -1,5 +1,15 @@
 # Verification — 2026-11-14
 
+## Progressive 0.3 candidate
+
+Version 0.3.0 / versionCode 4 introduces first-chapter neural preparation, explicit pending chapter state, serial Cast/Voice handoffs and requested-chapter priority while retaining full readable text and pinned assignments. It also distinguishes Media3 explicit seeks from internal clock rebases, carries the requested queue start into checkpoint initialization, records automatic transition prefixes, and rejects paused completion credit.
+
+Nine plain JVM tests pass: explicit seek gaps, delayed automatic transition callback ordering, cold-resume prefix exclusion, paused seek-to-end, unseeked resume advancement, requested chapter priority, empty/excluded chapter scope and out-of-order chapter gaps. `testDebugUnitTest`, debug app and instrumentation APK assembly, Android Lint, pinned Kotlin formatting and the whitespace check pass. These tests do not execute Android audio output, model inference, foreground-service handoffs or the Compose flow.
+
+The full 0.2 neural playback repeat subsequently reached Media3 `ENDED` but failed its exact-take `heard_complete` assertions because its checkpoint ranges had small gaps. The 0.3 checkpoint changes address that code path with focused tests; an actual app replay has not verified the fix. The user explicitly deferred further app end-to-end and UI testing. Progressive playback, worker handoffs, updated queue behavior and French speech intelligibility remain unverified in the app. This is an implementation candidate, not a fully verified release.
+
+Statically built 0.3.0 debug APK SHA-256: `20fd4c85eaf5b0ac5887c5d414021cc6334a907f992739bfef640a0dd1f43e07`. It was built without a new app/device run. Subsequent native/runtime integration can change this artifact; the final candidate must record its own hash.
+
 ## Release candidate reader changes
 
 Version **0.2.0 / versionCode 3** adds multi-book reopening and reversible archival, chapter selection, exact saved-frame restoration, contiguous accepted-audio queues, book-bound playback checkpoints, pinned per-book narration, preserved voice suggestions, source-mapped passage corrections with Undo, spoiler-limited character controls, explicit acceptance of unconfirmed source-name proposals, conservative audio retry and a free-space reserve. Interrupted imports now retain durable attempt fences; a late worker cannot activate a terminated request, and ready receipts identify the exact imported book. Production Kotlin formatting, compilation, app/test assembly and the root integration checks pass.

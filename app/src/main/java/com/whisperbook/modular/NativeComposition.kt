@@ -61,7 +61,10 @@ class NativeComposition(val context: Context) {
             require(id.matches(Regex("[A-Za-z0-9_-]+")))
             if (File(booksHome, "$id.archived").exists()) return@withLibraryLock
             if (importAttempt != null)
-                check(importAttemptActive(importAttempt)) {
+                check(
+                    importAttemptActive(importAttempt) &&
+                        (activate || current()?.optString("id") == id)
+                ) {
                     "This import attempt ended before it could activate a book. Retry the import."
                 }
             if (!book.has("opened_at")) book.put("opened_at", System.currentTimeMillis())
@@ -656,9 +659,20 @@ class NativeComposition(val context: Context) {
         }
         val candidates =
             run("cast", "cast.reconcile", JSONObject().put("mention_sets", JSONArray(mentionSets)))
+        val chapterSegments =
+            JSONArray(
+                segments.mapIndexed { index, ref ->
+                    JSONObject()
+                        .put("chapter_id", chapters.getJSONObject(index).getString("chapter_id"))
+                        .put("segmentation", ref)
+                }
+            )
+        val progressive = castProfile.getString("profile_id") != "default" && segments.size > 1
         val chapterPlans =
             JSONArray(
-                segments.mapIndexed { index, segmentation ->
+                segments.take(if (progressive) 1 else segments.size).mapIndexed {
+                    index,
+                    segmentation ->
                     val attribution =
                         run(
                             "cast",
@@ -704,6 +718,18 @@ class NativeComposition(val context: Context) {
                 .put("reading_ref", reading)
                 .put("reading", readingData)
                 .put("chapter_plans", chapterPlans)
+                .put("chapter_segments", chapterSegments)
+                .put(
+                    "pending_chapters",
+                    JSONArray(
+                        if (progressive)
+                            ReaderLibrary.objects(chapterSegments).drop(1).map {
+                                it.getString("chapter_id")
+                            }
+                        else emptyList<String>()
+                    ),
+                )
+                .put("progressive_analysis", progressive)
                 .put("candidates", candidates)
                 .put("cast_profile", castProfile)
                 .put("grants", JSONArray(all))
@@ -711,6 +737,133 @@ class NativeComposition(val context: Context) {
         persist(book, importAttempt = importAttempt)
         attemptFile.delete()
         return book
+    }
+
+    fun pendingChapter(book: JSONObject, snapshot: JSONObject): String? {
+        val pending = book.optJSONArray("pending_chapters") ?: return null
+        val ids = (0 until pending.length()).map { pending.getString(it) }.toSet()
+        val selection = snapshot.optJSONArray("chapter_selection")
+        val selected =
+            if (selection == null) null
+            else (0 until selection.length()).map { selection.getString(it) }.toSet()
+        val order =
+            ReaderLibrary.objects(book.getJSONObject("reading").getJSONArray("chapters")).map {
+                it.getString("chapter_id")
+            }
+        return ChapterOrder.nextPending(
+            order,
+            ids,
+            selected,
+            book.optString("requested_chapter_id"),
+        )
+    }
+
+    fun prioritizeChapter(bookId: String, chapterId: String) {
+        val snapshot = observe(bookId).getJSONObject("snapshot")
+        val chapters =
+            ReaderLibrary.objects(snapshot.getJSONObject("reading").getJSONArray("chapters")).map {
+                it.getString("chapter_id")
+            }
+        require(chapterId in chapters) { "This chapter is unavailable." }
+        val selected = snapshot.optJSONArray("chapter_selection")
+        if (
+            selected != null &&
+                (0 until selected.length()).none { selected.getString(it) == chapterId }
+        )
+            command(
+                bookId,
+                "set_chapter_selection",
+                JSONObject()
+                    .put(
+                        "chapter_ids",
+                        JSONArray(
+                            (0 until selected.length()).map { selected.getString(it) } + chapterId
+                        ),
+                    ),
+            )
+        withLibraryLock {
+            check(current()?.optString("id") == bookId) { "A different book is open." }
+            val fresh =
+                JSONObject(File(booksHome, "$bookId.json").readText())
+                    .put("requested_chapter_id", chapterId)
+            atomic(File(booksHome, "$bookId.json"), fresh.toString().toByteArray())
+            atomic(bookFile, fresh.toString().toByteArray())
+        }
+    }
+
+    /**
+     * One neural chapter at a time; it does not mutate accepted voices, scripts or listening state.
+     */
+    fun preparePendingChapter(bookId: String, importAttempt: String): Boolean {
+        check(current()?.optString("id") == bookId && importAttemptActive(importAttempt)) {
+            "This chapter request ended."
+        }
+        requireStorage(8L * 1024 * 1024)
+        val book = current()!!
+        val chapterId =
+            pendingChapter(book, observe(bookId).getJSONObject("snapshot")) ?: return false
+        val chapter =
+            ReaderLibrary.objects(book.getJSONArray("chapter_segments")).first {
+                it.getString("chapter_id") == chapterId
+            }
+        val profile = book.getJSONObject("cast_profile")
+        check(ModelPacks(context).installed("cast")) {
+            "Install this book’s pinned character-understanding pack in Models before continuing."
+        }
+        val grants = ReaderLibrary.objects(book.getJSONArray("grants")).toMutableList()
+        val output =
+            invoke(
+                "cast",
+                "cast.attribute",
+                JSONObject()
+                    .put("reading_book", book.getJSONObject("reading_ref"))
+                    .put("segmentation", chapter.getJSONObject("segmentation"))
+                    .put("cast_candidates", book.getJSONObject("candidates")),
+                grants,
+                pinnedProfile = profile,
+            )
+        grants.addAll(output)
+        val attribution = output.first { it.getString("schema_id") == "whisperbook.attribution" }
+        check(current()?.optString("id") == bookId && importAttemptActive(importAttempt)) {
+            "This chapter request ended."
+        }
+        // Merge into current metadata so a UI priority change made during inference is retained.
+        val fresh = current()!!
+        val plans =
+            ReaderLibrary.objects(fresh.getJSONArray("chapter_plans")).filter {
+                it.getString("chapter_id") != chapterId
+            } +
+                JSONObject()
+                    .put("chapter_id", chapterId)
+                    .put("segmentation", chapter.getJSONObject("segmentation"))
+                    .put("attribution", attribution)
+        val order =
+            ReaderLibrary.objects(fresh.getJSONObject("reading").getJSONArray("chapters")).map {
+                it.getString("chapter_id")
+            }
+        fresh
+            .put(
+                "chapter_plans",
+                JSONArray(plans.sortedBy { order.indexOf(it.getString("chapter_id")) }),
+            )
+            .put(
+                "pending_chapters",
+                JSONArray(
+                    ReaderLibrary.objects(fresh.optJSONArray("chapter_segments"))
+                        .map { it.getString("chapter_id") }
+                        .filter { id -> plans.none { it.getString("chapter_id") == id } }
+                ),
+            )
+            .put(
+                "grants",
+                JSONArray(
+                    (ReaderLibrary.objects(fresh.getJSONArray("grants")) + grants).distinctBy {
+                        it.getString("sha256")
+                    }
+                ),
+            )
+        persist(fresh, activate = false, importAttempt = importAttempt)
+        return true
     }
 
     companion object {

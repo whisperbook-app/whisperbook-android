@@ -211,8 +211,10 @@ class MainActivity : ComponentActivity() {
         if (playlist.length() == 0) return
         val currentBook = book ?: return
         val snapshot = composition.observe(currentBook.getString("id")).getJSONObject("snapshot")
+        val (selected, positionMs) = ReaderLibrary.playbackStart(playlist, snapshot, index)
+        val queueToken = UUID.randomUUID().toString()
         val items =
-            ReaderLibrary.objects(playlist).map { entry ->
+            ReaderLibrary.objects(playlist).mapIndexed { itemIndex, entry ->
                 MediaItem.Builder()
                     .setMediaId(entry.getString("logical_id"))
                     .setUri(
@@ -227,6 +229,13 @@ class MainActivity : ComponentActivity() {
                             .setExtras(
                                 Bundle().apply {
                                     putString("book_id", currentBook.getString("id"))
+                                    putString("queue_token", queueToken)
+                                    putLong(
+                                        "requested_start_frame",
+                                        if (itemIndex == selected)
+                                            positionMs * entry.getInt("sample_rate") / 1000
+                                        else 0,
+                                    )
                                     putInt("sample_rate", entry.getInt("sample_rate"))
                                     putLong("sample_frames", entry.getLong("sample_frames"))
                                     putString("take", entry.getJSONObject("take").toString())
@@ -236,7 +245,6 @@ class MainActivity : ComponentActivity() {
                     )
                     .build()
             }
-        val (selected, positionMs) = ReaderLibrary.playbackStart(playlist, snapshot, index)
         player.setMediaItems(items, selected, positionMs)
         player.prepare()
         player.play()
@@ -244,6 +252,7 @@ class MainActivity : ComponentActivity() {
 
     private fun openLibraryBook(id: String) {
         stopService(Intent(this, PreparationService::class.java))
+        ChapterPipeline.cancelImport(composition)
         controller?.stop()
         controller?.clearMediaItems()
         runCatching { composition.openBook(id) }
@@ -253,6 +262,22 @@ class MainActivity : ComponentActivity() {
                 message = null
             }
             .onFailure { message = it.message }
+    }
+
+    private fun requestChapter(chapterId: String) {
+        val bookId = book?.optString("id") ?: return
+        controller?.pause()
+        controller?.clearMediaItems()
+        activityScope.launch {
+            runCatching {
+                    withContext(Dispatchers.IO) { composition.prioritizeChapter(bookId, chapterId) }
+                }
+                .onSuccess {
+                    book = composition.current()
+                    prepare()
+                }
+                .onFailure { message = it.message }
+        }
     }
 
     private fun refreshAfterChange(bookId: String) {
@@ -314,7 +339,10 @@ class MainActivity : ComponentActivity() {
                             getSystemService(android.app.ActivityManager::class.java)
                                 .runningAppProcesses
                                 .orEmpty()
-                                .any { it.processName == "$packageName:preparation" }
+                                .any {
+                                    it.processName ==
+                                        "$packageName:${status.optString("worker", "preparation")}"
+                                }
                         if (!running)
                             status =
                                 JSONObject(status.toString())
@@ -349,14 +377,8 @@ class MainActivity : ComponentActivity() {
                 acceptedUtterances.getJSONObject(it).getString("logical_utterance_id") == currentId
             } && (controller?.mediaItemCount ?: 0) > 0
         val passages =
-            if (acceptedUtterances.length() > 0)
-                JSONArray(
-                    ReaderLibrary.objects(acceptedUtterances).map {
-                        JSONObject(it.toString())
-                            .put("utterance_id", it.getString("script_utterance_id"))
-                    }
-                )
-            else currentBook?.getJSONObject("reading")?.getJSONArray("blocks") ?: JSONArray()
+            if (currentBook == null) JSONArray()
+            else ReaderLibrary.readingPassages(currentBook, snapshot)
         LaunchedEffect(currentId, playing) {
             if (playing && !library) {
                 val at =
@@ -704,6 +726,12 @@ class MainActivity : ComponentActivity() {
                             passage.optJSONObject("adopted_take") != null &&
                                 passage.optBoolean("included", true)
                         val active = logicalId.isNotEmpty() && logicalId == currentId
+                        if (passage.optBoolean("analysis_pending"))
+                            Text(
+                                "Preparation pending · tap to start this chapter",
+                                fontSize = 13.sp,
+                                color = Muted,
+                            )
                         if (passage.has("included") && !passage.optBoolean("included", true))
                             Text(
                                 "Skipped for narration · hold to read this passage",
@@ -724,12 +752,20 @@ class MainActivity : ComponentActivity() {
                                     )
                                     .combinedClickable(
                                         onClick = {
-                                            if (ready) play(loadPlaylist(logicalId), 0)
+                                            if (passage.optBoolean("analysis_pending"))
+                                                requestChapter(passage.getString("chapter_id"))
+                                            else if (ready) play(loadPlaylist(logicalId), 0)
+                                            else if (logicalId.isEmpty())
+                                                message =
+                                                    "This preserved text has no narration span in this book’s pinned analysis. It remains readable here."
                                             else if (currentBook.has("script"))
                                                 selectedPassage = passage
                                         },
                                         onLongClick = {
-                                            if (currentBook.has("script")) selectedPassage = passage
+                                            if (passage.optBoolean("analysis_pending"))
+                                                requestChapter(passage.getString("chapter_id"))
+                                            else if (logicalId.isNotEmpty())
+                                                selectedPassage = passage
                                             else voiceMenu = true
                                         },
                                     )
@@ -876,6 +912,14 @@ class MainActivity : ComponentActivity() {
                                     },
                                 )
                                 Text(chapter.optString("title", id), Modifier.weight(1f))
+                                TextButton(
+                                    onClick = {
+                                        requestChapter(id)
+                                        contents = false
+                                    }
+                                ) {
+                                    Text("Start here")
+                                }
                             }
                         }
                         HorizontalDivider(color = Hairline)

@@ -92,6 +92,10 @@ private suspend fun NativeComposition.importOnWorkerLocked(
     offload: OffloadTarget?,
 ): JSONObject {
     requireStorage(bytes.size.toLong() * 2)
+    ChapterPipeline.cancelImport(this)
+    context.stopService(Intent(context, PreparationService::class.java))
+    ChapterPipeline.awaitExit(context, "import")
+    ChapterPipeline.awaitExit(context, "preparation")
     val id = UUID.randomUUID().toString()
     val directory = File(home, "imports/$id").apply { mkdirs() }
     NativeComposition.atomic(File(directory, "source"), bytes)
@@ -222,6 +226,20 @@ class ImportService : Service() {
                 host.markImportStarted(id)
                 report("preparing", "Preparing source text and character proposals")
                 val request = JSONObject(File(directory, "request.json").readText())
+                ChapterPipeline.awaitExit(this@ImportService, "preparation")
+                if (request.optString("mode") == "chapter") {
+                    val bookId = request.getString("book_id")
+                    ChapterPipeline.report(
+                        host,
+                        bookId,
+                        "preparing",
+                        "Understanding the next selected chapter… Ready recordings remain playable.",
+                        "import",
+                    )
+                    host.preparePendingChapter(bookId, id)
+                    ChapterPipeline.startVoiceAfterImport(host, bookId, id)
+                    return@launch
+                }
                 val remote =
                     request.optJSONObject("offload")?.let {
                         OffloadTarget(
@@ -240,6 +258,22 @@ class ImportService : Service() {
                     importAttempt = id,
                 )
             } catch (e: Exception) {
+                val request =
+                    runCatching { JSONObject(File(directory, "request.json").readText()) }
+                        .getOrNull()
+                request
+                    ?.optString("book_id")
+                    ?.takeIf { it.isNotEmpty() }
+                    ?.let { bookId ->
+                        ChapterPipeline.report(
+                            host,
+                            bookId,
+                            "error",
+                            e.message
+                                ?: "Chapter analysis stopped. Your ready passages are saved; try preparing again.",
+                            "import",
+                        )
+                    }
                 report("error", e.message ?: "Book preparation stopped.")
             } finally {
                 completed = true

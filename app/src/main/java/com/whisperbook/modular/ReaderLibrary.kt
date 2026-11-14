@@ -9,15 +9,60 @@ internal object ReaderLibrary {
         if (array == null) emptyList() else (0 until array.length()).map { array.getJSONObject(it) }
 
     /** A queue starts at the requested/saved passage and ends at the first audio gap. */
-    fun playlist(bookId: String, snapshot: JSONObject, requestedId: String? = null): JSONArray {
+    fun playlist(
+        bookId: String,
+        snapshot: JSONObject,
+        requestedId: String? = null,
+        continuityFromId: String? = null,
+    ): JSONArray {
         val ordered = objects(snapshot.optJSONArray("utterances"))
         val target =
             requestedId ?: snapshot.optJSONObject("playback")?.optString("logical_utterance_id")
         val start =
             ordered.indexOfFirst { it.optString("logical_utterance_id") == target }.coerceAtLeast(0)
         val result = JSONArray()
+        val chapters =
+            objects(snapshot.optJSONObject("reading")?.optJSONArray("chapters")).map {
+                it.getString("chapter_id")
+            }
+        val selectedChapters = snapshot.optJSONArray("chapter_selection")
+        val selectedIds =
+            selectedChapters?.let { values ->
+                (0 until values.length()).map { values.getString(it) }.toSet()
+            }
+        val scripted =
+            snapshot.optJSONObject("script_refs")?.keys()?.asSequence()?.toSet() ?: emptySet()
+        fun chapterIncluded(id: String) =
+            selectedChapters == null ||
+                (0 until selectedChapters.length()).any { selectedChapters.getString(it) == id }
+        val playbackId = snapshot.optJSONObject("playback")?.optString("logical_utterance_id")
+        if (
+            requestedId == null &&
+                (playbackId.isNullOrEmpty() || playbackId == "null") &&
+                chapters.any {
+                    chapterIncluded(it) && snapshot.optJSONObject("script_refs")?.has(it) != true
+                }
+        )
+            return result
+        var previousChapter =
+            (ordered.firstOrNull { it.optString("logical_utterance_id") == continuityFromId }
+                    ?: ordered.getOrNull(start))
+                ?.optString("chapter_id")
+                ?.let { chapters.indexOf(it) } ?: -1
         for (u in ordered.drop(start)) {
             if (!u.optBoolean("included", true)) continue
+            val chapter = chapters.indexOf(u.optString("chapter_id"))
+            if (
+                ChapterOrder.crossesUnprepared(
+                    chapters,
+                    scripted,
+                    selectedIds,
+                    previousChapter,
+                    chapter,
+                )
+            )
+                break
+            previousChapter = chapter
             val sounding =
                 snapshot
                     .optJSONObject("playback")
@@ -41,6 +86,45 @@ internal object ReaderLibrary {
             )
         }
         return result
+    }
+
+    fun readingPassages(book: JSONObject, snapshot: JSONObject): JSONArray {
+        val accepted =
+            objects(snapshot.optJSONArray("utterances")).groupBy { it.getString("block_id") }
+        val reading = snapshot.optJSONObject("reading") ?: book.getJSONObject("reading")
+        val chapterFor =
+            objects(reading.getJSONArray("chapters"))
+                .flatMap { chapter ->
+                    val ids = chapter.getJSONArray("block_ids")
+                    (0 until ids.length()).map {
+                        ids.getString(it) to chapter.getString("chapter_id")
+                    }
+                }
+                .toMap()
+        return JSONArray(
+            objects(reading.getJSONArray("blocks")).flatMap { block ->
+                accepted[block.getString("block_id")]?.map {
+                    JSONObject(it.toString())
+                        .put("utterance_id", it.getString("script_utterance_id"))
+                }
+                    ?: listOf(
+                        JSONObject(block.toString())
+                            .put("chapter_id", chapterFor[block.getString("block_id")])
+                            .put(
+                                "analysis_pending",
+                                chapterFor[block.getString("block_id")]?.let {
+                                    snapshot.optJSONObject("script_refs")?.has(it) != true
+                                } ?: false,
+                            )
+                            .put(
+                                "range",
+                                JSONObject()
+                                    .put("start", 0)
+                                    .put("end", block.getString("text").toByteArray().size),
+                            )
+                    )
+            }
+        )
     }
 
     /** Only names already heard or at/before the requested listening passage are disclosed. */

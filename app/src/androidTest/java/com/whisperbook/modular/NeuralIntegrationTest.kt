@@ -258,7 +258,12 @@ class NeuralIntegrationTest {
 
     @Test fun silentNeuralCastAndVoiceEnglishAndFrench() = runBlocking { neuralPipeline(false) }
 
-    private suspend fun neuralPipeline(requireOffline: Boolean) {
+    @Test
+    fun freshNeuralAudioCheckpointsWithoutClassifierLatency() = runBlocking {
+        neuralPipeline(true, false)
+    }
+
+    private suspend fun neuralPipeline(requireOffline: Boolean, neuralCast: Boolean = true) {
         if (requireOffline) foreground()
         val connection = context.getSystemService(android.net.ConnectivityManager::class.java)
         if (requireOffline)
@@ -270,7 +275,7 @@ class NeuralIntegrationTest {
         assertTrue(packs.installed("voice"))
         assertTrue(packs.installed("cast"))
         packs.select("voice", true)
-        packs.select("cast", true)
+        packs.select("cast", neuralCast)
         val host = NativeComposition(context)
         for ((language, text) in
             listOf(
@@ -336,7 +341,7 @@ class NeuralIntegrationTest {
                     connection.activeNetwork,
                 )
             println(
-                "LOCAL_NEURAL_PIPELINE offline_verified=$requireOffline language=$language cast_profile=${packs.catalog("cast").getString("profile_id")} voice_profile=supertonic3-v1 passages=${utterances.length()}"
+                "LOCAL_NEURAL_PIPELINE offline_verified=$requireOffline language=$language cast_profile=${if (neuralCast) packs.catalog("cast").getString("profile_id") else "default"} voice_profile=supertonic3-v1 passages=${utterances.length()}"
             )
         }
     }
@@ -396,6 +401,7 @@ class NeuralIntegrationTest {
                 .get(15, java.util.concurrent.TimeUnit.SECONDS)
         try {
             instrumentation.runOnMainSync {
+                val queueToken = java.util.UUID.randomUUID().toString()
                 val items =
                     (0 until entries.length()).map { index ->
                         val entry = entries.getJSONObject(index)
@@ -408,6 +414,8 @@ class NeuralIntegrationTest {
                                     .setExtras(
                                         android.os.Bundle().apply {
                                             putString("book_id", book.getString("id"))
+                                            putString("queue_token", queueToken)
+                                            putLong("requested_start_frame", 0)
                                             putInt("sample_rate", entry.getInt("sample_rate"))
                                             putLong("sample_frames", entry.getLong("sample_frames"))
                                             putString(
@@ -424,7 +432,12 @@ class NeuralIntegrationTest {
                 player.prepare()
                 player.play()
             }
-            val deadline = System.currentTimeMillis() + 120_000
+            val audioMillis =
+                (0 until entries.length()).sumOf {
+                    entries.getJSONObject(it).getLong("sample_frames") * 1000 /
+                        entries.getJSONObject(it).getInt("sample_rate")
+                }
+            val deadline = System.currentTimeMillis() + audioMillis + 15_000
             var heard = 0
             while (System.currentTimeMillis() < deadline) {
                 val utterances =

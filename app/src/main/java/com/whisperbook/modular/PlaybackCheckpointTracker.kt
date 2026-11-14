@@ -1,23 +1,43 @@
 package com.whisperbook.modular
 
-/** Checkpoints only traversed playback intervals; a seek starts a new baseline. */
+/** Credits rendered media-clock progress; explicit seeks establish a fresh baseline. */
 internal class PlaybackCheckpointTracker(private val heard: (String, Long, Long) -> Unit) {
-    private var id: String? = null
-    private var frame = 0L
-    private var playing = false
+    private data class Position(var frame: Long, var playing: Boolean)
+
+    private val positions = mutableMapOf<String, Position>()
+
+    fun start(mediaId: String, atFrame: Long, isPlaying: Boolean) {
+        positions[mediaId] = Position(atFrame, isPlaying)
+    }
 
     fun progress(mediaId: String, atFrame: Long, isPlaying: Boolean) {
-        if (id == mediaId && playing && atFrame > frame) heard(mediaId, frame, atFrame)
-        id = mediaId
-        frame = atFrame
-        playing = isPlaying
+        val previous = positions[mediaId]
+        if (previous != null && (previous.playing || isPlaying) && atFrame > previous.frame)
+            heard(mediaId, previous.frame, atFrame)
+        positions[mediaId] = Position(atFrame, isPlaying)
     }
 
     fun finish(mediaId: String, atFrame: Long) {
-        if (id == mediaId && atFrame > frame) heard(mediaId, frame, atFrame)
-        id = mediaId
-        frame = atFrame
-        playing = false
+        val previous = positions[mediaId]
+        if (previous != null && previous.playing && atFrame > previous.frame)
+            heard(mediaId, previous.frame, atFrame)
+        positions[mediaId] = Position(atFrame, false)
+    }
+
+    /** An unseeked automatic transition proves both the old tail and an already rendered prefix. */
+    fun automaticTransition(
+        oldId: String,
+        oldEnd: Long,
+        newId: String,
+        newFrame: Long,
+        isPlaying: Boolean,
+    ) {
+        val previous = positions[oldId]
+        if (isPlaying && previous != null && oldEnd > previous.frame)
+            heard(oldId, previous.frame, oldEnd)
+        positions[oldId] = Position(oldEnd, false)
+        if (isPlaying && newFrame > 0) heard(newId, 0, newFrame)
+        positions[newId] = Position(newFrame, isPlaying)
     }
 
     fun discontinuity(
@@ -27,9 +47,9 @@ internal class PlaybackCheckpointTracker(private val heard: (String, Long, Long)
         newFrame: Long,
         isPlaying: Boolean,
     ) {
-        if (id == oldId && playing && oldFrame > frame) heard(oldId, frame, oldFrame)
-        id = newId
-        frame = newFrame
-        playing = isPlaying
+        val previous = positions[oldId]
+        if (previous != null && previous.playing && oldFrame > previous.frame)
+            heard(oldId, previous.frame, oldFrame)
+        positions[newId] = Position(newFrame, isPlaying)
     }
 }

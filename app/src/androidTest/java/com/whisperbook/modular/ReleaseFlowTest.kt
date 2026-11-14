@@ -458,8 +458,20 @@ class ReleaseFlowTest {
             }
         withTimeout(15_000) {
             while (true) {
-                val active = runCatching { JSONObject(File(host.home, "active-import.json").readText()).getString("id") }.getOrNull()
-                val name = active?.let { runCatching { JSONObject(File(host.home, "imports/$it/request.json").readText()).optString("name") }.getOrNull() }
+                val active =
+                    runCatching {
+                            JSONObject(File(host.home, "active-import.json").readText())
+                                .getString("id")
+                        }
+                        .getOrNull()
+                val name =
+                    active?.let {
+                        runCatching {
+                                JSONObject(File(host.home, "imports/$it/request.json").readText())
+                                    .optString("name")
+                            }
+                            .getOrNull()
+                    }
                 if (name == interruptedName) break
                 delay(20)
             }

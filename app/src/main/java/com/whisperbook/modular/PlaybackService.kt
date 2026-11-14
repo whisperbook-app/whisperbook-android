@@ -18,6 +18,7 @@ class PlaybackService : MediaSessionService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
     private val handler = Handler(Looper.getMainLooper())
     private val media = mutableMapOf<String, MediaItem>()
+    private val startedQueues = mutableSetOf<String>()
     private var desiredPlaying = false
     private var reportedPlaying: Boolean? = null
     private var positionedId: String? = null
@@ -57,6 +58,23 @@ class PlaybackService : MediaSessionService() {
                     item?.let {
                         media[it.mediaId] = it
                         position(it, player.currentPosition)
+                        if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED) {
+                            val extras = it.mediaMetadata.extras
+                            val token = extras?.getString("queue_token")
+                            if (token != null && startedQueues.add(token)) {
+                                val start =
+                                    extras.getLong(
+                                        "requested_start_frame",
+                                        frames(it, player.currentPosition),
+                                    )
+                                checkpoints.start(it.mediaId, start, player.playWhenReady)
+                            } else if (token == null)
+                                checkpoints.start(
+                                    it.mediaId,
+                                    frames(it, player.currentPosition),
+                                    player.playWhenReady,
+                                )
+                        }
                     }
                     checkpoint()
                 }
@@ -85,13 +103,30 @@ class PlaybackService : MediaSessionService() {
                             if (reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION)
                                 totalFrames(old)
                             else frames(old, oldPosition.positionMs)
-                        checkpoints.discontinuity(
-                            old.mediaId,
-                            oldFrame,
-                            next.mediaId,
-                            frames(next, newPosition.positionMs),
-                            player.isPlaying,
-                        )
+                        when (reason) {
+                            Player.DISCONTINUITY_REASON_AUTO_TRANSITION ->
+                                checkpoints.automaticTransition(
+                                    old.mediaId,
+                                    oldFrame,
+                                    next.mediaId,
+                                    frames(next, newPosition.positionMs),
+                                    player.playWhenReady,
+                                )
+                            Player.DISCONTINUITY_REASON_SEEK,
+                            Player.DISCONTINUITY_REASON_SEEK_ADJUSTMENT,
+                            Player.DISCONTINUITY_REASON_SKIP,
+                            Player.DISCONTINUITY_REASON_REMOVE ->
+                                checkpoints.discontinuity(
+                                    old.mediaId,
+                                    oldFrame,
+                                    next.mediaId,
+                                    frames(next, newPosition.positionMs),
+                                    player.playWhenReady,
+                                )
+                            // INTERNAL is a media-clock/timeline rebase, not listener seek intent.
+                            // The subsequent checkpoint retains the traversed baseline.
+                            else -> Unit
+                        }
                     }
                     next?.let { position(it, newPosition.positionMs) }
                     checkpoint()
@@ -150,7 +185,7 @@ class PlaybackService : MediaSessionService() {
         val item = player.currentMediaItem ?: return
         media[item.mediaId] = item
         val frame = frames(item, player.currentPosition)
-        val playing = player.isPlaying
+        val playing = player.playWhenReady
         checkpoints.progress(item.mediaId, frame, playing)
         if (reportedPlaying != desiredPlaying) {
             reportedPlaying = desiredPlaying
@@ -208,7 +243,13 @@ class PlaybackService : MediaSessionService() {
                 val entries =
                     ReaderLibrary.objects(
                             if (nextId == null) org.json.JSONArray()
-                            else ReaderLibrary.playlist(bookId, snapshot, nextId)
+                            else
+                                ReaderLibrary.playlist(
+                                    bookId,
+                                    snapshot,
+                                    nextId,
+                                    continuityFromId = currentId,
+                                )
                         )
                         .associateBy { it.getString("logical_id") }
                 val next = mutableListOf<MediaItem>()
