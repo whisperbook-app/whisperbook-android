@@ -1,6 +1,6 @@
 # Whisperbook Android
 
-Native Kotlin/Compose reader and platform composition host, version 0.1.1. MIT licensed. This repository owns Android import, model setup, processor composition, artifact resolution and Media3 playback. Document, Cast, Voice and Conductor implementations remain independent releases accessed through their C ABI.
+Native Kotlin/Compose reader and platform composition host, version 1.0.0 candidate. The application source is MIT licensed; model and runtime notices remain separate. This repository owns Android import, model setup, processor composition, artifact resolution and Media3 playback. Document, Cast, Voice and Conductor implementations remain independent releases accessed through their C ABI. Full app acceptance is deferred by the owner; builds and focused tests do not establish end-to-end acceptance.
 
 ## Build
 
@@ -9,7 +9,7 @@ Native Kotlin/Compose reader and platform composition host, version 0.1.1. MIT l
 3. Run `./gradlew :app:assembleDebug :app:assembleDebugAndroidTest`. `scripts/build-android.sh` provides repository-local Gradle and Android homes for restricted workspaces.
 4. With a connected ARM64 Android device, run `./gradlew :app:connectedDebugAndroidTest` or install the debug APK. The debug package is **com.whisperbook.modular.debug**, distinct from the existing Whisperbook app.
 
-The Gradle wrapper is pinned to 8.13. Application version is 0.4.0 / versionCode 5; bump both before a commit that changes the app. No credentials or model weights are bundled. The APK includes pinned ARM64 sherpa-onnx 2.0.1 and separately named Piper 1.13.8 C APIs with their shared exact ONNX Runtime dependency; inference implementations stay in their independent processor releases.
+The Gradle wrapper is pinned to 8.13. Application version is 1.0.0 / versionCode 6; bump both before a commit that changes the app. No credentials or model weights are bundled. The APK includes pinned ARM64 sherpa-onnx 2.0.1 and separately named Piper 1.13.8 C APIs with their shared exact ONNX Runtime dependency; inference implementations stay in their independent processor releases.
 
 ## Runtime
 
@@ -25,7 +25,7 @@ Local book preparation runs in `:import`; neural narration runs in `:preparation
 
 For a new multi-chapter neural import, immutable Document preparation and inexpensive segmentation/name proposals cover the whole book, while initial neural attribution covers the first chapter. The first chapter's actual audio becomes playable before later chapter attribution begins. The host then alternates one selected chapter's Cast work with its Voice work; an incoming process waits for the outgoing process to exit before loading its model. The frozen voice assignment, accepted corrections and listening state survive each append. Pending text remains readable, and **Contents → Start here** prioritizes a chapter. Selected chapters without accepted scripts are queue gaps; explicitly excluded chapters may be skipped. This changes when audio becomes available, without claiming an overall latency improvement. Existing completed books retain their analysis and profile pins.
 
-Voice prepares engine text, synthesizes actual Supertonic WAV bytes at its pinned 44,100 Hz output rate, then generates utterance-boundary timing and Conductor-adopted takes. System speech remains an explicitly selected alternative: its exact installed engine/version and offline voice library fingerprint are pinned, and actual system PCM is normalized to one output rate with the versioned 64-tap Hann-windowed sinc filter. Timing is coarse utterance boundary timing, with no forced alignment or observed-word claim. The Conductor queue is refreshed after every take, and a deferred sounding passage waits until its listening boundary changes. The private playlist exposes accepted takes only.
+Voice prepares engine text, synthesizes Supertonic or Piper WAV bytes at the pinned 44,100 Hz output rate, then generates utterance-boundary timing and Conductor-adopted takes. System speech remains an explicitly selected alternative: its exact installed engine/version and offline voice library fingerprint are pinned, and actual system PCM is normalized to one output rate with the versioned 64-tap Hann-windowed sinc filter. Timing is coarse utterance boundary timing, with no forced alignment or observed-word claim. The Conductor queue is refreshed after every take, and a deferred sounding passage waits until its listening boundary changes. The private playlist exposes accepted takes only.
 
 Media3 playback consumes immutable adopted WAV artifacts independently of preparation. It handles audio focus, headset disconnection, media notifications and listening-position updates. The book and accepted state persist locally across app restarts. A killed preparation job is reported as interrupted and can be retried; no automatic model redownload occurs. System voices may differ by device; missing EN/FR offline voices produce an actionable error when that alternative is selected.
 
@@ -43,7 +43,7 @@ The host applies the same screening to neural and system WAVs: less than 50 ms o
 
 ## Verification
 
-Device instrumentation covers French/emoji JNI fidelity, explicit artifact grant enforcement, durable Conductor acceptance across C ABI reloads, pause/seek checkpoint semantics, real offline speech WAV production, all-chapter preparation and actual Media3 playback checkpoint completion. Full physical-device speech/UI verification and current known limits are recorded in `VERIFICATION.md`. The native libraries are local development artifacts; they are not claimed as published releases.
+The instrumentation suite defines French/emoji JNI, explicit artifact grants, persisted acceptance, checkpoints, offline synthesis and Media3 flow checks. Earlier results and the subsequent full-replay failure are recorded in `VERIFICATION.md`. The 1.0.0 candidate relies on focused module/JVM tests and builds; its full app, French Piper, progressive handoff and revised playback acceptance remain pending. No physical phone was used for this release work. The native libraries and APK are local artifacts; nothing has been published.
 
 ## Companion privacy and scope
 

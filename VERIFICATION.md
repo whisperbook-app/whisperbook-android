@@ -1,5 +1,13 @@
 # Verification — 2026-11-14
 
+## 1.0.0 implementation candidate
+
+Version **1.0.0 / versionCode 6** composes Document `48467ee`, Cast `8a02990`, Voice `936928d` and Conductor `dae2502` from the independently verified ARM64 bundle. Its manifest SHA-256 is `47ddae376b9581d55cd4f90763016937562652736cc3dd188791f03dc02f64b8`. The final APK retains all four processor libraries and three runtime libraries byte-for-byte from that bundle; all nine packaged ELF libraries have 16 KiB LOAD alignment, and APK zip alignment passes.
+
+The final debug APK SHA-256 is `c7ea69a7cf8f6550fa524f59e4701a58994bb263de6c521d6e2a1bd2f18f37e8` (43,506,087 bytes), application ID `com.whisperbook.modular.debug`. Fifteen JVM tests, seventeen installer tests, app/test APK builds and Android Lint pass. Processor symbols are retained to preserve released binary identity. Model weights remain separate verified downloads/imports.
+
+The owner deferred app end-to-end and UI acceptance before this candidate was built. It was **not installed or run** on an emulator or phone. The task emulator is stopped; no phone was used in this release work. The earlier complete neural replay failure below has source fixes and focused tests, but its actual app replay remains pending, as do progressive handoffs and Android French Piper loading/synthesis/playback. This is a locally built implementation candidate, not an end-to-end accepted release; nothing was pushed or published.
+
 ## French routing 0.4 candidate
 
 Version 0.4.0 / versionCode 5 adds language-specific new-book defaults: English Supertonic and French Piper Siwis/Tom, explicit Voice 1.1 reading normalization, independent pinned runtime configuration and a visible warning for older French Supertonic books. It preserves existing profiles and does not silently migrate their audio. French archives may be imported individually or together; their exact ordered refs/settings were checked against the Voice module's pinned descriptor.
