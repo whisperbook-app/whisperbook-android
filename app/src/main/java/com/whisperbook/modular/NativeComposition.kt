@@ -534,13 +534,16 @@ class NativeComposition(val context: Context) {
             ModelPacks(context).profile(module, settings)
         else baselineProfile(module, settings)
 
-    private fun baselineProfile(module: String, settings: JSONObject) =
-        JSONObject()
+    private fun baselineProfile(module: String, settings: JSONObject): JSONObject {
+        val actualSettings = JSONObject(settings.toString())
+        if (module == "voice") actualSettings.put("text_normalization", "enfr-reading-v1")
+        return JSONObject()
             .put("profile_id", if (module == "voice") "android-system-tts-v1" else "default")
             .put("adapter_id", "whisperbook-$module")
-            .put("adapter_version", "1.0.0")
+            .put("adapter_version", VoiceRouting.defaultAdapterVersion(module))
             .put("model_assets", JSONArray())
-            .put("settings", settings)
+            .put("settings", actualSettings)
+    }
 
     fun importText(name: String, text: String, language: String): JSONObject =
         importDocument(name, text.toByteArray(), "text/plain", language)
@@ -696,8 +699,12 @@ class NativeComposition(val context: Context) {
                     .put("source_snapshot", source)
                     .put(
                         "profile",
-                        if (ModelPacks(context).selected("voice"))
-                            ModelPacks(context).pinnedProfile("voice", JSONObject())
+                        if (ModelPacks(context).selected(VoiceRouting.moduleForLanguage(language)))
+                            ModelPacks(context)
+                                .pinnedProfile(
+                                    VoiceRouting.moduleForLanguage(language),
+                                    JSONObject(),
+                                )
                         else baselineProfile("voice", JSONObject()),
                     )
                     .put("input_artifacts", JSONArray(all)),

@@ -471,7 +471,8 @@ class MainActivity : ComponentActivity() {
                                         if (playing) controller?.pause()
                                         else if (
                                             hasCurrentPlayback &&
-                                                controller?.playbackState != Player.STATE_ENDED
+                                                (controller?.playbackState != Player.STATE_ENDED ||
+                                                    status.optString("state") == "preparing")
                                         )
                                             controller?.play()
                                         else if (playlist.length() > 0) play(playlist)
@@ -688,6 +689,14 @@ class MainActivity : ComponentActivity() {
                             fontSize = 13.sp,
                             color = Muted,
                         )
+                        VoiceRouting.legacyFrenchWarning(
+                                currentBook.getString("language"),
+                                snapshot.optJSONObject("profile")?.optString("profile_id").orEmpty(),
+                            )
+                            ?.let {
+                                Spacer(Modifier.height(16.dp))
+                                ErrorNote(it)
+                            }
                         Spacer(Modifier.height(24.dp))
                         HorizontalDivider(color = Hairline)
                     }

@@ -1,0 +1,73 @@
+{
+  "pack_id": "piper-fr-siwis-tom-v1",
+  "profile_id": "piper-fr-v1",
+  "engine_id": "piper-vits",
+  "runtime": "sherpa-onnx",
+  "runtime_version": "1.13.8",
+  "sample_rate": 44100,
+  "languages": [
+    "fr"
+  ],
+  "output_resampler": "linear-2x-v1",
+  "module": "voice-fr",
+  "adapter_id": "whisperbook-voice",
+  "adapter_version": "1.1.0",
+  "title": "French neural voices",
+  "description": "Piper Siwis and Tom · French · two distinct presets",
+  "license": "Siwis: CC-BY-4.0; Tom: AGPLv3; runtime: Apache-2.0",
+  "license_url": "https://huggingface.co/rhasspy/piper-voices/blob/0c9c5d340496a47205a799eb046aab69334a88e9/fr/fr_FR/siwis/medium/MODEL_CARD",
+  "settings": {
+    "sample_rate": 44100,
+    "num_threads": 2,
+    "speed": 1.0,
+    "output_resampler": "linear-2x-v1",
+    "text_normalization": "enfr-reading-v1"
+  },
+  "preset_ids": [
+    "siwis",
+    "tom"
+  ],
+  "voices": [
+    {
+      "preset_id": "siwis",
+      "label": "Siwis",
+      "sample_rate": 22050,
+      "license": "CC-BY-4.0",
+      "license_url": "https://huggingface.co/rhasspy/piper-voices/blob/0c9c5d340496a47205a799eb046aab69334a88e9/fr/fr_FR/siwis/medium/MODEL_CARD"
+    },
+    {
+      "preset_id": "tom",
+      "label": "Tom",
+      "sample_rate": 44100,
+      "license": "AGPLv3",
+      "license_url": "https://huggingface.co/rhasspy/piper-voices/blob/main/fr/fr_FR/tom/medium/MODEL_CARD"
+    }
+  ],
+  "files": [
+    {
+      "role": "siwis",
+      "filename": "vits-piper-fr_FR-siwis-medium.tar.bz2",
+      "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-fr_FR-siwis-medium.tar.bz2",
+      "artifact": {
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "375909aa30842b3a4efa10b1beb1d761af792960ae6873b4d53889f96c66195b",
+        "media_type": "application/octet-stream",
+        "byte_length": 67207459
+      }
+    },
+    {
+      "role": "tom",
+      "filename": "vits-piper-fr_FR-tom-medium.tar.bz2",
+      "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-fr_FR-tom-medium.tar.bz2",
+      "artifact": {
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "3d8258ef8466b5d5f2cc46c06e1415d3d01c9cbaeed8b6d5b3d152073672472c",
+        "media_type": "application/octet-stream",
+        "byte_length": 67202955
+      }
+    }
+  ],
+  "expanded_bytes": 162298477
+}

@@ -206,29 +206,51 @@ class PreparationService : Service() {
                 .observe(preparingBookId!!)
                 .getJSONObject("snapshot")
                 .getJSONObject("profile")
-        val neural = pinned.getString("profile_id") == "supertonic3-v1"
+        val voiceModule = VoiceRouting.moduleForProfile(pinned.getString("profile_id"))
+        val neural = voiceModule != null
+        val voiceCatalog = voiceModule?.let { packs.catalog(it) }
         status(
             "preparing",
             if (neural) "Loading neural voices…" else "Finding an offline system voice…",
         )
         val language = book.getString("language")
         val engine = if (neural) null else engine()
-        data class Choice(val name: String, val language: String, val label: String)
+        data class Choice(
+            val name: String,
+            val language: String,
+            val label: String,
+            val license: String = "",
+        )
         val voices: List<Choice>
         val settings: JSONObject
         if (neural) {
-            check(packs.installed("voice")) {
-                "Open Models and install this book’s pinned Neural voices pack before preparing more audio. Model choices apply to new books."
+            check(packs.installed(voiceModule!!)) {
+                "Open Models and install ${voiceCatalog!!.getString("title")} for this book before preparing more audio. Model choices apply to new books."
             }
             voices =
-                (0..9).map {
-                    Choice(
-                        it.toString(),
-                        language,
-                        if (it < 5) "Supertonic F${it + 1}" else "Supertonic M${it - 4}",
-                    )
-                }
-            val availableProfile = packs.profile("voice", JSONObject())
+                if (voiceModule == "voice-fr")
+                    ReaderLibrary.objects(voiceCatalog!!.getJSONArray("voices")).map {
+                        Choice(
+                            it.getString("preset_id"),
+                            "fr",
+                            "Piper ${it.getString("label")}",
+                            it.getString("license"),
+                        )
+                    }
+                else
+                    (0..9).map {
+                        Choice(
+                            it.toString(),
+                            language,
+                            if (it < 5) "Supertonic F${it + 1}" else "Supertonic M${it - 4}",
+                            voiceCatalog!!.getString("license"),
+                        )
+                    }
+            if (voiceModule == "voice-fr")
+                composition.requireStorage(
+                    voiceCatalog!!.getLong("expanded_bytes") + 8L * 1024 * 1024
+                )
+            val availableProfile = packs.profile(voiceModule, JSONObject())
             check(
                 NativeComposition.canonical(availableProfile.getJSONArray("model_assets")) ==
                     NativeComposition.canonical(pinned.getJSONArray("model_assets"))
@@ -304,7 +326,10 @@ class PreparationService : Service() {
             settings =
                 if (pinnedSettings.has("platform_voice_fingerprint"))
                     JSONObject(pinnedSettings.toString())
-                else discoveredSettings
+                else
+                    JSONObject(pinnedSettings.toString()).apply {
+                        discoveredSettings.keys().forEach { put(it, discoveredSettings.get(it)) }
+                    }
         }
         // An unprepared legacy/system book binds its exact installed engine once.
         val executionProfile =
@@ -343,26 +368,27 @@ class PreparationService : Service() {
                                 .put("voice_id", it.name)
                                 .put(
                                     "engine_id",
-                                    if (neural) "supertonic3" else "android-system-tts",
+                                    if (neural) voiceCatalog!!.getString("engine_id")
+                                    else "android-system-tts",
                                 )
                                 .put("preset_id", it.name)
                                 .put("language", it.language)
                                 .put(
                                     "license",
-                                    if (neural) packs.catalog("voice").getString("license")
+                                    if (neural) it.license
                                     else
                                         "Installed Android system voice; platform engine license; not redistributed",
                                 )
                                 .put(
                                     "model_assets",
-                                    if (neural) JSONArray(packs.refs("voice")) else JSONArray(),
+                                    if (neural) pinned.getJSONArray("model_assets") else JSONArray(),
                                 )
                         }
                     ),
                 )
         val libraryRef = composition.putJson(library)
         all.add(libraryRef)
-        if (neural) all.addAll(packs.refs("voice"))
+        if (neural) all.addAll(ReaderLibrary.objects(pinned.getJSONArray("model_assets")))
         fun run(module: String, operation: String, payload: JSONObject): List<JSONObject> {
             val output =
                 composition.invoke(
@@ -554,7 +580,11 @@ class PreparationService : Service() {
                             .put("name", it.name)
                             .put("language", it.language)
                             .put("label", it.label)
-                            .put("engine", if (neural) "Supertonic 3" else "Android system")
+                            .put(
+                                "engine",
+                                if (voiceModule == "voice-fr") "Piper"
+                                else if (neural) "Supertonic 3" else "Android system",
+                            )
                     }
                 ),
             )
@@ -781,7 +811,7 @@ class PreparationService : Service() {
                             .put(
                                 "reason",
                                 if (neural)
-                                    "Actual offline Supertonic 3 neural speech; speech quality not reviewed"
+                                    "Actual offline ${if (voiceModule == "voice-fr") "Piper French" else "Supertonic 3"} neural speech; app speech quality not reviewed"
                                 else
                                     "Actual offline Android system voice; speech quality not reviewed",
                             ),

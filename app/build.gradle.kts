@@ -10,8 +10,8 @@ android {
         applicationId = "com.whisperbook.modular"
         minSdk = 26
         targetSdk = 36
-        versionCode = 4
-        versionName = "0.3.0"
+        versionCode = 5
+        versionName = "0.4.0"
         ndk { abiFilters += "arm64-v8a" }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         externalNativeBuild { cmake { cppFlags += "-std=c++17" } }
@@ -22,7 +22,7 @@ android {
     kotlinOptions { jvmTarget = "17" }
     externalNativeBuild { cmake { path = file("src/main/cpp/CMakeLists.txt"); version = "3.22.1" } }
     ndkVersion = "27.1.12297006"
-    packaging { jniLibs { useLegacyPackaging = true; keepDebugSymbols += setOf("**/libsherpa-onnx-c-api.so", "**/libonnxruntime.so") } }
+    packaging { jniLibs { useLegacyPackaging = true; keepDebugSymbols += setOf("**/libsherpa-onnx-c-api.so", "**/libsherpa-onnx-piper.so", "**/libonnxruntime.so") } }
 }
 dependencies {
     implementation(platform("androidx.compose:compose-bom:2026.06.00"))

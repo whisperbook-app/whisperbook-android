@@ -1,5 +1,13 @@
 # Verification — 2026-11-14
 
+## French routing 0.4 candidate
+
+Version 0.4.0 / versionCode 5 adds language-specific new-book defaults: English Supertonic and French Piper Siwis/Tom, explicit Voice 1.1 reading normalization, independent pinned runtime configuration and a visible warning for older French Supertonic books. It preserves existing profiles and does not silently migrate their audio. French archives may be imported individually or together; their exact ordered refs/settings were checked against the Voice module's pinned descriptor.
+
+Fifteen JVM tests pass, including default language routing, immutable profile resolution, legacy warning scope, explicit unsupported-profile errors and independent Voice 1.1 versus Cast/Document 1.0 versions. Debug app and instrumentation APK assembly, Android Lint, Kotlin formatting and the whitespace check pass. Seventeen installer tests pass, including tamper/missing dependency rejection before mutation. The three runtime libraries embedded in the APK match their exact pinned SHA-256 digests, including the separately packaged Piper C API. The 0.4 static debug APK SHA-256 is `2dd4e7bfa4b0d89abd2dd97c2c184015a2f22cc42d950ad60bee90a07b203dcc` (41,821,253 bytes); final native replacement/repackaging requires a new artifact hash.
+
+The user deferred app end-to-end and UI testing. French archive import/download, Android dual-runtime loading, Piper synthesis/playback, progressive worker handoffs and updated checkpoint behavior have **not** been accepted through the app. Future instrumentation expectations now use Piper for fresh French books and Supertonic for fresh English books; those acceptance fixtures were compiled, not run. Host/native component evidence and tests do not establish app speech quality. This remains an implementation candidate.
+
 ## Progressive 0.3 candidate
 
 Version 0.3.0 / versionCode 4 introduces first-chapter neural preparation, explicit pending chapter state, serial Cast/Voice handoffs and requested-chapter priority while retaining full readable text and pinned assignments. It also distinguishes Media3 explicit seeks from internal clock rebases, carries the requested queue start into checkpoint initialization, records automatic transition prefixes, and rejects paused completion credit.

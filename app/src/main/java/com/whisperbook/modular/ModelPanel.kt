@@ -45,13 +45,14 @@ fun ModelPanel(
                 "Download once, then prepare books without a connection. Model files come from Hugging Face; your book stays on this device.",
                 style = MaterialTheme.typography.bodyMedium,
             )
-            listOf("voice", "cast").forEach { module ->
+            listOf("voice", "voice-fr", "cast").forEach { module ->
                 val catalog = packs.catalog(module)
                 val installed = remember(revision) { packs.installed(module) }
                 val selected = remember(revision) { packs.selected(module) }
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
                         if (module == "cast") "Character understanding · Experimental"
+                        else if (module == "voice") "English neural voices"
                         else catalog.getString("title"),
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Medium,
@@ -62,7 +63,9 @@ fun ModelPanel(
                             style = MaterialTheme.typography.bodySmall,
                         )
                     Text(
-                        catalog.getString("description"),
+                        if (module == "voice")
+                            "Supertonic 3 · English · ten presets. Older French books retain their original profile with a warning."
+                        else catalog.getString("description"),
                         style = MaterialTheme.typography.bodyMedium,
                     )
                     Text(
@@ -74,7 +77,8 @@ fun ModelPanel(
                     )
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Text(
-                            if (module == "voice") "Neural narration for new books"
+                            if (module == "voice") "Neural narration for new English books"
+                            else if (module == "voice-fr") "Neural narration for new French books"
                             else "Neural character proposals for new imports",
                             Modifier.weight(1f),
                             style = MaterialTheme.typography.bodyMedium,
@@ -90,15 +94,15 @@ fun ModelPanel(
                     }
                     if (!selected)
                         Text(
-                            if (module == "voice")
-                                "New books use installed Android system voices. Existing books keep their pinned narration profiles. Missing offline voices remain an error."
+                            if (module.startsWith("voice"))
+                                "New books in this language use installed Android system voices. Existing books keep their pinned narration profiles. Missing offline voices remain an error."
                             else
                                 "Using structural character proposals. Neural speaker understanding is disabled for future imports.",
                             style = MaterialTheme.typography.bodySmall,
                         )
                     else if (!installed)
                         Text(
-                            "Install this pack before ${if (module == "voice") "preparing narration" else "importing a book locally"}.",
+                            "Install this pack before ${if (module.startsWith("voice")) "preparing narration" else "importing a book locally"}.",
                             style = MaterialTheme.typography.bodySmall,
                         )
                     if (
@@ -142,6 +146,8 @@ fun ModelPanel(
                     Text(
                         if (module == "voice")
                             "Import a ZIP containing the seven Supertonic 3 files. Every file must match this app’s pinned SHA-256."
+                        else if (module == "voice-fr")
+                            "Import each original Siwis or Tom .tar.bz2, or a ZIP containing both exact archive filenames. Every archive is verified; the Voice processor extracts only its pinned contents."
                         else
                             "Import the pinned Qwen3 4B Instruct Q4_K_M .gguf file (2.50 GB). Every byte is verified before activation.",
                         style = MaterialTheme.typography.bodySmall,
@@ -151,7 +157,7 @@ fun ModelPanel(
                         style = MaterialTheme.typography.labelSmall,
                     )
                 }
-                if (module == "voice") HorizontalDivider()
+                if (module != "cast") HorizontalDivider()
             }
             Text(
                 "Model defaults apply to new imports. Existing books keep their pinned profiles, accepted recordings and listening progress.",

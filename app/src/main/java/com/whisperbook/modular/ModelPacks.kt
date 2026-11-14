@@ -22,7 +22,7 @@ class ModelPacks(private val context: Context) {
     val statusFile = File(home, "setup.json")
 
     fun catalog(module: String): JSONObject {
-        require(module == "voice" || module == "cast")
+        require(module in setOf("voice", "voice-fr", "cast"))
         return JSONObject(
             context.assets.open("models/$module.json").bufferedReader().use { it.readText() }
         )
@@ -37,10 +37,13 @@ class ModelPacks(private val context: Context) {
 
     fun selected(module: String) =
         runCatching {
-                JSONObject(File(home, "selection.json").readText())
-                    .optBoolean(module, module == "voice")
+                val value = JSONObject(File(home, "selection.json").readText())
+                value.optBoolean(
+                    module,
+                    if (module == "voice-fr") value.optBoolean("voice", true) else module == "voice",
+                )
             }
-            .getOrDefault(module == "voice")
+            .getOrDefault(module == "voice" || module == "voice-fr")
 
     fun select(module: String, neural: Boolean) {
         val file = File(home, "selection.json")
@@ -64,27 +67,34 @@ class ModelPacks(private val context: Context) {
         check(installed(module)) {
             "Open Models and install ${catalog(module).getString("title")} before preparing this book."
         }
-        if (module == "voice") configureVoiceRuntime()
+        if (module.startsWith("voice")) configureVoiceRuntime(module)
         return pinnedProfile(module, settings)
     }
 
     fun pinnedProfile(module: String, settings: JSONObject): JSONObject {
         val pack = catalog(module)
         val merged = JSONObject(pack.getJSONObject("settings").toString())
+        if (module.startsWith("voice")) merged.put("text_normalization", "enfr-reading-v1")
         settings.keys().forEach { merged.put(it, settings.get(it)) }
         return JSONObject()
             .put("profile_id", pack.getString("profile_id"))
-            .put("adapter_id", "whisperbook-$module")
-            .put("adapter_version", "1.0.0")
+            .put(
+                "adapter_id",
+                if (module.startsWith("voice")) "whisperbook-voice" else "whisperbook-$module",
+            )
+            .put("adapter_version", VoiceRouting.defaultAdapterVersion(module))
             .put("model_assets", JSONArray(refs(module)))
             .put("settings", merged)
     }
 
-    private fun configureVoiceRuntime() {
+    private fun configureVoiceRuntime(module: String) {
+        val piper = module == "voice-fr"
+        val library = if (piper) "libsherpa-onnx-piper.so" else "libsherpa-onnx-c-api.so"
         val pins =
             mapOf(
-                "libsherpa-onnx-c-api.so" to
-                    "0eadae93c4d595a26584d7eebde7b397b9a36d01eee3ebc7262e0d34df2fce10",
+                library to
+                    if (piper) "c85e2382e2ca12b0513826be926eaccfea896b4cbf568182e287671ba526f80d"
+                    else "0eadae93c4d595a26584d7eebde7b397b9a36d01eee3ebc7262e0d34df2fce10",
                 "libonnxruntime.so" to
                     "33847ad43bffe204699fd4a27f7f3603452a8cdaf2f9a44983a0bc31ffcf2da1",
             )
@@ -100,10 +110,10 @@ class ModelPacks(private val context: Context) {
                 }
             )
         NativeComposition.atomic(
-            File(host.store, "profiles/supertonic3-v1.json"),
+            File(host.store, "profiles/${catalog(module).getString("profile_id")}.json"),
             JSONObject()
-                .put("runtime_version", "2.0.1")
-                .put("library", File(directory, "libsherpa-onnx-c-api.so").absolutePath)
+                .put("runtime_version", if (piper) "1.13.8" else "2.0.1")
+                .put("library", File(directory, library).absolutePath)
                 .put("runtime_files", files)
                 .toString()
                 .toByteArray(),
@@ -155,13 +165,12 @@ class ModelPacks(private val context: Context) {
                 "The model pack is incomplete. Import every file or resume the download."
             }
         }
-        if (module == "voice") configureVoiceRuntime()
+        if (module.startsWith("voice")) configureVoiceRuntime(module)
         NativeComposition.atomic(
             File(home, "$module.installed"),
             NativeComposition.digest(NativeComposition.canonical(catalog(module)).toByteArray())
                 .toByteArray(),
         )
-        if (module == "voice") select(module, true)
         report(module, "ready", "Installed and verified · ready offline", total(module))
     }
 
@@ -271,7 +280,7 @@ class ModelPacks(private val context: Context) {
         verifyAndActivate(module)
     }
 
-    /** Import a ZIP of the catalog's exact filenames, or a single .gguf for Cast. */
+    /** Import exact catalog files, or a ZIP containing them. Voice owns archive extraction. */
     fun import(module: String, uri: Uri) {
         var lastProgress = 0L
         fun progress(bytes: Long) {
@@ -286,18 +295,41 @@ class ModelPacks(private val context: Context) {
                 val f = files.getJSONObject(it)
                 f.getString("filename") to f.getJSONObject("artifact")
             }
+        val displayName =
+            runCatching {
+                    context.contentResolver
+                        .query(
+                            uri,
+                            arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),
+                            null,
+                            null,
+                            null,
+                        )
+                        ?.use { if (it.moveToFirst()) it.getString(0) else null }
+                }
+                .getOrNull() ?: uri.lastPathSegment.orEmpty()
+        val directFrench = module == "voice-fr" && displayName.endsWith(".tar.bz2", true)
+        val frenchRef =
+            if (directFrench)
+                expected[displayName]
+                    ?: error(
+                        "Choose one of the exact Siwis or Tom archive filenames listed in Models."
+                    )
+            else null
         val input =
             context.contentResolver.openInputStream(uri)
                 ?: error("This model pack could not be opened.")
         if (
-            module == "cast" &&
-                context.contentResolver.getType(uri) !in
-                    listOf("application/zip", "application/x-zip-compressed")
+            directFrench ||
+                (module == "cast" &&
+                    context.contentResolver.getType(uri) !in
+                        listOf("application/zip", "application/x-zip-compressed"))
         ) {
-            val ref = expected.values.single()
+            val ref = frenchRef ?: expected.values.single()
             val privateSource = uri.path?.let { File(it) }
             if (
-                uri.scheme == "file" &&
+                module == "cast" &&
+                    uri.scheme == "file" &&
                     privateSource != null &&
                     privateSource.canonicalPath.startsWith(
                         File(context.filesDir, "model-provision").canonicalPath + "/"
@@ -331,6 +363,17 @@ class ModelPacks(private val context: Context) {
                     publish(part, ref)
                 }
             }
+        if (module == "voice-fr" && refs(module).any { !valid(objectFile(it), it) }) {
+            report(
+                module,
+                "partial",
+                "Archive verified. Import the remaining Siwis or Tom archive, or resume the download.",
+                refs(module)
+                    .filter { valid(objectFile(it), it) }
+                    .sumOf { it.getLong("byte_length") },
+            )
+            return
+        }
         verifyAndActivate(module)
     }
 }
@@ -344,7 +387,7 @@ class ModelSetupService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (running) return START_NOT_STICKY
         val module = intent?.getStringExtra("module") ?: return START_NOT_STICKY
-        if (module !in listOf("voice", "cast")) return START_NOT_STICKY
+        if (module !in listOf("voice", "voice-fr", "cast")) return START_NOT_STICKY
         running = true
         getSystemService(NotificationManager::class.java)
             .createNotificationChannel(

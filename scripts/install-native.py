@@ -9,6 +9,12 @@ import os
 import tempfile
 from pathlib import Path
 
+RUNTIME_SHA256 = {
+    "libsherpa-onnx-c-api.so": "0eadae93c4d595a26584d7eebde7b397b9a36d01eee3ebc7262e0d34df2fce10",
+    "libonnxruntime.so": "33847ad43bffe204699fd4a27f7f3603452a8cdaf2f9a44983a0bc31ffcf2da1",
+    "libsherpa-onnx-piper.so": "c85e2382e2ca12b0513826be926eaccfea896b4cbf568182e287671ba526f80d",
+}
+
 
 def install(manifest_path: Path, expected_digest: str, destination: Path) -> None:
     raw = manifest_path.read_bytes()
@@ -49,13 +55,30 @@ def install(manifest_path: Path, expected_digest: str, destination: Path) -> Non
     dependency_names = set()
     for entry in manifest.get("native_dependencies", []):
         relative, data = verified_bytes(entry)
-        allowed = {"libsherpa-onnx-c-api.so", "libonnxruntime.so", "libc++_shared.so"}
-        if relative.parent != Path("lib") or relative.name not in allowed:
+        if relative.parent != Path("lib") or relative.name not in RUNTIME_SHA256:
             raise ValueError("Unsupported native runtime dependency")
+        if hashlib.sha256(data).hexdigest() != RUNTIME_SHA256[relative.name]:
+            raise ValueError(f"Unpinned native runtime dependency: {relative.name}")
         if relative.name in dependency_names:
             raise ValueError("Duplicate native runtime dependency")
         dependency_names.add(relative.name)
         verified.append((relative.name, data))
+    voice = next(m for m in manifest["modules"] if m["module_id"] == "whisperbook-voice")
+    needs_piper = tuple(int(part) for part in voice.get("version", "0.0.0").split(".")[:2]) >= (1, 1)
+    required = set(RUNTIME_SHA256) if needs_piper else set(RUNTIME_SHA256) - {"libsherpa-onnx-piper.so"}
+    if (dependency_names or needs_piper) and not required.issubset(dependency_names):
+        raise ValueError("Incomplete native runtime dependency set")
+    notice_names = set()
+    for entry in manifest.get("runtime_notices", []):
+        relative, _ = verified_bytes(entry)
+        if relative.parent != Path("licenses/runtime") or relative.name in notice_names:
+            raise ValueError("Invalid or duplicate runtime notice")
+        notice_names.add(relative.name)
+    if "libsherpa-onnx-piper.so" in dependency_names:
+        required_notices = {"SHERPA-ONNX-LICENSE", "SHERPA-ONNX-1.13.8-LICENSE",
+                            "PIPER-PHONEMIZE-LICENSE", "ESPEAK-NG-COPYING", "piper-sources.json"}
+        if not required_notices.issubset(notice_names):
+            raise ValueError("Missing Piper runtime notices or source provenance")
     # Validate every byte before replacing any installed library.
     destination.mkdir(parents=True, exist_ok=True)
     for name, data in verified:

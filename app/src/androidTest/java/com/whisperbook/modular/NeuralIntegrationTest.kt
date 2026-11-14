@@ -43,7 +43,14 @@ class NeuralIntegrationTest {
             packs.import("cast", Uri.fromFile(cast))
             cast.delete()
         }
-        for (module in listOf("voice", "cast")) {
+        for (entry in ReaderLibrary.objects(packs.catalog("voice-fr").getJSONArray("files"))) {
+            val archive = File(directory, entry.getString("filename"))
+            if (archive.exists()) {
+                packs.import("voice-fr", Uri.fromFile(archive))
+                archive.delete()
+            }
+        }
+        for (module in listOf("voice", "voice-fr", "cast")) {
             if (
                 packs.refs(module).all {
                     File(context.filesDir, "library/store/objects/${it.getString("sha256")}").isFile
@@ -55,9 +62,13 @@ class NeuralIntegrationTest {
             "Provide voice.zip via the provisioning script, or install it from Models",
             packs.installed("voice"),
         )
-        if (packs.installed("voice")) packs.select("voice", true)
-        if (packs.installed("cast")) packs.select("cast", true)
-        println("PINNED_PACKS voice=${packs.installed("voice")} cast=${packs.installed("cast")}")
+        assertTrue(
+            "Provide both exact French archives or install them from Models",
+            packs.installed("voice-fr"),
+        )
+        println(
+            "PINNED_PACKS voice=${packs.installed("voice")} french=${packs.installed("voice-fr")} cast=${packs.installed("cast")}"
+        )
     }
 
     @Test
@@ -68,7 +79,8 @@ class NeuralIntegrationTest {
         val original = if (selection.exists()) selection.readBytes() else null
         try {
             selection.delete()
-            assertTrue("Neural narration is the default", packs.selected("voice"))
+            assertTrue("English neural narration is the default", packs.selected("voice"))
+            assertTrue("French neural narration is the default", packs.selected("voice-fr"))
             assertFalse("Experimental Cast needs an explicit selection", packs.selected("cast"))
             packs.verifyAndActivate("cast")
             assertFalse("Installing Cast must not enable it", packs.selected("cast"))
@@ -196,6 +208,8 @@ class NeuralIntegrationTest {
         val packs = ModelPacks(context)
         assertTrue("Install the pinned Neural voices pack first", packs.installed("voice"))
         packs.select("voice", true)
+        packs.select("voice-fr", true)
+        assertTrue("Install the pinned French voices pack first", packs.installed("voice-fr"))
         packs.select("cast", false)
         val host = NativeComposition(context)
         for ((language, text) in
@@ -227,16 +241,20 @@ class NeuralIntegrationTest {
             assertEquals(status.optString("message"), "ready", status.optString("state"))
             val snapshot = host.observe(book.getString("id")).getJSONObject("snapshot")
             assertEquals(
-                "supertonic3-v1",
+                if (language == "fr") "piper-fr-v1" else "supertonic3-v1",
                 snapshot.getJSONObject("profile").getString("profile_id"),
             )
+            assertEquals("1.1.0", snapshot.getJSONObject("profile").getString("adapter_version"))
             val utterances = snapshot.getJSONArray("utterances")
             assertTrue(utterances.length() > 0)
             for (n in 0 until utterances.length()) {
                 val adopted = utterances.getJSONObject(n).getJSONObject("adopted_take")
                 val take = host.artifact(adopted.getJSONObject("take"))
                 val render = host.artifact(take.getJSONObject("render_request"))
-                assertEquals("supertonic3", render.getString("engine_id"))
+                assertEquals(
+                    if (language == "fr") "piper-vits" else "supertonic3",
+                    render.getString("engine_id"),
+                )
                 val bytes = host.objectFile(take.getJSONObject("audio")).readBytes()
                 val info = WavInfo.parse(bytes)
                 assertEquals(44100, info.sampleRate)
@@ -275,6 +293,8 @@ class NeuralIntegrationTest {
         assertTrue(packs.installed("voice"))
         assertTrue(packs.installed("cast"))
         packs.select("voice", true)
+        packs.select("voice-fr", true)
+        assertTrue(packs.installed("voice-fr"))
         packs.select("cast", neuralCast)
         val host = NativeComposition(context)
         for ((language, text) in
@@ -316,15 +336,19 @@ class NeuralIntegrationTest {
             assertEquals(status.optString("message"), "ready", status.optString("state"))
             val snapshot = host.observe(book.getString("id")).getJSONObject("snapshot")
             assertEquals(
-                "supertonic3-v1",
+                if (language == "fr") "piper-fr-v1" else "supertonic3-v1",
                 snapshot.getJSONObject("profile").getString("profile_id"),
             )
+            assertEquals("1.1.0", snapshot.getJSONObject("profile").getString("adapter_version"))
             val utterances = snapshot.getJSONArray("utterances")
             for (n in 0 until utterances.length()) {
                 val adopted = utterances.getJSONObject(n).getJSONObject("adopted_take")
                 val take = host.artifact(adopted.getJSONObject("take"))
                 val render = host.artifact(take.getJSONObject("render_request"))
-                assertEquals("supertonic3", render.getString("engine_id"))
+                assertEquals(
+                    if (language == "fr") "piper-vits" else "supertonic3",
+                    render.getString("engine_id"),
+                )
                 val bytes = host.objectFile(take.getJSONObject("audio")).readBytes()
                 val info = WavInfo.parse(bytes)
                 assertTrue(info.frames > 1000)
@@ -341,7 +365,7 @@ class NeuralIntegrationTest {
                     connection.activeNetwork,
                 )
             println(
-                "LOCAL_NEURAL_PIPELINE offline_verified=$requireOffline language=$language cast_profile=${if (neuralCast) packs.catalog("cast").getString("profile_id") else "default"} voice_profile=supertonic3-v1 passages=${utterances.length()}"
+                "LOCAL_NEURAL_PIPELINE offline_verified=$requireOffline language=$language cast_profile=${if (neuralCast) packs.catalog("cast").getString("profile_id") else "default"} voice_profile=${if (language == "fr") "piper-fr-v1" else "supertonic3-v1"} passages=${utterances.length()}"
             )
         }
     }
