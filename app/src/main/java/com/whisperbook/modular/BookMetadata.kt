@@ -29,7 +29,7 @@ internal object BookMetadata {
     }
 
     /** Worker snapshots can add stage results, but cannot rewrite listener-owned requests. */
-    fun merge(stored: Map<String, Any?>?, incoming: Map<String, Any?>): Map<String, Any?> {
+    fun merge(stored: Map<String, Any?>?, incoming: Map<String, Any?>, readingOrder: List<String>? = null): Map<String, Any?> {
         if (stored == null) return incoming + ("metadata_revision" to 1L)
         require(stored["id"] == incoming["id"]) { "Book metadata identity changed." }
         val result = stored.toMutableMap()
@@ -52,7 +52,7 @@ internal object BookMetadata {
                 result[field] = mergeRows(stored[field], incoming[field], key)
         }
         val order =
-            rows(record(result["reading"])["chapters"]).mapNotNull { it["chapter_id"] as? String }
+            readingOrder ?: rows(record(result["reading"])["chapters"]).mapNotNull { it["chapter_id"] as? String }
         if ("chapter_plans" in result)
             result["chapter_plans"] =
                 rows(result["chapter_plans"]).sortedBy { order.indexOf(it["chapter_id"]) }

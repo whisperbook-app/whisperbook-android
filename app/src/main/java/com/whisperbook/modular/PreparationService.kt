@@ -28,6 +28,7 @@ class PreparationService : Service() {
     private var preparingBookId: String? = null
     @Volatile private var restartRequested = false
     private var nextVoice: String? = null
+    private var restartBookId: String? = null
     private var handedOff = false
 
     override fun onBind(intent: Intent?) = null
@@ -59,7 +60,7 @@ class PreparationService : Service() {
         val chapterAttempt = intent?.getStringExtra("chapter_attempt")
         val expectedBook = intent?.getStringExtra("book_id")
         if (
-            (expectedBook != null && composition.current()?.optString("id") != expectedBook) ||
+            (expectedBook != null && composition.currentBookId() != expectedBook) ||
                 (chapterAttempt != null && !composition.importAttemptActive(chapterAttempt))
         ) {
             stopForeground(STOP_FOREGROUND_REMOVE)
@@ -76,17 +77,18 @@ class PreparationService : Service() {
         val voice = intent?.getStringExtra("voice")
         if (job != null && job?.isCompleted != true) {
             nextVoice = voice
+            restartBookId = expectedBook ?: composition.currentBookId()
             restartRequested = true
             job?.cancel()
             return START_NOT_STICKY
         }
-        begin(voice, waitForImport, chapterAttempt)
+        begin(voice, waitForImport, chapterAttempt, expectedBook ?: composition.currentBookId())
         return START_NOT_STICKY
     }
 
-    private fun begin(voice: String?, waitForImport: Int = 0, chapterAttempt: String? = null) {
+    private fun begin(voice: String?, waitForImport: Int = 0, chapterAttempt: String? = null, expectedBook: String? = null) {
         handedOff = false
-        preparingBookId = composition.current()?.optString("id")
+        preparingBookId = expectedBook ?: composition.currentBookId()
         job =
             scope.launch {
                 try {
@@ -97,7 +99,7 @@ class PreparationService : Service() {
                     ) {
                         "This chapter request ended."
                     }
-                    check(composition.current()?.optString("id") == preparingBookId) {
+                    check(composition.currentBookId() == preparingBookId) {
                         "A different book is now open."
                     }
                     prepare(voice)
@@ -117,7 +119,14 @@ class PreparationService : Service() {
                     withContext(NonCancellable + Dispatchers.Main) {
                         if (restartRequested && !handedOff) {
                             restartRequested = false
-                            begin(nextVoice)
+                            val expectedRestart = restartBookId
+                            restartBookId = null
+                            if (expectedRestart != null && composition.currentBookId() == expectedRestart)
+                                begin(nextVoice, expectedBook = expectedRestart)
+                            else {
+                                stopForeground(STOP_FOREGROUND_REMOVE)
+                                stopSelf()
+                            }
                         } else {
                             stopForeground(STOP_FOREGROUND_REMOVE)
                             stopSelf()
@@ -127,8 +136,9 @@ class PreparationService : Service() {
             }
     }
 
-    private fun status(state: String, message: String, ready: Int = 0, total: Int = 0) {
-        if (preparingBookId != null && composition.current()?.optString("id") != preparingBookId)
+    private fun status(state: String, message: String, ready: Int = 0, total: Int = 0,
+        operation: String? = null, chapterIndex: Int? = null, chapterCount: Int? = null) {
+        if (preparingBookId != null && composition.currentBookId() != preparingBookId)
             return
         NativeComposition.atomic(
             File(composition.home, "preparation.json"),
@@ -140,10 +150,46 @@ class PreparationService : Service() {
                 .put("message", message)
                 .put("ready", ready)
                 .put("total", total)
+                .put("operation", operation)
+                .put("chapter_index", chapterIndex)
+                .put("chapter_count", chapterCount)
                 .put("updated_at", System.currentTimeMillis())
                 .toString()
                 .toByteArray(),
         )
+    }
+
+    private fun nextPreparationChapter(book: JSONObject, snapshot: JSONObject): String? {
+        val order = ReaderLibrary.objects(book.getJSONObject("reading").getJSONArray("chapters")).map { it.getString("chapter_id") }
+        val selected = snapshot.optJSONArray("chapter_selection")?.let { array -> (0 until array.length()).map { array.getString(it) }.toSet() }
+        val current = ReaderLibrary.objects(snapshot.getJSONArray("utterances")).firstOrNull {
+            it.getString("logical_utterance_id") == snapshot.getJSONObject("playback").optString("logical_utterance_id")
+        }?.getString("chapter_id")
+        val attributed = ReaderLibrary.objects(book.getJSONArray("chapter_plans")).map { it.getString("chapter_id") }.toSet()
+        val scripted = snapshot.getJSONObject("script_refs").keys().asSequence().toSet()
+        val pendingCast = book.optJSONArray("pending_chapters")?.let { array -> (0 until array.length()).map { array.getString(it) }.toSet() }.orEmpty()
+        return ChapterOrder.nextUnscripted(order, attributed + pendingCast, scripted, selected,
+            book.optString("requested_chapter_id"), current)
+    }
+
+    private fun nextUnscripted(book: JSONObject, snapshot: JSONObject): String? =
+        nextPreparationChapter(book, snapshot)?.takeIf { next ->
+            ReaderLibrary.objects(book.getJSONArray("chapter_plans")).any { it.getString("chapter_id") == next }
+        }
+
+    private suspend fun continuePreparation() = withContext(Dispatchers.Main) {
+        if (!restartRequested) { nextVoice = null; restartBookId = preparingBookId; restartRequested = true }
+    }
+
+    private fun hasUrgentMissingAudio(book: JSONObject, snapshot: JSONObject): Boolean {
+        val order = ReaderLibrary.objects(book.getJSONObject("reading").getJSONArray("chapters")).map { it.getString("chapter_id") }
+        val utterances = ReaderLibrary.objects(snapshot.getJSONArray("utterances"))
+        val current = utterances.firstOrNull { it.getString("logical_utterance_id") == snapshot.getJSONObject("playback").optString("logical_utterance_id") }
+        val candidate = nextPreparationChapter(book, snapshot)
+        val missing = ReaderLibrary.objects(snapshot.getJSONArray("readiness")).filter { it.optString("status") == "missing_audio" }
+            .map { it.getString("logical_utterance_id") }.toSet()
+        return ChapterOrder.workPrecedesPlan(order, current?.optString("chapter_id"), candidate,
+            utterances.filter { it.getString("logical_utterance_id") in missing }.map { it.getString("chapter_id") }.toSet())
     }
 
     private suspend fun engine(): TextToSpeech =
@@ -191,19 +237,21 @@ class PreparationService : Service() {
         composition.requireStorage(8L * 1024 * 1024)
         val packs = ModelPacks(this)
         val book = composition.current() ?: error("Import a book first.")
-        preparingBookId = book.getString("id")
-        val initialSnapshot = composition.observe(preparingBookId!!).getJSONObject("snapshot")
+        check(book.getString("id") == preparingBookId) { "A different book is now open." }
+        val initialSnapshot = composition.observeForUi(preparingBookId!!).getJSONObject("snapshot")
         val priority = book.optString("requested_chapter_id")
-        if (
-            priority.isNotEmpty() && composition.pendingChapter(book, initialSnapshot) == priority
-        ) {
+        val nextStage = nextPreparationChapter(book, initialSnapshot)
+        val pendingCast = composition.pendingChapter(book, initialSnapshot)
+        val requestedScriptReady = priority.isNotEmpty() && initialSnapshot.getJSONObject("script_refs").has(priority)
+        if (pendingCast != null && (pendingCast == priority ||
+                (!requestedScriptReady && nextStage == pendingCast && !hasUrgentMissingAudio(book, initialSnapshot)))) {
             handedOff = ChapterPipeline.startNext(composition, preparingBookId!!)
             restartRequested = false
             return
         }
         val pinned =
             composition
-                .observe(preparingBookId!!)
+                .observeForUi(preparingBookId!!)
                 .getJSONObject("snapshot")
                 .getJSONObject("profile")
         val voiceModule = VoiceRouting.moduleForProfile(pinned.getString("profile_id"))
@@ -342,7 +390,7 @@ class PreparationService : Service() {
             )
         val narratorOverride =
             composition
-                .observe(book.getString("id"))
+                .observeForUi(book.getString("id"))
                 .getJSONObject("snapshot")
                 .optJSONObject("characters")
                 ?.optJSONObject("narrator")
@@ -390,6 +438,17 @@ class PreparationService : Service() {
         all.add(libraryRef)
         if (neural) all.addAll(ReaderLibrary.objects(pinned.getJSONArray("model_assets")))
         fun run(module: String, operation: String, payload: JSONObject): List<JSONObject> {
+            val message = when (operation) {
+                "voice.prepare" -> "Preparing the next passage"
+                "voice.synthesize" -> "Creating the next recording"
+                "voice.timing" -> "Finishing the next recording"
+                else -> null
+            }
+            if (message != null) {
+                val progress = runCatching { JSONObject(File(composition.home, "preparation.json").readText()) }.getOrDefault(JSONObject())
+                status("preparing", message, progress.optInt("ready"), progress.optInt("total"), operation,
+                    progress.optInt("chapter_index").takeIf { it > 0 }, progress.optInt("chapter_count").takeIf { it > 0 })
+            }
             val output =
                 composition.invoke(
                     module,
@@ -403,15 +462,21 @@ class PreparationService : Service() {
             return output
         }
         val chapterPlans = book.getJSONArray("chapter_plans")
-        val existingSnapshot = composition.observe(book.getString("id")).getJSONObject("snapshot")
-        val newPlans =
-            ReaderLibrary.objects(chapterPlans).filter {
-                !existingSnapshot.getJSONObject("script_refs").has(it.getString("chapter_id"))
-            }
+        val existingSnapshot = composition.observeForUi(book.getString("id")).getJSONObject("snapshot")
+        val readingOrder = ReaderLibrary.objects(book.getJSONObject("reading").getJSONArray("chapters")).map { it.getString("chapter_id") }
+        val candidateChapter = nextUnscripted(book, existingSnapshot)
+        val acceptedMissingAudio = hasUrgentMissingAudio(book, existingSnapshot)
+        val hasPreparedRequest = book.optString("requested_chapter_id").let { it.isNotEmpty() && existingSnapshot.getJSONObject("script_refs").has(it) }
+        val planChapter = candidateChapter?.takeIf { !hasPreparedRequest && (!acceptedMissingAudio || it == book.optString("requested_chapter_id")) }
+        val newPlans = ReaderLibrary.objects(chapterPlans).filter { it.getString("chapter_id") == planChapter }
+        val chapterIndex = planChapter?.let { readingOrder.indexOf(it) + 1 }
+        fun planningStatus(message: String, operation: String) = status("preparing", message,
+            operation = operation, chapterIndex = chapterIndex, chapterCount = readingOrder.size)
         if (newPlans.isNotEmpty()) {
             val assignmentRef =
                 book.optJSONObject("voice_assignment")
                     ?: run {
+                        planningStatus("Choosing character voices", "voice.suggest")
                         val proposal =
                             run(
                                     "voice",
@@ -425,9 +490,11 @@ class PreparationService : Service() {
                             composition.artifact(proposal).put("narrator_voice_id", selected.name)
                         )
                     }
+            planningStatus("Checking saved voice information", "host.closure.assignment")
             all.addAll(composition.closure(assignmentRef))
             val plannedScripts =
                 newPlans.map { chapter ->
+                    planningStatus("Preparing chapter $chapterIndex of ${readingOrder.size}", "conductor.plan")
                     run(
                             "conductor",
                             "conductor.plan",
@@ -455,6 +522,7 @@ class PreparationService : Service() {
                     .map { it.getString("candidate_id") }
                     .toSet()
             if (existingSnapshot.optLong("cast_revision") == 0L) {
+                planningStatus("Saving character proposals", "conductor.accept_candidates")
                 composition.command(
                     book.getString("id"),
                     "accept_artifacts",
@@ -462,13 +530,15 @@ class PreparationService : Service() {
                         .put("artifacts", JSONArray().put(book.getJSONObject("candidates")))
                         .put("input_artifacts", JSONArray(all)),
                 )
-                val freshCast = composition.observe(book.getString("id")).getJSONObject("snapshot")
+                val freshCast = composition.observeForUi(book.getString("id")).getJSONObject("snapshot")
+                planningStatus("Reading character choices", "host.read_candidates")
                 val candidates =
                     ReaderLibrary.objects(
                         composition
                             .artifact(book.getJSONObject("candidates"))
                             .getJSONArray("candidates")
                     )
+                planningStatus("Saving character choices", "conductor.accept_cast")
                 composition.command(
                     book.getString("id"),
                     "accept_cast",
@@ -496,10 +566,12 @@ class PreparationService : Service() {
                         ),
                 )
             } else {
+                planningStatus("Keeping character choices", "conductor.accept_characters")
                 usedCandidates
                     .filter { !existingSnapshot.getJSONObject("candidate_bindings").has(it) }
                     .forEach { composition.acceptCharacterProposal(book.getString("id"), it) }
             }
+            planningStatus("Preparing chapter $chapterIndex of ${readingOrder.size}", "conductor.accept_scripts")
             composition.command(
                 book.getString("id"),
                 "accept_artifacts",
@@ -518,7 +590,7 @@ class PreparationService : Service() {
                 JSONObject().put("logical_character_id", "narrator").put("voice_id", selected.name),
             )
         }
-        var snapshot = composition.observe(book.getString("id")).getJSONObject("snapshot")
+        var snapshot = composition.observeForUi(book.getString("id")).getJSONObject("snapshot")
         book
             .optString("requested_chapter_id")
             .takeIf { it.isNotEmpty() }
@@ -541,7 +613,7 @@ class PreparationService : Service() {
                             book.remove("requested_chapter_id")
                             book.remove("requested_chapter_token")
                             snapshot =
-                                composition.observe(book.getString("id")).getJSONObject("snapshot")
+                                composition.observeForUi(book.getString("id")).getJSONObject("snapshot")
                         }
                     }
             }
@@ -549,7 +621,9 @@ class PreparationService : Service() {
         val utterancePairs = mutableListOf<Pair<JSONObject, JSONObject>>()
         for (n in 0 until chapterPlans.length()) {
             val chapterId = chapterPlans.getJSONObject(n).getString("chapter_id")
-            val ref = effectiveScripts.getJSONObject(chapterId)
+            val ref = effectiveScripts.optJSONObject(chapterId) ?: continue
+            status("preparing", "Checking chapter ${readingOrder.indexOf(chapterId) + 1} of ${readingOrder.size}",
+                operation = "host.closure.script", chapterIndex = readingOrder.indexOf(chapterId) + 1, chapterCount = readingOrder.size)
             for (dependency in composition.closure(ref)) if (
                 all.none { it.optString("sha256") == dependency.getString("sha256") }
             )
@@ -561,7 +635,7 @@ class PreparationService : Service() {
         }
         val utterances = JSONArray(utterancePairs.map { it.first })
         fun publishPlaylist(): JSONArray {
-            val view = composition.observe(book.getString("id")).getJSONObject("snapshot")
+            val view = composition.observeForUi(book.getString("id")).getJSONObject("snapshot")
             val entries = ReaderLibrary.playlist(book.getString("id"), view)
             NativeComposition.atomic(
                 File(composition.home, "playlist.json"),
@@ -598,11 +672,31 @@ class PreparationService : Service() {
         composition.persist(book, activate = false)
         val sourceRates = JSONArray()
         val qualityRetried = mutableSetOf<String>()
+        var metadataStamp = Long.MIN_VALUE
         preparation@ while (true) {
             currentCoroutineContext().ensureActive()
             composition.requireStorage(8L * 1024 * 1024)
-            check(composition.current()?.optString("id") == preparingBookId) {
+            check(composition.currentBookId() == preparingBookId) {
                 "A different book is now open."
+            }
+            val changedStamp = composition.bookFile.lastModified()
+            if (changedStamp != metadataStamp) {
+                metadataStamp = changedStamp
+                val fresh = composition.current()?.takeIf { it.optString("id") == preparingBookId }
+                    ?: error("A different book is now open.")
+                val view = composition.observeForUi(book.getString("id")).getJSONObject("snapshot")
+                val requested = fresh.optString("requested_chapter_id")
+                val needsRequestedPlan = requested.isNotEmpty() &&
+                    !view.getJSONObject("script_refs").has(requested) &&
+                    (nextUnscripted(fresh, view) == requested || composition.pendingChapter(fresh, view) == requested)
+                if (needsRequestedPlan) {
+                    // This boundary follows adoption of the current completed WAV; retain its work.
+                    book.put("grants", JSONArray(all)).put("source_sample_rates", sourceRates)
+                    composition.persist(book, activate = false)
+                    status("preparing", "Preparing your selected chapter", operation = "host.requested_chapter")
+                    continuePreparation()
+                    return
+                }
             }
             val desired = composition.work(book.getString("id"))
             check(desired.optBoolean("runnable")) {
@@ -610,7 +704,18 @@ class PreparationService : Service() {
             }
             val work = desired.getJSONArray("work")
             val currentSnapshot =
-                composition.observe(book.getString("id")).getJSONObject("snapshot")
+                composition.observeForUi(book.getString("id")).getJSONObject("snapshot")
+            val nextChapterStage = nextPreparationChapter(book, currentSnapshot)
+            if (!hasUrgentMissingAudio(book, currentSnapshot) && nextChapterStage != null) {
+                book.put("grants", JSONArray(all)).put("source_sample_rates", sourceRates)
+                composition.persist(book, activate = false)
+                status("preparing", "Preparing the next selected chapter", operation = "host.next_chapter")
+                if (composition.pendingChapter(book, currentSnapshot) == nextChapterStage) {
+                    handedOff = ChapterPipeline.startNext(composition, book.getString("id"))
+                    restartRequested = false
+                } else continuePreparation()
+                return
+            }
             if (work.length() == 0) {
                 val readiness = currentSnapshot.getJSONArray("readiness")
                 val missing =
@@ -666,6 +771,9 @@ class PreparationService : Service() {
                 "Preparing the next passage",
                 publishPlaylist().length(),
                 utterances.length(),
+                operation = "voice.prepare",
+                chapterIndex = readingOrder.indexOf(target.getString("chapter_id")) + 1,
+                chapterCount = readingOrder.size,
             )
             val prepared =
                 run(
@@ -796,13 +904,15 @@ class PreparationService : Service() {
                     .first()
             val currentLogical =
                 composition
-                    .observe(book.getString("id"))
+                    .observeForUi(book.getString("id"))
                     .getJSONObject("snapshot")
                     .getJSONArray("utterances")
             val accepted =
                 (0 until currentLogical.length())
                     .map { currentLogical.getJSONObject(it) }
                     .first { it.getString("script_utterance_id") == id }
+            status("preparing", "Saving the next recording", operation = "conductor.adopt_take",
+                chapterIndex = readingOrder.indexOf(target.getString("chapter_id")) + 1, chapterCount = readingOrder.size)
             composition.command(
                 book.getString("id"),
                 "adopt_take",
@@ -837,7 +947,14 @@ class PreparationService : Service() {
         book.put("grants", JSONArray(all)).put("source_sample_rates", sourceRates)
         composition.persist(book, activate = false)
         val ready = publishPlaylist().length()
-        if (ChapterPipeline.startNext(composition, book.getString("id"))) {
+        val freshBook = composition.current()?.takeIf { it.optString("id") == preparingBookId }
+            ?: error("A different book is now open.")
+        val freshSnapshot = composition.observeForUi(book.getString("id")).getJSONObject("snapshot")
+        val nextChapter = nextPreparationChapter(freshBook, freshSnapshot)
+        if (nextChapter != null && nextUnscripted(freshBook, freshSnapshot) == nextChapter) {
+            status("preparing", "Preparing the next selected chapter", ready, utterances.length(), operation = "host.next_chapter")
+            continuePreparation()
+        } else if (ChapterPipeline.startNext(composition, book.getString("id"))) {
             handedOff = true
             restartRequested = false
         } else status("ready", "Ready to listen", ready, utterances.length())

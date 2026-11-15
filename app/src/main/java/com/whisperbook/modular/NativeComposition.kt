@@ -13,6 +13,20 @@ object NativeBridge {
     }
 
     external fun call(module: String, path: String, request: String): String
+
+    private val conductorRoundTripLock = Any()
+    fun <T> conductorRoundTrip(action: () -> T): T = synchronized(conductorRoundTripLock) { action() }
+
+    external fun callDocument(
+        path: String,
+        request: String,
+        observer: NativeDocumentObserver,
+    ): String
+}
+
+interface NativeDocumentObserver {
+    fun onEvent(event: String)
+    fun isCancelled(): Boolean
 }
 
 /**
@@ -23,22 +37,79 @@ class NativeComposition(val context: Context) {
     val store = File(home, "store").apply { mkdirs() }
     val database = File(home, "conductor.sqlite").path
     val bookFile = File(home, "current-book.json")
+    private fun readBook(file: File): JSONObject {
+        repeat(3) {
+            val ref = ReadingViews.referenceObject(file.bufferedReader(), listOf("reading_ref"))
+            val view = verifiedReadingView(ref)
+            val sha = ref?.optString("sha256")
+            val book = ReadingViews.book(file.bufferedReader(), sha, view, sha)
+            val parsedRef = book.optJSONObject("reading_ref")
+            if ((ref == null && parsedRef == null) ||
+                (ref != null && parsedRef != null && canonical(ref) == canonical(parsedRef))) return book
+        }
+        error("The open book changed while reading its metadata. Try again.")
+    }
 
-    fun current(): JSONObject? = if (bookFile.exists()) JSONObject(bookFile.readText()) else null
+    private fun verifiedReadingView(ref: JSONObject?): JSONObject? = SharedReadingView.resolve(ref) {
+        ReadingViews.reading(objectFile(ref!!).bufferedReader())
+    }
+
+    fun current(): JSONObject? = if (bookFile.exists()) readBook(bookFile) else null
+
+    fun currentBookId(): String? {
+        if (!bookFile.exists()) return null
+        return android.util.JsonReader(bookFile.bufferedReader()).use { reader ->
+            reader.beginObject()
+            while (reader.hasNext()) {
+                if (reader.nextName() == "id") return@use reader.nextString()
+                reader.skipValue()
+            }
+            null
+        }
+    }
+
+    fun savedBook(id: String): JSONObject {
+        require(id.matches(Regex("[A-Za-z0-9_-]+")))
+        return readBook(File(booksHome, "$id.json"))
+    }
 
     private val booksHome
         get() = File(home, "books").apply { mkdirs() }
 
-    fun books(includeArchived: Boolean = false): List<JSONObject> {
-        current()?.let { book ->
-            val saved = File(booksHome, "${book.getString("id")}.json")
-            if (!saved.exists()) atomic(saved, book.toString().toByteArray())
+    private fun ensureCurrentBookSaved() = withLibraryLock {
+        val id = currentBookId() ?: return@withLibraryLock
+        val saved = File(booksHome, "$id.json")
+        if (!saved.exists()) {
+            val temp = File(booksHome, ".$id.${UUID.randomUUID()}.tmp")
+            try {
+                bookFile.inputStream().use { input ->
+                    java.io.FileOutputStream(temp).use { output ->
+                        input.copyTo(output)
+                        output.fd.sync()
+                    }
+                }
+                check(temp.renameTo(saved))
+            } finally { temp.delete() }
         }
+    }
+
+    /** Library presentation only. Opening a book still loads its complete private metadata. */
+    fun bookSummaries(includeArchived: Boolean = false): List<JSONObject> {
+        ensureCurrentBookSaved()
+        return booksHome.listFiles().orEmpty().filter { it.extension == "json" }
+            .mapNotNull { runCatching { ReadingViews.summary(it.bufferedReader()) }.getOrNull() }
+            .map { it.put("archived", File(booksHome, "${it.getString("id")}.archived").exists()) }
+            .filter { includeArchived || !it.optBoolean("archived") }
+            .sortedByDescending { it.optLong("opened_at") }
+    }
+
+    fun books(includeArchived: Boolean = false): List<JSONObject> {
+        ensureCurrentBookSaved()
         return booksHome
             .listFiles()
             .orEmpty()
             .filter { it.extension == "json" }
-            .mapNotNull { runCatching { JSONObject(it.readText()) }.getOrNull() }
+            .mapNotNull { runCatching { ReadingViews.book(it.bufferedReader()) }.getOrNull() }
             .map { it.put("archived", File(booksHome, "${it.getString("id")}.archived").exists()) }
             .filter { includeArchived || !it.optBoolean("archived") }
             .sortedByDescending { it.optLong("opened_at") }
@@ -47,7 +118,7 @@ class NativeComposition(val context: Context) {
     fun openBook(id: String): JSONObject {
         require(id.matches(Regex("[A-Za-z0-9_-]+")))
         val book =
-            JSONObject(File(booksHome, "$id.json").readText())
+            savedBook(id)
                 .put("opened_at", System.currentTimeMillis())
         persist(book)
         File(home, "playlist.json").delete()
@@ -63,27 +134,34 @@ class NativeComposition(val context: Context) {
             if (importAttempt != null)
                 check(
                     importAttemptActive(importAttempt) &&
-                        (activate || current()?.optString("id") == id)
+                        (activate || currentBookId() == id)
                 ) {
                     "This import attempt ended before it could activate a book. Retry the import."
                 }
             if (!book.has("opened_at")) book.put("opened_at", System.currentTimeMillis())
             val saved = File(booksHome, "$id.json")
-            val previous = if (saved.exists()) JSONObject(saved.readText()) else null
+            val previous = if (saved.exists()) readBook(saved) else null
             val merged =
                 JSONObject(
-                    BookMetadata.merge(previous?.let { metadataRecord(it) }, metadataRecord(book))
+                    BookMetadata.merge(
+                        previous?.let { metadataRecord(it) }, metadataRecord(book),
+                        ReaderLibrary.objects(book.getJSONObject("reading").getJSONArray("chapters")).map { it.getString("chapter_id") },
+                    )
                 )
-            atomic(saved, merged.toString().toByteArray())
-            if (activate || current()?.optString("id") == id)
-                atomic(bookFile, merged.toString().toByteArray())
+            val encoded = merged.toString().toByteArray()
+            atomic(saved, encoded)
+            if (activate || currentBookId() == id)
+                atomic(bookFile, encoded)
             // Rebase a long-running worker's local metadata onto the committed owner fields.
             book.keys().asSequence().toList().forEach { book.remove(it) }
             merged.keys().forEach { book.put(it, merged.get(it)) }
             if (importAttempt != null)
                 atomic(
                     File(home, "imports/$importAttempt/status.json"),
-                    JSONObject()
+                    runCatching {
+                            JSONObject(File(home, "imports/$importAttempt/status.json").readText())
+                        }
+                        .getOrDefault(JSONObject())
                         .put("state", "ready")
                         .put("message", "Book ready")
                         .put("book_id", id)
@@ -111,6 +189,76 @@ class NativeComposition(val context: Context) {
                 }
                 .getOrDefault(false)
 
+    /** Import UI state is scoped to the latest document request, never chapter preparation. */
+    fun latestDocumentImport(): JSONObject? =
+        runCatching {
+                val id = JSONObject(File(home, "requested-import.json").readText()).getString("id")
+                require(id.matches(Regex("[a-f0-9-]{36}")))
+                val request = JSONObject(File(home, "imports/$id/request.json").readText())
+                if (request.optString("mode") == "chapter") return@runCatching null
+                JSONObject(File(home, "imports/$id/status.json").readText())
+                    .put("attempt_id", id)
+                    .put("name", request.optString("name"))
+                    .put("media_type", request.optString("media_type"))
+                    .put("retry_available", File(home, "imports/$id/source").exists())
+            }
+            .getOrNull()
+
+    fun reportDocumentImport(id: String, operation: String, event: JSONObject? = null) =
+        withLibraryLock {
+            if (!importAttemptActive(id)) return@withLibraryLock
+            val request = JSONObject(File(home, "imports/$id/request.json").readText())
+            if (request.optString("mode") == "chapter") return@withLibraryLock
+            val message =
+                when (operation) {
+                    "document.capture" -> "Saving the local source"
+                    "document.extract" -> "Extracting text from your book"
+                    "document.prepare" -> "Preparing the complete reading text"
+                    "cast.segment", "cast.mentions", "cast.reconcile" ->
+                        "Finding chapters and character proposals"
+                    "cast.attribute" -> "Understanding character speech"
+                    else -> "Opening your book"
+                }
+            val status =
+                JSONObject()
+                    .put("state", "preparing")
+                    .put("phase", operation)
+                    .put("message", message)
+            val previous =
+                runCatching { JSONObject(File(home, "imports/$id/status.json").readText()) }
+                    .getOrDefault(JSONObject())
+            if (previous.has("pages_total"))
+                status.put("pages_done", previous.optLong("pages_done"))
+                    .put("pages_total", previous.getLong("pages_total"))
+            if (operation == "document.extract" && event != null && event.has("total"))
+                status.put("done", event.optLong("done")).put("total", event.getLong("total"))
+                    .put("pages_done", event.optLong("done"))
+                    .put("pages_total", event.getLong("total"))
+            atomic(File(home, "imports/$id/status.json"), status.toString().toByteArray())
+        }
+
+    fun cancelDocumentImport(id: String): Boolean = withLibraryLock {
+        val request =
+            runCatching { JSONObject(File(home, "imports/$id/request.json").readText()) }
+                .getOrNull() ?: return@withLibraryLock false
+        if (request.optString("mode") == "chapter" || !importAttemptActive(id))
+            return@withLibraryLock false
+        val state =
+            runCatching { JSONObject(File(home, "imports/$id/status.json").readText()).optString("state") }
+                .getOrDefault("")
+        if (state !in setOf("queued", "preparing")) return@withLibraryLock false
+        atomic(File(home, "imports/$id/terminal"), byteArrayOf())
+        atomic(
+            File(home, "imports/$id/status.json"),
+            JSONObject()
+                .put("state", "cancelled")
+                .put("message", "Import cancelled. Your saved books and recordings are unchanged.")
+                .toString()
+                .toByteArray(),
+        )
+        true
+    }
+
     fun markImportStarted(id: String) = withLibraryLock {
         check(importAttemptActive(id)) { "This import request has ended." }
         atomic(
@@ -126,7 +274,13 @@ class NativeComposition(val context: Context) {
     fun terminateImportAttempt(id: String): Boolean = withLibraryLock {
         val active = importAttemptActive(id)
         atomic(File(home, "imports/$id/terminal"), byteArrayOf())
-        atomic(
+        val cancelled =
+            runCatching {
+                    JSONObject(File(home, "imports/$id/status.json").readText()).optString("state") ==
+                        "cancelled"
+                }
+                .getOrDefault(false)
+        if (!cancelled) atomic(
             File(home, "imports/$id/status.json"),
             JSONObject()
                 .put("state", "error")
@@ -143,7 +297,7 @@ class NativeComposition(val context: Context) {
     fun archiveBook(id: String) = withLibraryLock {
         require(id.matches(Regex("[A-Za-z0-9_-]+")))
         atomic(File(booksHome, "$id.archived"), byteArrayOf())
-        if (current()?.optString("id") == id) {
+        if (currentBookId() == id) {
             bookFile.delete()
             File(home, "playlist.json").delete()
             File(home, "preparation.json").delete()
@@ -185,7 +339,7 @@ class NativeComposition(val context: Context) {
                 it.getString("candidate_id") == candidateId
             } ?: error("This character proposal is unavailable.")
         repeat(3) { attempt ->
-            val snapshot = observe(bookId).getJSONObject("snapshot")
+            val snapshot = observeForUi(bookId).getJSONObject("snapshot")
             snapshot
                 .getJSONObject("candidate_bindings")
                 .optString(candidateId)
@@ -229,7 +383,7 @@ class NativeComposition(val context: Context) {
                     .put("artifacts", JSONArray().put(proposal))
                     .put("input_artifacts", JSONArray(grants)),
             )
-            val fresh = observe(bookId).getJSONObject("snapshot")
+            val fresh = observeForUi(bookId).getJSONObject("snapshot")
             val logicalId = "character-$candidateId"
             try {
                 command(
@@ -312,7 +466,7 @@ class NativeComposition(val context: Context) {
                             val file = objectFile(value)
                             result[sha] = value
                             if (value.getString("media_type") == "application/json")
-                                visit(JSONObject(file.readText()))
+                                ArtifactReferences.scan(file.bufferedReader()).forEach { visit(it) }
                         }
                     } else value.keys().forEach { visit(value.get(it)) }
                 is JSONArray -> for (i in 0 until value.length()) visit(value.get(i))
@@ -346,6 +500,7 @@ class NativeComposition(val context: Context) {
         offload: OffloadTarget? = null,
         localScope: String? = null,
         pinnedProfile: JSONObject? = null,
+        documentObserver: NativeDocumentObserver? = null,
     ): List<JSONObject> {
         // A companion choice never replaces a selected local neural profile.
         val target =
@@ -418,20 +573,27 @@ class NativeComposition(val context: Context) {
                         .put("action", "execute")
                         .put("store_path", store.path)
                         .put("invocation", invocation)
-                val response = JSONObject(NativeBridge.call(module, database, wrapper.toString()))
-                check(response.optBoolean("ok")) {
-                    response.optJSONObject("error")?.optString("message") ?: "Planning failed"
-                }
-                val array = response.getJSONArray("result")
-                (0 until array.length()).map { array.getJSONObject(it) }
-            } else
-                NativeDeadline.run(this, module) {
-                        NativeBridge.call(module, store.path, invocation.toString())
+                NativeBridge.conductorRoundTrip {
+                    val response = JSONObject(NativeBridge.call(module, database, wrapper.toString()))
+                    check(response.optBoolean("ok")) {
+                        response.optJSONObject("error")?.optString("message") ?: "Planning failed"
                     }
+                    val array = response.getJSONArray("result")
+                    (0 until array.length()).map { array.getJSONObject(it) }
+                }
+            } else {
+                val response = NativeDeadline.run(this, module) {
+                        if (module == "document" && documentObserver != null)
+                            NativeBridge.callDocument(store.path, invocation.toString(), documentObserver)
+                        else NativeBridge.call(module, store.path, invocation.toString())
+                    }
+                val parsed = response
                     .lineSequence()
                     .filter { it.isNotBlank() }
                     .map { JSONObject(it) }
                     .toList()
+                parsed
+            }
         events
             .firstOrNull { it.optString("type") == "failed" || it.has("error") }
             ?.let {
@@ -468,7 +630,7 @@ class NativeComposition(val context: Context) {
         repeat(3) { attempt ->
             val revision =
                 if (kind == "open_book") 0
-                else observe(bookId).getJSONObject("snapshot").getLong("revision")
+                else observeForUi(bookId).getJSONObject("snapshot").getLong("revision")
             val receipt =
                 conductor(
                     JSONObject()
@@ -509,6 +671,14 @@ class NativeComposition(val context: Context) {
                 if (version == 2) requireFeature("conductor.snapshot.v2")
             }
 
+    fun observeForUi(bookId: String, cursor: Long = 0): JSONObject =
+        conductor(JSONObject().put("action", "observe").put("book_id", bookId).put("cursor", cursor), readingView = true)
+            .also {
+                val version = it.getJSONObject("snapshot").optInt("schema_version", 1)
+                check(version in 1..2) { "This library snapshot requires a newer app." }
+                if (version == 2) requireFeature("conductor.snapshot.v2")
+            }
+
     private var conductorFeatures: Set<String>? = null
 
     private fun requireFeature(feature: String) {
@@ -529,13 +699,19 @@ class NativeComposition(val context: Context) {
         }
     }
 
-    private fun conductor(request: JSONObject): JSONObject {
+    private fun conductor(request: JSONObject, readingView: Boolean = false): JSONObject = NativeBridge.conductorRoundTrip {
         request.put("schema_version", 1).put("store_path", store.path)
-        val result = JSONObject(NativeBridge.call("conductor", database, request.toString()))
+        val response = NativeBridge.call("conductor", database, request.toString())
+        val result =
+            if (request.optString("action") == "observe" && readingView) {
+                val ref = ReadingViews.referenceObject(response.reader(), listOf("result", "snapshot", "reading_book"))
+                ReadingViews.observation(response, ref?.optString("sha256"), verifiedReadingView(ref))
+            }
+            else JSONObject(response)
         check(result.optBoolean("ok")) {
             result.optJSONObject("error")?.optString("message") ?: "Library unavailable"
         }
-        return result.getJSONObject("result")
+        result.getJSONObject("result")
     }
 
     fun profile(module: String, settings: JSONObject): JSONObject =
@@ -598,7 +774,13 @@ class NativeComposition(val context: Context) {
         )
         val all = mutableListOf<JSONObject>()
         val castProfile = profile("cast", JSONObject())
+        fun requireActiveImport() {
+            if (importAttempt != null)
+                check(importAttemptActive(importAttempt)) { "This import request has ended." }
+        }
         fun run(module: String, operation: String, payload: JSONObject): JSONObject {
+            requireActiveImport()
+            importAttempt?.let { reportDocumentImport(it, operation) }
             val outputs =
                 invoke(
                     module,
@@ -608,7 +790,20 @@ class NativeComposition(val context: Context) {
                     offload = offload,
                     localScope = bookId,
                     pinnedProfile = if (module == "cast") castProfile else null,
+                    documentObserver =
+                        if (module == "document" && importAttempt != null)
+                            object : NativeDocumentObserver {
+                                override fun onEvent(event: String) {
+                                    val value = JSONObject(event)
+                                    if (value.optString("type") == "progress")
+                                        reportDocumentImport(importAttempt, operation, value)
+                                }
+
+                                override fun isCancelled() = !importAttemptActive(importAttempt)
+                            }
+                        else null,
                 )
+            requireActiveImport()
             all.addAll(outputs)
             val schema =
                 when (operation) {
@@ -654,7 +849,7 @@ class NativeComposition(val context: Context) {
                 "document.prepare",
                 JSONObject().put("raw_book", raw).put("language", language),
             )
-        val readingData = artifact(reading)
+        val readingData = verifiedReadingView(reading) ?: error("Reading artifact reference is incompatible")
         val chapters = readingData.getJSONArray("chapters")
         val segments = mutableListOf<JSONObject>()
         val mentionSets = mutableListOf<JSONObject>()
@@ -706,7 +901,8 @@ class NativeComposition(val context: Context) {
                         .put("attribution", attribution)
                 }
             )
-        val existing = runCatching { observe(bookId) }.getOrNull()
+        requireActiveImport()
+        val existing = runCatching { observeForUi(bookId) }.getOrNull()
         VoiceReadingPolicy.profileToOpen(existing) {
                 if (ModelPacks(context).selected(VoiceRouting.moduleForLanguage(language)))
                     ModelPacks(context)
@@ -723,6 +919,7 @@ class NativeComposition(val context: Context) {
                         .put("input_artifacts", JSONArray(all)),
                 )
             }
+        requireActiveImport()
         command(
             bookId,
             "accept_artifacts",
@@ -771,8 +968,12 @@ class NativeComposition(val context: Context) {
             ReaderLibrary.objects(book.getJSONObject("reading").getJSONArray("chapters")).map {
                 it.getString("chapter_id")
             }
+        val current = ReaderLibrary.objects(snapshot.optJSONArray("utterances")).firstOrNull {
+            it.optString("logical_utterance_id") == snapshot.optJSONObject("playback")?.optString("logical_utterance_id")
+        }?.optString("chapter_id")
+        val at = current?.let { order.indexOf(it).coerceAtLeast(0) } ?: 0
         return ChapterOrder.nextPending(
-            order,
+            order.drop(at) + order.take(at),
             ids,
             selected,
             book.optString("requested_chapter_id"),
@@ -780,7 +981,7 @@ class NativeComposition(val context: Context) {
     }
 
     fun prioritizeChapter(bookId: String, chapterId: String) {
-        val snapshot = observe(bookId).getJSONObject("snapshot")
+        val snapshot = observeForUi(bookId).getJSONObject("snapshot")
         val chapters =
             ReaderLibrary.objects(snapshot.getJSONObject("reading").getJSONArray("chapters")).map {
                 it.getString("chapter_id")
@@ -803,7 +1004,7 @@ class NativeComposition(val context: Context) {
                     ),
             )
         withLibraryLock {
-            check(current()?.optString("id") == bookId) { "A different book is open." }
+            check(currentBookId() == bookId) { "A different book is open." }
             val previous = JSONObject(File(booksHome, "$bookId.json").readText())
             val fresh =
                 JSONObject(
@@ -825,7 +1026,7 @@ class NativeComposition(val context: Context) {
         token: String?,
         logicalUtteranceId: String,
     ): Boolean = withLibraryLock {
-        if (current()?.optString("id") != bookId) return@withLibraryLock false
+        if (currentBookId() != bookId) return@withLibraryLock false
         val saved = File(booksHome, "$bookId.json")
         var pending = metadataRecord(JSONObject(saved.readText()))
         if (BookMetadata.consume(pending, chapterId, token) == null) return@withLibraryLock false
@@ -837,7 +1038,7 @@ class NativeComposition(val context: Context) {
                         "command_id" to UUID.randomUUID().toString(),
                         "book_id" to bookId,
                         "expected_revision" to
-                            observe(bookId).getJSONObject("snapshot").getLong("revision"),
+                            observeForUi(bookId).getJSONObject("snapshot").getLong("revision"),
                         "type" to "set_listening_position",
                         "payload" to
                             mapOf("logical_utterance_id" to logicalUtteranceId, "sample_frame" to 0),
@@ -883,11 +1084,14 @@ class NativeComposition(val context: Context) {
 
     private fun writeOwnedMetadata(bookId: String, value: JSONObject) {
         atomic(File(booksHome, "$bookId.json"), value.toString().toByteArray())
-        if (current()?.optString("id") == bookId) atomic(bookFile, value.toString().toByteArray())
+        if (currentBookId() == bookId) atomic(bookFile, value.toString().toByteArray())
     }
 
     private fun metadataRecord(value: JSONObject): Map<String, Any?> =
-        value.keys().asSequence().associateWith { key -> metadataValue(value.get(key)) }
+        value.keys().asSequence().associateWith { key ->
+            // Reading is an immutable private view; preserve its tree instead of recursively copying it.
+            if (key == "reading") value.get(key) else metadataValue(value.get(key))
+        }
 
     private fun metadataValue(value: Any?): Any? =
         when {
@@ -901,13 +1105,13 @@ class NativeComposition(val context: Context) {
      * One neural chapter at a time; it does not mutate accepted voices, scripts or listening state.
      */
     fun preparePendingChapter(bookId: String, importAttempt: String): Boolean {
-        check(current()?.optString("id") == bookId && importAttemptActive(importAttempt)) {
+        check(currentBookId() == bookId && importAttemptActive(importAttempt)) {
             "This chapter request ended."
         }
         requireStorage(8L * 1024 * 1024)
         val book = current()!!
         val chapterId =
-            pendingChapter(book, observe(bookId).getJSONObject("snapshot")) ?: return false
+            pendingChapter(book, observeForUi(bookId).getJSONObject("snapshot")) ?: return false
         val chapter =
             ReaderLibrary.objects(book.getJSONArray("chapter_segments")).first {
                 it.getString("chapter_id") == chapterId
@@ -930,7 +1134,7 @@ class NativeComposition(val context: Context) {
             )
         grants.addAll(output)
         val attribution = output.first { it.getString("schema_id") == "whisperbook.attribution" }
-        check(current()?.optString("id") == bookId && importAttemptActive(importAttempt)) {
+        check(currentBookId() == bookId && importAttemptActive(importAttempt)) {
             "This chapter request ended."
         }
         // Merge into current metadata so a UI priority change made during inference is retained.

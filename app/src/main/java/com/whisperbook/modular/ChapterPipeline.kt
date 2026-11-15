@@ -39,8 +39,8 @@ internal object ChapterPipeline {
         message: String,
         worker: String,
     ) {
-        if (host.current()?.optString("id") != bookId) return
-        val snapshot = host.observe(bookId).getJSONObject("snapshot")
+        if (host.currentBookId() != bookId) return
+        val snapshot = host.observeForUi(bookId).getJSONObject("snapshot")
         val ready = ReaderLibrary.playlist(bookId, snapshot).length()
         NativeComposition.atomic(
             File(host.home, "preparation.json"),
@@ -61,7 +61,7 @@ internal object ChapterPipeline {
     fun startNext(host: NativeComposition, bookId: String): Boolean {
         val book = host.current()?.takeIf { it.optString("id") == bookId } ?: return false
         val chapter =
-            host.pendingChapter(book, host.observe(bookId).getJSONObject("snapshot"))
+            host.pendingChapter(book, host.observeForUi(bookId).getJSONObject("snapshot"))
                 ?: return false
         if (running(host.context, "import")) return true
         val id = UUID.randomUUID().toString()
@@ -92,7 +92,7 @@ internal object ChapterPipeline {
     }
 
     fun startVoiceAfterImport(host: NativeComposition, bookId: String, attemptId: String) {
-        if (host.current()?.optString("id") != bookId || !host.importAttemptActive(attemptId))
+        if (host.currentBookId() != bookId || !host.importAttemptActive(attemptId))
             return
         ContextCompat.startForegroundService(
             host.context,

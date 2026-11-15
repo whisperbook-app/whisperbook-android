@@ -1,0 +1,305 @@
+package com.whisperbook.modular
+
+import android.content.Context
+import android.content.Intent
+import android.util.JsonReader
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.util.UUID
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/** Real worker/JNI import checks. PDF fixtures are authored locally and never contain user text. */
+@RunWith(AndroidJUnit4::class)
+class ImportAcceptanceTest {
+    private val context = ApplicationProvider.getApplicationContext<Context>()
+
+    private fun foreground() {
+        InstrumentationRegistry.getInstrumentation().startActivitySync(
+            Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+    }
+
+    private fun savedState(host: NativeComposition, id: String): String {
+        val snapshot = host.observeForUi(id).getJSONObject("snapshot")
+        return NativeComposition.canonical(
+            JSONObject()
+                .put("profile", snapshot.getJSONObject("profile"))
+                .put("playback", snapshot.getJSONObject("playback"))
+                .put(
+                    "recordings",
+                    JSONArray(
+                        ReaderLibrary.objects(snapshot.getJSONArray("utterances")).map {
+                            JSONObject()
+                                .put("id", it.getString("logical_utterance_id"))
+                                .put("take", it.optJSONObject("adopted_take")?.optJSONObject("take"))
+                                .put("heard_ranges", it.optJSONObject("heard_ranges"))
+                        }
+                    ),
+                )
+        )
+    }
+
+    /** Stream the public raw artifact's unit metadata; never materialize its complete block/map tree. */
+    private fun pdfPages(host: NativeComposition, book: JSONObject): Pair<Int, Int> {
+        val raw = book.getJSONObject("reading").getJSONObject("raw_book")
+        var count = 0
+        var last = 0
+        JsonReader(host.objectFile(raw).bufferedReader()).use { reader ->
+            reader.beginObject()
+            while (reader.hasNext()) {
+                if (reader.nextName() != "source_units") reader.skipValue()
+                else {
+                    reader.beginArray()
+                    while (reader.hasNext()) {
+                        reader.beginObject()
+                        while (reader.hasNext()) {
+                            if (reader.nextName() == "page") last = reader.nextInt()
+                            else reader.skipValue()
+                        }
+                        reader.endObject()
+                        count++
+                    }
+                    reader.endArray()
+                }
+            }
+            reader.endObject()
+        }
+        return count to last
+    }
+
+    @Test
+    fun syntheticLargePdfProgressCancelAndRetryPreserveSavedBook() = runBlocking {
+        withTimeout(300_000) {
+            foreground()
+            val host = NativeComposition(context)
+            val previous = host.current() ?: error("Prepare a saved acceptance book first")
+            val previousId = previous.getString("id")
+            val before = savedState(host, previousId)
+            val selection = File(host.home, "models/selection.json")
+            val savedSelection = selection.takeIf { it.exists() }?.readBytes()
+            try {
+                ModelPacks(context).select("cast", false)
+                val name = "Synthetic PDF batches ${UUID.randomUUID()}"
+                val imported = async(Dispatchers.IO) {
+                    runCatching {
+                        host.importOnWorker(name, syntheticPdf(2390), "application/pdf", "en")
+                    }
+                }
+                var cancelledAttempt: String? = null
+                var lastPage = 0L
+                withTimeout(60_000) {
+                    while (cancelledAttempt == null && !imported.isCompleted) {
+                        host.latestDocumentImport()?.takeIf { it.optString("name") == name }?.let {
+                            val done = it.optLong("pages_done")
+                            assertTrue("Page progress must never move backwards", done >= lastPage)
+                            lastPage = done
+                            if (done > 0 && done < it.optLong("pages_total")) {
+                                val attempt = it.getString("attempt_id")
+                                if (host.cancelDocumentImport(attempt)) cancelledAttempt = attempt
+                            }
+                        }
+                        delay(2)
+                    }
+                }
+                assertNotNull("A real incomplete page checkpoint must be cancellable", cancelledAttempt)
+                val result = withTimeout(20_000) { imported.await() }
+                assertTrue("Cancelled import must not activate a book", result.isFailure)
+                assertEquals(previousId, host.current()!!.getString("id"))
+                assertTrue("Cancellation must preserve saved takes and cursor", before == savedState(host, previousId))
+                val attempt = cancelledAttempt!!
+                assertEquals("cancelled", host.latestDocumentImport()!!.getString("state"))
+                assertTrue("Cancelled source must remain available for local retry", File(host.home, "imports/$attempt/source").exists())
+                // A late callback cannot repaint a terminal attempt or turn it into success.
+                host.reportDocumentImport(attempt, "document.extract", JSONObject().put("done", 2390).put("total", 2390))
+                assertEquals("cancelled", host.latestDocumentImport()!!.getString("state"))
+                val retried = withTimeout(180_000) { host.retryDocumentImport(attempt) }
+                assertNotEquals(previousId, retried.getString("id"))
+                assertEquals(2390 to 2390, pdfPages(host, retried))
+                assertEquals(36, retried.getJSONObject("reading").getJSONArray("chapters").length())
+                assertTrue("Retry must preserve the previous book's accepted state", before == savedState(host, previousId))
+                println("PDF_BATCH_RECOVERY pages=2390 chapters=36 progress=true cancelled=true retry=true previous_book_preserved=true")
+            } finally {
+                ChapterPipeline.cancelImport(host)
+                ChapterPipeline.awaitExit(context, "import")
+                host.openBook(previousId)
+                savedSelection?.let { NativeComposition.atomic(selection, it) } ?: selection.delete()
+            }
+        }
+    }
+
+    @Test
+    fun measureExplicitlyStagedLargePdf() = runBlocking {
+        val args = InstrumentationRegistry.getArguments()
+        assumeTrue("Private measurement requires explicit opt-in", args.getString("run_private_large_pdf") == "true")
+        withTimeout(600_000) {
+            foreground()
+            val host = NativeComposition(context)
+            val input = File(context.filesDir, "verification/large-import.pdf")
+            assertTrue("Stage the private PDF before this explicit measurement", input.isFile)
+            val expectedPages = args.getString("expected_pages", "2390").toInt()
+            val expectedChapters = args.getString("expected_chapters", "36").toInt()
+            val selection = File(host.home, "models/selection.json")
+            val savedSelection = selection.takeIf { it.exists() }?.readBytes()
+            try {
+                ModelPacks(context).select("cast", false)
+                val name = "Large PDF import measurement ${UUID.randomUUID()}"
+                val imported = async(Dispatchers.IO) {
+                    host.importOnWorker(name, input.readBytes(), "application/pdf", args.getString("language", "en"))
+                }
+                val phases = linkedSetOf<String>()
+                var completed = 0L
+                while (!imported.isCompleted) {
+                    host.latestDocumentImport()?.takeIf { it.optString("name") == name }?.let {
+                        val done = it.optLong("pages_done")
+                        assertTrue("Page progress must remain monotonic", done >= completed)
+                        completed = done
+                        val phase = it.optString("phase")
+                        if (phase.isNotEmpty() && phases.add(phase)) println("LARGE_PDF_PHASE phase=$phase pages=$done total=${it.optLong("pages_total")}")
+                    }
+                    delay(25)
+                }
+                val book = imported.await()
+                assertEquals(expectedPages to expectedPages, pdfPages(host, book))
+                assertEquals(expectedChapters, book.getJSONObject("reading").getJSONArray("chapters").length())
+                val status = host.latestDocumentImport()!!
+                assertEquals("ready", status.getString("state"))
+                assertEquals(expectedPages.toLong(), status.getLong("pages_done"))
+                assertEquals(expectedPages.toLong(), status.getLong("pages_total"))
+                val profile = host.observeForUi(book.getString("id")).getJSONObject("snapshot").getJSONObject("profile").getString("profile_id")
+                val result = JSONObject()
+                    .put("book_id", book.getString("id"))
+                    .put("profile_id", profile)
+                    .put("pages", expectedPages)
+                    .put("chapters", expectedChapters)
+                    .put("phases", JSONArray(phases.toList()))
+                NativeComposition.atomic(File(context.filesDir, "verification/large-import-result.json"), result.toString().toByteArray())
+                println("LARGE_PDF_IMPORTED book_id=${book.getString("id")} profile=$profile pages=$expectedPages chapters=$expectedChapters")
+            } finally {
+                savedSelection?.let { NativeComposition.atomic(selection, it) } ?: selection.delete()
+            }
+        }
+    }
+
+    @Test
+    fun prepareAndPlayFirstTakeOfExplicitLargeBook() = runBlocking {
+        assumeTrue("Private measurement requires explicit opt-in", InstrumentationRegistry.getArguments().getString("run_private_large_pdf") == "true")
+        withTimeout(180_000) {
+            val host = NativeComposition(context)
+            val reference = File(context.filesDir, "verification/large-import-result.json")
+            assertTrue("A successful explicit large-book import is required first", reference.isFile)
+            val expectedId = JSONObject(reference.readText()).getString("book_id")
+            if (host.currentBookId() != expectedId) host.openBook(expectedId)
+            assertEquals("First-take acceptance must use the measured large book", expectedId, host.currentBookId())
+            foreground()
+            val book = host.current() ?: error("Import the staged large PDF first")
+            val id = book.getString("id")
+            val initial = host.observeForUi(id).getJSONObject("snapshot")
+            assertEquals("android.reading.v1", initial.getJSONObject("reading").getString("view_type"))
+            File(host.home, "preparation.json").delete()
+            androidx.core.content.ContextCompat.startForegroundService(context,
+                Intent(context, PreparationService::class.java).putExtra("book_id", id))
+            try {
+                withTimeout(150_000) {
+                    while (true) {
+                        val status = runCatching { JSONObject(File(host.home, "preparation.json").readText()) }.getOrDefault(JSONObject())
+                        assertNotEquals("First-take preparation must succeed", "error", status.optString("state"))
+                        if (status.optInt("ready") > 0) break
+                        delay(50)
+                    }
+                }
+            } finally {
+                context.stopService(Intent(context, PreparationService::class.java))
+                ChapterPipeline.awaitExit(context, "preparation")
+            }
+            val snapshot = host.observeForUi(id).getJSONObject("snapshot")
+            val first = ReaderLibrary.objects(snapshot.getJSONArray("utterances")).first { it.optJSONObject("adopted_take") != null }
+            val entry = ReaderLibrary.objects(ReaderLibrary.playlist(id, snapshot, first.getString("logical_utterance_id"))).first()
+            val instrumentation = InstrumentationRegistry.getInstrumentation()
+            lateinit var future: com.google.common.util.concurrent.ListenableFuture<androidx.media3.session.MediaController>
+            instrumentation.runOnMainSync {
+                future = androidx.media3.session.MediaController.Builder(context,
+                    androidx.media3.session.SessionToken(context, android.content.ComponentName(context, PlaybackService::class.java))).buildAsync()
+            }
+            val player = future.get(15, java.util.concurrent.TimeUnit.SECONDS)
+            try {
+                val extras = android.os.Bundle().apply {
+                    putString("book_id", id); putString("queue_token", UUID.randomUUID().toString())
+                    putLong("requested_start_frame", 0); putInt("sample_rate", entry.getInt("sample_rate"))
+                    putLong("sample_frames", entry.getLong("sample_frames")); putString("take", entry.getJSONObject("take").toString())
+                }
+                instrumentation.runOnMainSync {
+                    player.setMediaItem(androidx.media3.common.MediaItem.Builder().setMediaId(entry.getString("logical_id"))
+                        .setUri(android.net.Uri.fromFile(host.objectFile(entry.getJSONObject("audio"))))
+                        .setMediaMetadata(androidx.media3.common.MediaMetadata.Builder().setTitle("Large book first take").setExtras(extras).build()).build())
+                    player.prepare(); player.play()
+                }
+                withTimeout(30_000) {
+                    var ended = false
+                    while (!ended) {
+                        instrumentation.runOnMainSync { ended = player.playbackState == androidx.media3.common.Player.STATE_ENDED }
+                        if (!ended) delay(50)
+                    }
+                }
+                withTimeout(10_000) {
+                    while (true) {
+                        val heard = ReaderLibrary.objects(host.observeForUi(id).getJSONObject("snapshot").getJSONArray("utterances"))
+                            .single { it.getString("logical_utterance_id") == entry.getString("logical_id") }
+                        val ranges = heard.getJSONObject("heard_ranges").optJSONArray(entry.getJSONObject("take").getString("sha256"))
+                        if (heard.optBoolean("heard_complete") && ranges?.length() == 1 &&
+                            ranges.getJSONArray(0).getLong(0) == 0L &&
+                            ranges.getJSONArray(0).getLong(1) == entry.getLong("sample_frames")) break
+                        delay(100)
+                    }
+                }
+                println("LARGE_PDF_FIRST_TAKE book_id=$id frames=${entry.getLong("sample_frames")} sample_rate=${entry.getInt("sample_rate")} played=true")
+            } finally {
+                instrumentation.runOnMainSync { player.pause(); player.clearMediaItems(); player.release() }
+            }
+        }
+    }
+
+    private fun syntheticPdf(pages: Int): ByteArray {
+        val objects = ArrayList<String>(3 + pages * 2)
+        objects += "<< /Type /Catalog /Pages 2 0 R >>"
+        objects += "<< /Type /Pages /Kids [${(0 until pages).joinToString(" ") { "${4 + it * 2} 0 R" }}] /Count $pages >>"
+        objects += "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"
+        repeat(pages) { page ->
+            val content = buildString {
+                append("BT /F1 12 Tf 36 740 Td ")
+                if (page % 67 == 0) append("(Chapter ${page / 67 + 1}) Tj 0 -28 Td ")
+                repeat(3) { line ->
+                    append("(Page ${page + 1} line ${line + 1}. The garden was quiet beside the open window.) Tj 0 -18 Td ")
+                }
+                append("ET\n")
+            }
+            objects += "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents ${5 + page * 2} 0 R >>"
+            objects += "<< /Length ${content.toByteArray(Charsets.US_ASCII).size} >>\nstream\n${content}endstream"
+        }
+        val output = ByteArrayOutputStream()
+        fun write(text: String) = output.write(text.toByteArray(Charsets.US_ASCII))
+        write("%PDF-1.4\n")
+        val offsets = ArrayList<Int>(objects.size)
+        objects.forEachIndexed { index, value ->
+            offsets += output.size()
+            write("${index + 1} 0 obj\n$value\nendobj\n")
+        }
+        val xref = output.size()
+        write("xref\n0 ${objects.size + 1}\n0000000000 65535 f \n")
+        offsets.forEach { write("%010d 00000 n \n".format(java.util.Locale.ROOT, it)) }
+        write("trailer\n<< /Size ${objects.size + 1} /Root 1 0 R >>\nstartxref\n$xref\n%%EOF\n")
+        return output.toByteArray()
+    }
+}

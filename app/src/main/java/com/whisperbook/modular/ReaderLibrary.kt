@@ -89,6 +89,9 @@ internal object ReaderLibrary {
     }
 
     fun readingPassages(book: JSONObject, snapshot: JSONObject): JSONArray {
+        fun shallow(value: JSONObject) = JSONObject().apply {
+            value.keys().forEach { key -> put(key, value.get(key)) }
+        }
         val accepted =
             objects(snapshot.optJSONArray("utterances")).groupBy { it.getString("block_id") }
         val reading = snapshot.optJSONObject("reading") ?: book.getJSONObject("reading")
@@ -104,11 +107,11 @@ internal object ReaderLibrary {
         return JSONArray(
             objects(reading.getJSONArray("blocks")).flatMap { block ->
                 accepted[block.getString("block_id")]?.map {
-                    JSONObject(it.toString())
+                    shallow(it)
                         .put("utterance_id", it.getString("script_utterance_id"))
                 }
                     ?: listOf(
-                        JSONObject(block.toString())
+                        shallow(block)
                             .put("chapter_id", chapterFor[block.getString("block_id")])
                             .put(
                                 "analysis_pending",
@@ -284,14 +287,23 @@ internal object ReaderLibrary {
         passage: JSONObject,
     ): JSONObject {
         val reading = snapshot.optJSONObject("reading") ?: book.getJSONObject("reading")
-        val raw = host.artifact(reading.getJSONObject("raw_book"))
-        val sourceBytes = host.objectFile(raw.getJSONObject("source_text")).readBytes()
         val blockId = passage.getString("block_id")
         val range = passage.getJSONObject("range")
+        val provenance =
+            if (reading.has("source_map")) reading
+            else {
+                val ref = snapshot.optJSONObject("reading_book") ?: book.getJSONObject("reading_ref")
+                ReadingViews.select(host.objectFile(ref).bufferedReader(), "source_map", "block_id", setOf(blockId))
+            }
         val maps =
-            objects(reading.getJSONArray("source_map")).filter {
+            objects(provenance.getJSONArray("source_map")).filter {
                 it.getString("block_id") == blockId
             }
+        val raw = ReadingViews.select(
+            host.objectFile(provenance.getJSONObject("raw_book")).bufferedReader(),
+            "blocks", "block_id", maps.map { it.getString("raw_block_id") }.toSet(),
+        )
+        val sourceBytes = host.objectFile(raw.getJSONObject("source_text")).readBytes()
         val rawBlocks = objects(raw.getJSONArray("blocks")).associateBy { it.getString("block_id") }
         fun endpoint(offset: Long, ending: Boolean): Long {
             val exact =
@@ -317,14 +329,18 @@ internal object ReaderLibrary {
         check(start in 0..sourceBytes.size && end in start..sourceBytes.size) {
             "The original source range is unavailable."
         }
+        var prefixStart = (start - 96).coerceAtLeast(0)
+        while (prefixStart < start && (sourceBytes[prefixStart].toInt() and 0xc0) == 0x80) prefixStart++
+        var suffixEnd = (end + 96).coerceAtMost(sourceBytes.size)
+        while (suffixEnd > end && suffixEnd < sourceBytes.size && (sourceBytes[suffixEnd].toInt() and 0xc0) == 0x80) suffixEnd--
         val before =
-            String(sourceBytes, 0, start, Charsets.UTF_8)
+            String(sourceBytes, prefixStart, start - prefixStart, Charsets.UTF_8)
                 .codePoints()
                 .toArray()
                 .takeLast(24)
                 .toIntArray()
         val after =
-            String(sourceBytes, end, sourceBytes.size - end, Charsets.UTF_8)
+            String(sourceBytes, end, suffixEnd - end, Charsets.UTF_8)
                 .codePoints()
                 .toArray()
                 .take(24)

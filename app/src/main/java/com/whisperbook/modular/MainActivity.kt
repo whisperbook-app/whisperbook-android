@@ -142,7 +142,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         composition = NativeComposition(this)
         book = runCatching { composition.current() }.getOrNull()
-        composition.books()
+        composition.bookSummaries()
         val future =
             MediaController.Builder(
                     this,
@@ -192,11 +192,11 @@ class MainActivity : ComponentActivity() {
         )
     }
 
-    internal fun loadPlaylist(requestedId: String? = null): JSONArray =
+    internal fun loadPlaylist(requestedId: String? = null, observed: JSONObject? = null): JSONArray =
         runCatching {
-                val current = composition.current() ?: return JSONArray()
+                val current = book ?: composition.current() ?: return JSONArray()
                 val snapshot =
-                    composition.observe(current.getString("id")).getJSONObject("snapshot")
+                    observed ?: composition.observeForUi(current.getString("id")).getJSONObject("snapshot")
                 ReaderLibrary.playlist(current.getString("id"), snapshot, requestedId).also {
                     entries ->
                     ReaderLibrary.objects(entries).forEach {
@@ -216,7 +216,7 @@ class MainActivity : ComponentActivity() {
             message = failure.message ?: "Could not save the new listening request."
             return
         }
-        val snapshot = composition.observe(currentBook.getString("id")).getJSONObject("snapshot")
+        val snapshot = composition.observeForUi(currentBook.getString("id")).getJSONObject("snapshot")
         val (selected, positionMs) = ReaderLibrary.playbackStart(playlist, snapshot, index)
         val queueToken = UUID.randomUUID().toString()
         val items =
@@ -286,6 +286,89 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun cancelDocumentImport(attemptId: String) {
+        activityScope.launch {
+            withContext(Dispatchers.IO) {
+                if (composition.cancelDocumentImport(attemptId)) {
+                    // Document checks the attempt between pages. Bound the wait for other native stages.
+                    withTimeoutOrNull(1500) { ChapterPipeline.awaitExit(this@MainActivity, "import") }
+                    if (ChapterPipeline.running(this@MainActivity, "import"))
+                        stopService(Intent(this@MainActivity, ImportService::class.java))
+                }
+            }
+        }
+    }
+
+    private fun retryDocumentImport(attemptId: String) {
+        if (importing) return
+        activityScope.launch {
+            importing = true
+            message = null
+            runCatching {
+                    withContext(Dispatchers.IO) { composition.retryDocumentImport(attemptId) }
+                }
+                .onSuccess {
+                    book = it
+                    library = false
+                    File(composition.home, "playlist.json").delete()
+                    File(composition.home, "preparation.json").delete()
+                }
+                .onFailure { message = it.message }
+            importing = false
+        }
+    }
+
+    @Composable
+    private fun DocumentImportProgress(status: JSONObject) {
+        val state = status.optString("state")
+        if (state !in setOf("queued", "preparing", "error", "cancelled")) return
+        val active = state in setOf("queued", "preparing")
+        val attempt = status.getString("attempt_id")
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                status.optString("name"),
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                status.optString("message", "Starting local import"),
+                fontSize = 14.sp,
+                color = Muted,
+            )
+            if (active) {
+                val pages =
+                    status.optString("phase") == "document.extract" &&
+                        status.optString("media_type") == "application/pdf" && status.optLong("total") > 0
+                if (pages) {
+                    val total = status.getLong("total")
+                    val done = status.optLong("done").coerceIn(0, total)
+                    Text("Pages $done of $total", fontSize = 14.sp, color = Muted)
+                    LinearProgressIndicator(
+                        progress = { done.toFloat() / total },
+                        modifier = Modifier.fillMaxWidth(),
+                        color = Accent,
+                        trackColor = Tint,
+                    )
+                } else
+                    LinearProgressIndicator(
+                        modifier = Modifier.fillMaxWidth(),
+                        color = Accent,
+                        trackColor = Tint,
+                    )
+                Text(
+                    "Reading and narration become available after the complete text is prepared.",
+                    fontSize = 13.sp,
+                    color = Muted,
+                )
+                TextButton(onClick = { cancelDocumentImport(attempt) }) { Text("Cancel import") }
+            } else if (status.optBoolean("retry_available"))
+                TextButton(onClick = { retryDocumentImport(attempt) }, enabled = !importing) {
+                    Text("Retry import")
+                }
+        }
+    }
+
     private fun refreshAfterChange(bookId: String) {
         controller?.let { player ->
             if (
@@ -302,6 +385,7 @@ class MainActivity : ComponentActivity() {
     private fun Reader() {
         val readerList = rememberLazyListState()
         var status by remember { mutableStateOf(JSONObject()) }
+        var documentImport by remember { mutableStateOf(JSONObject()) }
         var playlist by remember { mutableStateOf(JSONArray()) }
         var playing by remember { mutableStateOf(false) }
         var currentId by remember { mutableStateOf("") }
@@ -325,13 +409,15 @@ class MainActivity : ComponentActivity() {
         var archiveCandidate by remember { mutableStateOf<JSONObject?>(null) }
         LaunchedEffect(library, book?.optString("id"), showArchived) {
             withContext(Dispatchers.IO) {
-                savedBooks = composition.books(showArchived)
+                savedBooks = composition.bookSummaries(showArchived)
                 storageBytes = composition.storageBytes()
             }
         }
         LaunchedEffect(book?.optString("id")) {
+            var metadataStamp = composition.bookFile.lastModified()
             while (true) {
                 withContext(Dispatchers.IO) {
+                    documentImport = composition.latestDocumentImport() ?: JSONObject()
                     status =
                         runCatching {
                                 JSONObject(File(composition.home, "preparation.json").readText())
@@ -358,18 +444,22 @@ class MainActivity : ComponentActivity() {
                                         "Preparation was interrupted. Your ready passages are saved; try again to continue.",
                                     )
                     }
-                    playlist = loadPlaylist()
-                    snapshot =
+                    val observed =
                         runCatching {
                                 book?.getString("id")?.let {
-                                    composition.observe(it).getJSONObject("snapshot")
+                                    composition.observeForUi(it).getJSONObject("snapshot")
                                 } ?: JSONObject()
                             }
                             .getOrDefault(JSONObject())
-                    composition
-                        .current()
-                        ?.takeIf { it.optString("id") == book?.optString("id") && it.has("script") }
-                        ?.let { book = it }
+                    playlist = loadPlaylist(observed = observed)
+                    snapshot = observed
+                    val updatedStamp = composition.bookFile.lastModified()
+                    if (updatedStamp != metadataStamp) {
+                        metadataStamp = updatedStamp
+                        composition.current()
+                            ?.takeIf { it.optString("id") == book?.optString("id") && it.has("script") }
+                            ?.let { book = it }
+                    }
                 }
                 playing = controller?.isPlaying == true
                 currentId = controller?.currentMediaItem?.mediaId.orEmpty()
@@ -382,9 +472,10 @@ class MainActivity : ComponentActivity() {
             (0 until acceptedUtterances.length()).any {
                 acceptedUtterances.getJSONObject(it).getString("logical_utterance_id") == currentId
             } && (controller?.mediaItemCount ?: 0) > 0
-        val passages =
+        val passages = remember(currentBook?.optJSONObject("reading_ref")?.optString("sha256"), snapshot.optLong("revision")) {
             if (currentBook == null) JSONArray()
             else ReaderLibrary.readingPassages(currentBook, snapshot)
+        }
         LaunchedEffect(currentId, playing) {
             if (playing && !library) {
                 val at =
@@ -612,6 +703,7 @@ class MainActivity : ComponentActivity() {
                             fontSize = 16.sp,
                         )
                     }
+                    DocumentImportProgress(documentImport)
                     nextImportOffload?.let { target ->
                         Text(
                             if (ModelPacks(this@MainActivity).selected("cast"))
@@ -706,6 +798,8 @@ class MainActivity : ComponentActivity() {
                         Spacer(Modifier.height(24.dp))
                         HorizontalDivider(color = Hairline)
                     }
+                    if (documentImport.optString("state") in setOf("queued", "preparing", "error", "cancelled"))
+                        item { DocumentImportProgress(documentImport) }
                     if (status.optString("state") == "preparing")
                         item {
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -890,7 +984,7 @@ class MainActivity : ComponentActivity() {
                                                     withContext(Dispatchers.IO) {
                                                         val fresh =
                                                             composition
-                                                                .observe(
+                                                                .observeForUi(
                                                                     currentBook.getString("id")
                                                                 )
                                                                 .getJSONObject("snapshot")
@@ -1122,7 +1216,7 @@ class MainActivity : ComponentActivity() {
                             }
                             composition.archiveBook(saved.getString("id"))
                             book = composition.current()
-                            savedBooks = composition.books(showArchived)
+                            savedBooks = composition.bookSummaries(showArchived)
                             archiveCandidate = null
                             library = true
                         }
@@ -1531,7 +1625,7 @@ class MainActivity : ComponentActivity() {
                     withContext(Dispatchers.IO) {
                         val observation =
                             composition
-                                .observe(book.getString("id"))
+                                .observeForUi(book.getString("id"))
                                 .getJSONObject("snapshot")
                                 .getJSONArray("utterances")
                         val logical =
@@ -1542,7 +1636,7 @@ class MainActivity : ComponentActivity() {
                                         passage.optString("utterance_id")
                                 } ?: error("Prepare narration before editing this passage.")
                         val snapshot =
-                            composition.observe(book.getString("id")).getJSONObject("snapshot")
+                            composition.observeForUi(book.getString("id")).getJSONObject("snapshot")
                         val correction =
                             JSONObject()
                                 .put("correction_id", UUID.randomUUID().toString())
