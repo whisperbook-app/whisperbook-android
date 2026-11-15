@@ -831,6 +831,7 @@ class PreparationService : Service() {
                     AudioScreening.requireAcceptable(
                         composition.objectFile(take.getJSONObject("audio")).readBytes(),
                         render.getString("engine_text"),
+                        AudioScreening.speedFactor(render.optJSONObject("settings")),
                     )
                     sourceRates.put(info.sampleRate)
                 } else {
@@ -850,7 +851,12 @@ class PreparationService : Service() {
                             synthesisJob?.isActive == false
                         }
                     val info = WavInfo.parse(bytes)
-                    AudioScreening.requireAcceptable(bytes, render.getString("engine_text"))
+                    AudioScreening.requireAcceptable(
+                        bytes,
+                        render.getString("engine_text"),
+                        null,
+                        AudioScreening.DurationRule.SYSTEM_SPEECH,
+                    )
                     currentCoroutineContext().ensureActive()
                     val audio = composition.put(bytes, "whisperbook.audio_bytes", "audio/wav")
                     all.add(audio)
@@ -1190,7 +1196,7 @@ class PreparationService : Service() {
                         val audio = composition.objectFile(composition.artifact(take).getJSONObject("audio")).readBytes()
                         val info = WavInfo.parse(audio)
                         check(info.sampleRate == settings.getInt("sample_rate") && info.frames > 0) { "Neural speech returned an incompatible WAV." }
-                        AudioScreening.requireAcceptable(audio, render.getString("engine_text"))
+                        AudioScreening.requireAcceptable(audio, render.getString("engine_text"), AudioScreening.speedFactor(render.optJSONObject("settings")))
                         take
                     } else {
                         val wav = File(composition.cacheDir(), "${UUID.randomUUID()}.wav")
@@ -1202,7 +1208,7 @@ class PreparationService : Service() {
                             val synthesisJob = currentCoroutineContext()[Job]
                             val bytes = PlatformAudio.normalizeWav(wav.readBytes(), settings.getInt("sample_rate")) { synthesisJob?.isActive == false }
                             val info = WavInfo.parse(bytes)
-                            AudioScreening.requireAcceptable(bytes, render.getString("engine_text"))
+                            AudioScreening.requireAcceptable(bytes, render.getString("engine_text"), null, AudioScreening.DurationRule.SYSTEM_SPEECH)
                             currentCoroutineContext().ensureActive()
                             val audio = composition.put(bytes, "whisperbook.audio_bytes", "audio/wav")
                             composition.putJson(NativeComposition.envelope("take").put("render_request", renderRef).put("audio", audio)

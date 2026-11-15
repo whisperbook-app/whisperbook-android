@@ -562,18 +562,20 @@ class ReleaseFlowTest {
             repeat(frames) { data.putShort(sample(it)) }
             return data.array()
         }
-        val silent = AudioScreening.inspect(wav(16000) { 0 }, "A short sentence.")
+        val silent = AudioScreening.inspect(wav(16000) { 0 }, "A short sentence.", 1.0)
         assertTrue(silent.flags.contains("mostly_silent_audio"))
         val clipped =
             AudioScreening.inspect(
                 wav(16000) { if (it % 2 == 0) 32767 else -32768 },
                 "A short sentence.",
+                1.0,
             )
         assertTrue(clipped.flags.contains("near_full_scale_audio"))
         val tooShort =
             AudioScreening.inspect(
                 wav(160) { 1000 },
                 "This sentence contains enough letters to require meaningful speech duration.",
+                1.0,
             )
         assertTrue(tooShort.flags.contains("short_audio"))
         assertTrue(tooShort.flags.contains("implausible_duration"))
@@ -581,6 +583,7 @@ class ReleaseFlowTest {
             AudioScreening.inspect(
                 wav(32000) { (4000 * kotlin.math.sin(it * 0.12)).toInt().toShort() },
                 "A synthetic signal checks the bounds.",
+                1.0,
             )
         assertTrue(normal.flags.toString(), normal.flags.isEmpty())
         assertEquals(2.0, normal.durationSeconds, 0.00001)

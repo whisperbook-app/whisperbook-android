@@ -74,7 +74,17 @@ class ModelPacks(private val context: Context) {
     fun pinnedProfile(module: String, settings: JSONObject): JSONObject {
         val pack = catalog(module)
         val merged = JSONObject(pack.getJSONObject("settings").toString())
-        if (module.startsWith("voice")) merged.put("text_normalization", "enfr-reading-v1")
+        // Not taken from the pack file (its digest identifies installs): decided from the loaded
+        // voice.
+        if (module.startsWith("voice"))
+            merged.put(
+                "text_normalization",
+                NativeComposition.voiceTextNormalization(
+                    host.store.path,
+                    pack.getString("profile_id"),
+                    VoiceRouting.defaultAdapterVersion(module),
+                ),
+            )
         settings.keys().forEach { merged.put(it, settings.get(it)) }
         return JSONObject()
             .put("profile_id", pack.getString("profile_id"))
