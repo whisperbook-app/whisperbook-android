@@ -19,10 +19,18 @@ Looked at on an emulator (AVD `Pixel_10_API_37`, 1080×2424, started headless fo
 - The real `MainActivity` without the native processors: Your stories with an empty library, Add a story, Settings, Offline models, and a sample import that fails with the bridge's own "Native document processor is not installed", shown on Your stories with Try again.
 - The APK for these runs was built with a different application id (`…debug.uipreview`) so that the retained data of the earlier candidate on that AVD was not replaced; it was uninstalled afterwards.
 
+A real import, later the same night, on a throwaway emulator (AVD created for the run from the installed API 37 image, port 5562, deleted afterwards; `Pixel_10_API_37` had too little free space for this APK and nothing on it was removed; no phone and not `emulator-5556`):
+
+- The seven native libraries were copied, unchanged, from the main checkout's untracked `jniLibs` into this worktree's untracked `jniLibs`. Their versions were **not established**; the first sixteen hex digits of their SHA-256 are Document `dc3a5e8a198eb10e`, Cast `a8cf61f54ae5e00e`, Voice `a6f140a3ce28b2b2`, Conductor `6d9a9274a8e6c6b9`. No model pack was installed.
+- A 428-word authored text file with three chapters was imported through Add a story and the system file picker. The import succeeded and opened the reading screen with the real text; Contents listed four entries (a leading one titled "Document" that holds only the title line, then the three chapters), all "not ready yet"; the people listed only the storyteller; Your stories showed the book with "Begin the story", in day and in night. No crash in the log.
+- Tapping listen asked for the notification permission (declined) and then showed the "needs voices" message, which still carried the earlier wording ("Open Models…"). Its wording was changed in this commit; behaviour is unchanged.
+- Seen and **not changed**: the book is named after its file (`the-lamp-keeper`), not after the title in the text; the leading "Document" entry is counted as chapter one; tapping a line before any audio exists opens nothing.
+
 Not run for 1.2.0:
 
+- Real preparation and real playback: they need a voice pack, and no download was allowed. The pace control, hearing a person's voice, the speaker sheet on a real line and every undo therefore remain exercised with sample state only.
 - Any instrumentation test. `ProgressiveAcceptanceTest` and `ReleaseFlowTest` drive the interface by its labels in a few places; those labels were updated to the new interface and compiled, **not run**.
-- The app with the native processors, models, a real book, real preparation or real playback, on any emulator or phone. Reading, the speaker sheet, Contents, the people and every undo were therefore exercised with sample state only.
+- Anything on a phone.
 - The Kotlin formatter (`scripts/format-kotlin.sh`): its pinned jar is not on this machine and downloads were not allowed.
 
 ## 1.1.0 / code 10 candidate — the candidate this work started from

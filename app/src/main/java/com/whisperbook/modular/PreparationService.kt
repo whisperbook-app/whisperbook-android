@@ -278,7 +278,7 @@ class PreparationService : Service() {
         val settings: JSONObject
         if (neural) {
             check(packs.installed(voiceModule!!)) {
-                "Open Models and install ${voiceCatalog!!.getString("title")} for this book before preparing more audio. Model choices apply to new books."
+                "This story needs ${voiceCatalog!!.getString("title")} before more of it can be read aloud. You will find it in Settings, under Offline models. Choosing other voices there changes only the stories you add later."
             }
             voices =
                 if (voiceModule == "voice-fr")

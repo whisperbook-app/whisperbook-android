@@ -65,7 +65,7 @@ class ModelPacks(private val context: Context) {
 
     fun profile(module: String, settings: JSONObject): JSONObject {
         check(installed(module)) {
-            "Open Models and install ${catalog(module).getString("title")} before preparing this book."
+            "This story needs ${catalog(module).getString("title")} first. You will find it in Settings, under Offline models."
         }
         if (module.startsWith("voice")) configureVoiceRuntime(module)
         return pinnedProfile(module, settings)
