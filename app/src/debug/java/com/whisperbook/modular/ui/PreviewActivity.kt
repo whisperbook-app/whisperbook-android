@@ -1,0 +1,199 @@
+package com.whisperbook.modular.ui
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.Composable
+
+/**
+ * Debug builds only. Draws one designed screen from an authored sample story ("The Long Road",
+ * chapter three, "The Crossing"), built through the same pure builders the app uses. Nothing here
+ * reads the library or the native processors, and nothing a tap does is carried out.
+ *
+ * `adb shell am start -n com.whisperbook.modular.debug/com.whisperbook.modular.ui.PreviewActivity
+ * --es screen home|reading|speaker|contents|people`
+ */
+class PreviewActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
+        super.onCreate(savedInstanceState)
+        val screen = intent.getStringExtra("screen") ?: "home"
+        setContent { WhisperbookTheme { Sample(screen) } }
+    }
+}
+
+private object SampleState {
+    val twelve = ReadyAudio.Minutes(12, atLeast = false)
+    val chapterTitles =
+        listOf(
+            "The Quay", "The Ticket", "The Crossing", "The Inn", "Notes on the Text", "The Bridge",
+            "Snow", "The Pass",
+        )
+    val chapterNames =
+        chapterTitles.mapIndexed { index, title -> ChapterName("c${index + 1}", title, index) }
+    val people =
+        listOf(
+            Person("elsa", "Elsa", "lyra"),
+            Person("tom", "Tom", "hugo"),
+            Person("hart", "Miss Hart", "lyra"),
+            Person("ferryman", "The ferryman", "sol"),
+        )
+    val names = people.associate { it.id to it.name }
+    val voices = mapOf("lyra" to "Lyra", "hugo" to "Hugo", "sol" to "Sol")
+
+    private var count = 0
+
+    private fun line(
+        text: String,
+        block: String,
+        speaker: String = STORYTELLER,
+        starts: Boolean = false,
+        heading: Boolean = false,
+        heard: Boolean = false,
+    ): Line {
+        val n = count++
+        return Line(
+            key = "k$n",
+            id = "u$n",
+            chapterId = "c3",
+            blockId = block,
+            text = text,
+            speakerId = speaker,
+            voiceId =
+                when (speaker) {
+                    "elsa", "hart" -> "lyra"
+                    "tom" -> "hugo"
+                    else -> "sol"
+                },
+            recorded = true,
+            heard = heard,
+            heading = heading,
+            startsChapter = starts,
+        )
+    }
+
+    val lines =
+        listOf(
+            line("The Crossing", "h", starts = true, heading = true, heard = true),
+            line("The ferry was late, and nobody on the quay seemed to mind.", "p1", heard = true),
+            line("The rain had stopped an hour before.", "p1", heard = true),
+            line("“You kept the ticket all this time?”", "p2", speaker = "elsa", heard = true),
+            line("she asked.", "p2"),
+            line("“I thought you had thrown it away.”", "p2", speaker = "elsa"),
+            line("“I keep everything,” Tom said.", "p3", speaker = "elsa"),
+            line("“That is the whole trouble with me.”", "p3", speaker = "tom"),
+            line("She laughed, and the gulls rose from the rail all at once.", "p4"),
+            line("The boat came in under a grey sky, slow as a held breath.", "p5"),
+            line("“Mind the step,” said the ferryman.", "p6", speaker = "ferryman", heard = true),
+            line("Miss Hart was already aboard.", "p7"),
+            line("“You are late, both of you.”", "p7", speaker = "hart", heard = true),
+        )
+    const val SPOKEN = "u3"
+    const val PICKED = "u6"
+
+    val playing =
+        PlaybackFacts(
+            playing = true,
+            wantsToPlay = true,
+            holdsLine = true,
+            ended = false,
+            queueReady = true,
+            preparing = true,
+            refreshing = false,
+            pace = 1f,
+        )
+
+    /** An id whose cover takes the wanted cloth, so the sample matches the design's colours. */
+    fun idFor(name: String, cloth: Int): String =
+        (0..200).map { "$name-$it" }.first { clothFor(it) == cloth }
+
+    val reading =
+        Reading.build(lines, chapterNames.associateBy { it.id }, names, playing, twelve, SPOKEN)
+
+    val home =
+        Home.build(
+            hour = 21,
+            currentId = idFor("the-long-road", 0),
+            currentName = "The Long Road",
+            started = true,
+            chapter = chapterNames[2],
+            ready = twelve,
+            shelf =
+                listOf(
+                    ShelfFact(idFor("winter-letters", 1), "Winter Letters", false, null),
+                    ShelfFact(idFor("the-orchard", 2), "The Orchard", true, null),
+                    ShelfFact(idFor("nine-tales", 3), "Nine Tales", true, 1),
+                ),
+            import = null,
+            opening = false,
+        )
+
+    val contents =
+        Contents.build(
+            bookTitle = "The Long Road",
+            chapters =
+                listOf(
+                    Chapter(chapterNames[0], selected = true, begun = true, ready = true, heard = true),
+                    Chapter(chapterNames[1], selected = true, begun = true, ready = true, heard = true),
+                    Chapter(chapterNames[2], selected = true, begun = true, ready = true, heard = false),
+                    Chapter(chapterNames[3], selected = true, begun = true, ready = false, heard = false),
+                    Chapter(chapterNames[4], selected = false, begun = false, ready = false, heard = false),
+                    Chapter(chapterNames[5], selected = true, begun = false, ready = false, heard = false),
+                    Chapter(chapterNames[6], selected = true, begun = false, ready = false, heard = false),
+                    Chapter(chapterNames[7], selected = true, begun = true, ready = false, heard = false),
+                ),
+            currentChapterId = "c3",
+            ready = twelve,
+            preparing = true,
+            preparingNumber = null,
+        )
+
+    val cast = Cast.build(people, lines, voices, "sol", speakingNowId = "elsa")
+
+    val speaker = SpeakerSheet.build(PICKED, lines, people.take(2))!!
+}
+
+@Composable
+private fun Sample(screen: String) {
+    val none: @Composable () -> Unit = {}
+    val readingActions = ReadingActions({}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {})
+    when (screen) {
+        "reading", "speaker" -> {
+            ReadingScreen(
+                SampleState.reading,
+                markedLineId = if (screen == "speaker") SampleState.PICKED else SampleState.SPOKEN,
+                listState =
+                    rememberLazyListState(
+                        if (screen == "speaker") SampleState.reading.indexOf(SampleState.PICKED) - 1
+                        else 0
+                    ),
+                canReadOn = false,
+                away = false,
+                underSheet = screen == "speaker",
+                actions = readingActions,
+                notice = none,
+            )
+            if (screen == "speaker")
+                SpeakerSheet(SampleState.speaker, SpeakerActions({}, {}, {}, {}, {}, {}))
+        }
+        "contents" ->
+            ContentsScreen(
+                SampleState.contents,
+                hasEarlier = false,
+                hasMore = false,
+                actions = ContentsActions({}, {}, {}, {}, {}, {}),
+                notice = none,
+            )
+        "people" ->
+            CastScreen(
+                SampleState.cast,
+                hasEarlier = false,
+                hasMore = false,
+                actions = CastActions({}, {}, {}, {}, {}),
+                notice = none,
+            )
+        else -> HomeScreen(SampleState.home, HomeActions({}, {}, {}, {}, {}, {}), none)
+    }
+}

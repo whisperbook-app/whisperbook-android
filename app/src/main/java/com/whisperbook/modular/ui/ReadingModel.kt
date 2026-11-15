@@ -1,0 +1,244 @@
+package com.whisperbook.modular.ui
+
+/** What the reading page shows: the chapter's text in order, and the floating player. */
+internal data class ReadingModel(
+    val items: List<ReadingItem>,
+    /** The sentence being spoken (or where the listener stopped), when it is on this page. */
+    val spokenLineId: String?,
+    val player: PlayerModel,
+) {
+    /** Position of the item holding [lineId], for scrolling; -1 when it is not on this page. */
+    fun indexOf(lineId: String?): Int =
+        if (lineId == null) -1
+        else
+            items.indexOfFirst { item ->
+                when (item) {
+                    is ChapterOpener -> item.lineId == lineId
+                    is Paragraph -> item.sentences.any { it.id == lineId }
+                }
+            }
+
+    fun sentence(lineId: String?): Sentence? =
+        if (lineId == null) null
+        else
+            items.asSequence().filterIsInstance<Paragraph>().flatMap { it.sentences }.firstOrNull {
+                it.id == lineId
+            }
+}
+
+internal sealed interface ReadingItem {
+    val key: String
+}
+
+/** The head of a chapter: its number in words, and its title. */
+internal data class ChapterOpener(
+    override val key: String,
+    /** One-based chapter number, or null when it is unknown or the title already says it. */
+    val number: Int?,
+    val title: String,
+    /** The heading's own sentence, when the heading is narrated. */
+    val lineId: String?,
+) : ReadingItem
+
+/** One paragraph of plain book text, as the sentences the story is spoken in. */
+internal data class Paragraph(
+    override val key: String,
+    val sentences: List<Sentence>,
+    /** A heading inside a chapter. */
+    val heading: Boolean,
+) : ReadingItem {
+    val text: String
+        get() = sentences.joinToString(" ") { it.text }
+}
+
+internal data class Sentence(
+    /** Null when this text has no narration span yet: it can be read but not picked. */
+    val id: String?,
+    val text: String,
+    val leftOut: Boolean,
+    /** The chapter to start, when this text belongs to a chapter that is not planned yet. */
+    val pendingChapterId: String?,
+)
+
+internal data class PlayerModel(
+    val button: PlayerButton,
+    val enabled: Boolean,
+    val voice: PlayerVoice,
+    val ready: ReadyAudio,
+    val pace: Float,
+    /** The line the speaker sheet opens for when the listener taps the speaker's name. */
+    val lineId: String?,
+)
+
+internal enum class PlayerButton { Pause, Play, Prepare }
+
+internal sealed interface PlayerVoice {
+    data class Speaking(val who: Speaker) : PlayerVoice
+
+    /** Paused on a line: this speaker goes on when the listener presses play. */
+    data class Next(val who: Speaker) : PlayerVoice
+
+    /** The listener asked to play and the next line is still being prepared. */
+    data object Waiting : PlayerVoice
+
+    data object ReadyToListen : PlayerVoice
+
+    data object Quiet : PlayerVoice
+}
+
+/** Who says a line, as the listener is told. */
+internal sealed interface Speaker {
+    data object Storyteller : Speaker
+
+    data object SomeoneElse : Speaker
+
+    data class Named(val name: String) : Speaker
+
+    companion object {
+        fun of(speakerId: String?, names: Map<String, String>): Speaker =
+            when {
+                speakerId == null || speakerId == SOMEONE_ELSE -> SomeoneElse
+                speakerId == STORYTELLER -> Storyteller
+                else -> names[speakerId]?.let { Named(it) } ?: SomeoneElse
+            }
+    }
+}
+
+/** What the player can see of playback. */
+internal data class PlaybackFacts(
+    val playing: Boolean,
+    /** The listener asked for playback, whether or not sound is coming yet. */
+    val wantsToPlay: Boolean,
+    /** The player holds the line it stopped on, and that line is still in the book's page. */
+    val holdsLine: Boolean,
+    val ended: Boolean,
+    /** Accepted recordings are queued from the listener's place. */
+    val queueReady: Boolean,
+    val preparing: Boolean,
+    /** The page is being reloaded after the book changed. */
+    val refreshing: Boolean,
+    val pace: Float,
+)
+
+internal object Reading {
+    private val numberOnly =
+        Regex("""^(chapter|chapitre|part|partie|book|livre)?\s*([0-9]+|[ivxlcdm]+)\.?$""")
+
+    /** True when a title such as "Chapter 3" already gives the number the opener would add. */
+    fun titleGivesNumber(title: String): Boolean = numberOnly.matches(title.trim().lowercase())
+
+    /**
+     * Turns the plumbing's rows into the page: an opener where a chapter is known to begin, then
+     * one paragraph per reading block, each made of the sentences it is spoken in.
+     */
+    fun items(lines: List<Line>, chapters: Map<String, ChapterName>): List<ReadingItem> {
+        val items = mutableListOf<ReadingItem>()
+        var index = 0
+        while (index < lines.size) {
+            val first = lines[index]
+            val chapter = first.chapterId?.let { chapters[it] }
+            val title =
+                chapter?.title?.ifBlank { if (first.heading) first.text.trim() else "" }.orEmpty()
+            if (first.startsChapter && chapter != null && title.isNotBlank()) {
+                val foldsHeading = first.heading
+                items +=
+                    ChapterOpener(
+                        key = "chapter:${chapter.id}",
+                        number = chapter.index?.plus(1)?.takeUnless { titleGivesNumber(title) },
+                        title = title,
+                        lineId = if (foldsHeading) first.id else null,
+                    )
+                if (foldsHeading) {
+                    // The heading's block is shown as the opener's title, not again as text.
+                    val block = first.blockId
+                    index++
+                    while (block != null && index < lines.size && lines[index].blockId == block &&
+                        lines[index].chapterId == first.chapterId && !lines[index].startsChapter)
+                        index++
+                    continue
+                }
+            }
+            val block = first.blockId
+            val sentences = mutableListOf<Sentence>()
+            var end = index
+            do {
+                val line = lines[end]
+                sentences +=
+                    Sentence(
+                        id = line.id?.takeIf { it.isNotEmpty() },
+                        text = line.text.trim(),
+                        leftOut = !line.included,
+                        pendingChapterId = line.chapterId.takeIf { line.pending },
+                    )
+                end++
+            } while (
+                block != null &&
+                    end < lines.size &&
+                    lines[end].blockId == block &&
+                    lines[end].chapterId == first.chapterId &&
+                    !lines[end].startsChapter
+            )
+            items +=
+                Paragraph(
+                    key = "text:${first.key}",
+                    sentences = sentences,
+                    heading = first.heading,
+                )
+            index = end
+        }
+        return items
+    }
+
+    fun player(
+        facts: PlaybackFacts,
+        ready: ReadyAudio,
+        /** The line the player holds, else the place saved in the book, when it is on the page. */
+        line: Line?,
+        names: Map<String, String>,
+    ): PlayerModel {
+        val who = line?.let { Speaker.of(it.speakerId, names) }
+        return PlayerModel(
+            button =
+                when {
+                    facts.playing -> PlayerButton.Pause
+                    facts.queueReady || facts.holdsLine -> PlayerButton.Play
+                    else -> PlayerButton.Prepare
+                },
+            enabled =
+                facts.playing ||
+                    (!facts.refreshing &&
+                        (!facts.preparing || facts.queueReady || facts.holdsLine)),
+            voice =
+                when {
+                    facts.playing && who != null -> PlayerVoice.Speaking(who)
+                    facts.wantsToPlay && facts.preparing && !facts.playing -> PlayerVoice.Waiting
+                    who != null && (facts.holdsLine || facts.queueReady) -> PlayerVoice.Next(who)
+                    facts.queueReady || facts.playing -> PlayerVoice.ReadyToListen
+                    else -> PlayerVoice.Quiet
+                },
+            ready = ready,
+            pace = facts.pace,
+            lineId = line?.id,
+        )
+    }
+
+    /** The line with this id, when it is on the page. */
+    fun line(lines: List<Line>, lineId: String?): Line? =
+        if (lineId.isNullOrEmpty()) null else lines.firstOrNull { it.id == lineId }
+
+    fun build(
+        lines: List<Line>,
+        chapters: Map<String, ChapterName>,
+        names: Map<String, String>,
+        facts: PlaybackFacts,
+        ready: ReadyAudio,
+        lineId: String?,
+    ): ReadingModel {
+        val line = line(lines, lineId)
+        return ReadingModel(
+            items = items(lines, chapters),
+            spokenLineId = line?.id,
+            player = player(facts, ready, line, names),
+        )
+    }
+}

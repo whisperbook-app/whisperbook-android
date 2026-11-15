@@ -785,19 +785,28 @@ class ReleaseFlowTest {
             val deadline = System.currentTimeMillis() + 15_000
             var clicked = false
             while (!clicked && System.currentTimeMillis() < deadline) {
-                fun click(node: android.view.accessibility.AccessibilityNodeInfo?): Boolean {
+                fun click(
+                    node: android.view.accessibility.AccessibilityNodeInfo?,
+                    label: String = "Play",
+                ): Boolean {
                     if (node == null) return false
-                    if (node.contentDescription?.toString() == "Play narration") {
+                    if (
+                        node.contentDescription?.toString() == label ||
+                            node.text?.toString() == label
+                    ) {
                         var action: android.view.accessibility.AccessibilityNodeInfo? = node
                         while (action != null && !action.isClickable) action = action.parent
                         return action?.performAction(
                             android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK
                         ) == true
                     }
-                    for (n in 0 until node.childCount) if (click(node.getChild(n))) return true
+                    for (n in 0 until node.childCount) if (click(node.getChild(n), label)) return true
                     return false
                 }
                 clicked = click(instrumentation.uiAutomation.rootInActiveWindow)
+                // The app opens on "Your stories": step into the story first.
+                if (!clicked)
+                    click(instrumentation.uiAutomation.rootInActiveWindow, "Continue the story")
                 if (!clicked) delay(100)
             }
             assertTrue("Visible reader Play control must be operable", clicked)

@@ -1,0 +1,131 @@
+package com.whisperbook.modular.ui
+
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
+import com.whisperbook.modular.R
+
+/** Turns what the models say into the design's words, from the string resources. */
+internal object Wording {
+    enum class ReadyPlace { Home, Player, Contents }
+
+    @Composable
+    fun ready(ready: ReadyAudio, place: ReadyPlace): String =
+        when (ready) {
+            is ReadyAudio.Minutes ->
+                pluralStringResource(
+                    when (place) {
+                        ReadyPlace.Home ->
+                            if (ready.atLeast) R.plurals.ready_home_at_least
+                            else R.plurals.ready_home
+                        ReadyPlace.Player ->
+                            if (ready.atLeast) R.plurals.ready_player_at_least
+                            else R.plurals.ready_player
+                        ReadyPlace.Contents ->
+                            if (ready.atLeast) R.plurals.ready_contents_at_least
+                            else R.plurals.ready_contents
+                    },
+                    ready.minutes,
+                    if (ready.atLeast) Numbers.words(ready.minutes)
+                    else Numbers.sentenceWords(ready.minutes),
+                )
+            ReadyAudio.UnderAMinute ->
+                stringResource(
+                    when (place) {
+                        ReadyPlace.Home -> R.string.ready_home_under
+                        ReadyPlace.Player -> R.string.ready_player_under
+                        ReadyPlace.Contents -> R.string.ready_contents_under
+                    }
+                )
+            ReadyAudio.Preparing ->
+                stringResource(
+                    when (place) {
+                        ReadyPlace.Home -> R.string.ready_home_preparing
+                        ReadyPlace.Player -> R.string.ready_player_preparing
+                        ReadyPlace.Contents -> R.string.ready_contents_preparing
+                    }
+                )
+            ReadyAudio.None ->
+                stringResource(
+                    when (place) {
+                        ReadyPlace.Home -> R.string.ready_home_none
+                        ReadyPlace.Player -> R.string.ready_player_none
+                        ReadyPlace.Contents -> R.string.ready_contents_none
+                    }
+                )
+        }
+
+    /** "Chapter three", or "Chapter 120" past ninety-nine. */
+    @Composable
+    fun chapterNumber(number: Int): String =
+        stringResource(R.string.chapter_number, Numbers.words(number))
+
+    /** "Chapter three, The Crossing"; the title alone when it already gives the number. */
+    @Composable
+    fun chapterLine(chapter: ChapterName): String {
+        val number = chapter.index?.plus(1)
+        return if (number == null || Reading.titleGivesNumber(chapter.title) || chapter.title.isBlank())
+            chapter.title.ifBlank { number?.let { chapterNumber(it) }.orEmpty() }
+        else stringResource(R.string.chapter_and_title, chapterNumber(number), chapter.title)
+    }
+
+    /** The speaker's name at the start of a sentence: "Elsa", "The storyteller", "Someone". */
+    @Composable
+    fun name(who: Speaker): String =
+        when (who) {
+            Speaker.Storyteller -> stringResource(R.string.the_storyteller)
+            Speaker.SomeoneElse -> stringResource(R.string.someone)
+            is Speaker.Named -> who.name
+        }
+
+    /** The name as a choice in a list: "Someone else" rather than "Someone". */
+    @Composable
+    fun choice(who: Speaker): String =
+        if (who == Speaker.SomeoneElse) stringResource(R.string.someone_else) else name(who)
+
+    /** "Elsa’s", "the storyteller’s" (or "The storyteller’s" when it starts a line). */
+    @Composable
+    fun possessive(who: Speaker, capital: Boolean = false): String =
+        when (who) {
+            Speaker.Storyteller ->
+                stringResource(
+                    if (capital) R.string.storyteller_possessive_capital
+                    else R.string.storyteller_possessive
+                )
+            else -> stringResource(R.string.possessive, name(who))
+        }
+
+    @Composable
+    fun playerVoice(voice: PlayerVoice): String =
+        when (voice) {
+            is PlayerVoice.Speaking -> stringResource(R.string.is_speaking, name(voice.who))
+            is PlayerVoice.Next -> stringResource(R.string.speaks_next, name(voice.who))
+            PlayerVoice.Waiting -> stringResource(R.string.player_waiting)
+            PlayerVoice.ReadyToListen -> stringResource(R.string.player_ready)
+            PlayerVoice.Quiet -> stringResource(R.string.player_quiet)
+        }
+
+    /** The short state at the end of a shelf row; null when the plumbing could not say. */
+    @Composable
+    fun shelfState(state: ShelfState): String? =
+        when (state) {
+            ShelfState.NotStarted -> stringResource(R.string.shelf_not_started)
+            is ShelfState.Reading ->
+                state.number?.let { stringResource(R.string.shelf_chapter, Numbers.words(it)) }
+                    ?: stringResource(R.string.shelf_started)
+            ShelfState.Unknown -> null
+        }
+
+    /** A chapter's state in words, as Contents shows it. */
+    @Composable
+    fun chapterState(state: ChapterState): String =
+        when (state) {
+            ChapterState.Heard -> stringResource(R.string.state_heard)
+            is ChapterState.Here -> stringResource(R.string.you_are_here)
+            ChapterState.GettingReady -> stringResource(R.string.state_getting_ready)
+            ChapterState.NotReadyYet -> stringResource(R.string.state_not_ready)
+            ChapterState.PartlyReady -> stringResource(R.string.state_partly_ready)
+            ChapterState.Ready -> stringResource(R.string.state_ready)
+            ChapterState.LeftOut -> stringResource(R.string.state_left_out)
+        }
+}

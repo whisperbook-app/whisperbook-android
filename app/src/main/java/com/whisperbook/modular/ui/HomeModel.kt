@@ -1,0 +1,158 @@
+package com.whisperbook.modular.ui
+
+/** What "Your stories" shows. */
+internal data class HomeModel(
+    /** The greeting for this hour of the day, from [greetingFor]. */
+    val greeting: String,
+    /** The story being read, or null when none is open. */
+    val current: CurrentStory?,
+    val shelf: List<ShelfStory>,
+    val arriving: ArrivingStory?,
+    /** True while the app itself is busy opening a file or a link. */
+    val opening: Boolean,
+)
+
+internal data class CurrentStory(
+    val id: String,
+    val title: String,
+    val cloth: Int,
+    /** True once the listener has a place in the story: the cover then carries its ribbon. */
+    val started: Boolean,
+    /** Where the listener is, when known. */
+    val chapter: ChapterName?,
+    val ready: ReadyAudio,
+)
+
+internal data class ShelfStory(
+    val id: String,
+    val title: String,
+    val cloth: Int,
+    val state: ShelfState,
+)
+
+internal sealed interface ShelfState {
+    data object NotStarted : ShelfState
+
+    /** Started; [number] is the one-based chapter when the plumbing can name it. */
+    data class Reading(val number: Int?) : ShelfState
+
+    /** The plumbing could not be asked about this book. */
+    data object Unknown : ShelfState
+
+    val started: Boolean
+        get() = this is Reading
+}
+
+/** A book on the shelf other than the open one, with what the plumbing says about its place. */
+internal data class ShelfFact(
+    val id: String,
+    val name: String,
+    /** Null when the place could not be read. */
+    val started: Boolean?,
+    val chapterIndex: Int?,
+)
+
+/** A document import in progress, stopped or failed, in the plumbing's own words. */
+internal data class ArrivingStory(
+    val attemptId: String,
+    val title: String,
+    /** What is happening, as the import reports it. */
+    val happening: String,
+    val state: ArrivalState,
+    /** Pages done and in all, when the import is counting pages. */
+    val pagesDone: Long?,
+    val pagesTotal: Long?,
+    val canRetry: Boolean,
+) {
+    val fraction: Float?
+        get() =
+            if (pagesDone != null && pagesTotal != null && pagesTotal > 0)
+                pagesDone.toFloat() / pagesTotal
+            else null
+}
+
+internal enum class ArrivalState { Working, Stopped, Failed }
+
+/** The import status file's fields, as the plumbing writes them. */
+internal data class ImportFact(
+    val attemptId: String,
+    val name: String,
+    val state: String,
+    val message: String,
+    val phase: String,
+    val mediaType: String,
+    val done: Long,
+    val total: Long,
+    val retryAvailable: Boolean,
+)
+
+internal object Home {
+    fun arriving(fact: ImportFact?): ArrivingStory? {
+        if (fact == null || fact.state !in setOf("queued", "preparing", "error", "cancelled"))
+            return null
+        val working = fact.state in setOf("queued", "preparing")
+        val countsPages =
+            working &&
+                fact.phase == "document.extract" &&
+                fact.mediaType == "application/pdf" &&
+                fact.total > 0
+        return ArrivingStory(
+            attemptId = fact.attemptId,
+            title = displayTitle(fact.name),
+            happening = fact.message.ifBlank { "Starting local import" },
+            state =
+                when {
+                    working -> ArrivalState.Working
+                    fact.state == "cancelled" -> ArrivalState.Stopped
+                    else -> ArrivalState.Failed
+                },
+            pagesDone = if (countsPages) fact.done.coerceIn(0, fact.total) else null,
+            pagesTotal = if (countsPages) fact.total else null,
+            canRetry = !working && fact.retryAvailable,
+        )
+    }
+
+    fun build(
+        hour: Int,
+        currentId: String?,
+        currentName: String?,
+        started: Boolean,
+        chapter: ChapterName?,
+        ready: ReadyAudio,
+        shelf: List<ShelfFact>,
+        import: ImportFact?,
+        opening: Boolean,
+    ): HomeModel =
+        HomeModel(
+            greeting = greetingFor(hour),
+            current =
+                if (currentId == null || currentName == null) null
+                else
+                    CurrentStory(
+                        id = currentId,
+                        title = displayTitle(currentName),
+                        cloth = clothFor(currentId),
+                        started = started,
+                        chapter = chapter,
+                        ready = ready,
+                    ),
+            shelf =
+                shelf
+                    .filter { it.id != currentId }
+                    .map {
+                        ShelfStory(
+                            id = it.id,
+                            title = displayTitle(it.name),
+                            cloth = clothFor(it.id),
+                            state =
+                                when (it.started) {
+                                    null -> ShelfState.Unknown
+                                    false -> ShelfState.NotStarted
+                                    true -> ShelfState.Reading(it.chapterIndex?.plus(1))
+                                },
+                        )
+                    },
+            arriving = arriving(import),
+            opening = opening,
+        )
+}

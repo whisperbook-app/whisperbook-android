@@ -1,0 +1,339 @@
+package com.whisperbook.modular.ui
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ScreenModelsTest {
+    // Ready audio
+
+    private fun take(id: String, seconds: Long, rate: Int = 44100) = Take(id, seconds * rate, rate)
+
+    @Test
+    fun readyAudioCountsWholeMinutesFromTheLineBeingHeard() {
+        val takes = listOf(take("a", 300), take("b", 400), take("c", 120))
+        assertEquals(ReadyAudio.Minutes(13, false), ReadyAudio.of(takes, null, 0, false, false))
+        // From "b", thirty seconds in: 400 - 30 + 120 = 490 s.
+        assertEquals(ReadyAudio.Minutes(8, false), ReadyAudio.of(takes, "b", 30_000, false, false))
+    }
+
+    @Test
+    fun readyAudioSaysWhenItCanOnlyMeasureTheOpenPart() {
+        val takes = listOf(take("a", 600))
+        assertEquals(ReadyAudio.Minutes(10, true), ReadyAudio.of(takes, null, 0, true, true))
+    }
+
+    @Test
+    fun readyAudioTellsUnderAMinuteNothingAndPreparingApart() {
+        assertEquals(ReadyAudio.UnderAMinute, ReadyAudio.of(listOf(take("a", 40)), null, 0, false, false))
+        assertEquals(ReadyAudio.None, ReadyAudio.of(emptyList(), null, 0, false, false))
+        assertEquals(ReadyAudio.Preparing, ReadyAudio.of(emptyList(), null, 0, true, false))
+        assertEquals(ReadyAudio.None, ReadyAudio.of(listOf(take("a", 40)), "a", 90_000, false, false))
+        assertEquals(ReadyAudio.None, ReadyAudio.of(listOf(Take("a", 100, 0)), null, 0, false, false))
+    }
+
+    // Numbers
+
+    @Test
+    fun numbersAreWrittenInWordsUpToNinetyNine() {
+        assertEquals("twelve", Numbers.words(12))
+        assertEquals("Twelve", Numbers.sentenceWords(12))
+        assertEquals("forty-two", Numbers.words(42))
+        assertEquals("ninety", Numbers.words(90))
+        assertEquals("one", Numbers.words(1))
+        assertEquals("134", Numbers.words(134))
+        assertEquals("-3", Numbers.words(-3))
+    }
+
+    @Test
+    fun paceIsShownShortAndCyclesThroughFourSteps() {
+        assertEquals("1×", Numbers.pace(1f))
+        assertEquals("1.25×", Numbers.pace(1.25f))
+        assertEquals("1.5×", Numbers.pace(1.5f))
+        assertEquals("0.75×", Numbers.pace(0.75f))
+        assertEquals(1.25f, Numbers.nextPace(1f))
+        assertEquals(1.5f, Numbers.nextPace(1.25f))
+        assertEquals(0.75f, Numbers.nextPace(1.5f))
+        assertEquals(1f, Numbers.nextPace(0.75f))
+        assertEquals(1f, Numbers.nextPace(2f))
+    }
+
+    // Your stories
+
+    private fun home(
+        current: Boolean = true,
+        started: Boolean = true,
+        shelf: List<ShelfFact> = emptyList(),
+        import: ImportFact? = null,
+    ) =
+        Home.build(
+            hour = 21,
+            currentId = "long-road".takeIf { current },
+            currentName = "The Long Road.epub".takeIf { current },
+            started = started,
+            chapter = SampleStory.chapters[2],
+            ready = ReadyAudio.Minutes(12, false),
+            shelf = shelf,
+            import = import,
+            opening = false,
+        )
+
+    @Test
+    fun homeShowsTheCurrentBookWithItsChapterAndWhatIsReady() {
+        val current = home().current!!
+        assertEquals("The Long Road", current.title)
+        assertEquals("The Crossing", current.chapter?.title)
+        assertEquals(ReadyAudio.Minutes(12, false), current.ready)
+        assertTrue(current.started)
+        assertTrue(home().greeting.isNotEmpty())
+    }
+
+    @Test
+    fun theShelfLeavesOutTheCurrentBookAndTellsEachBooksPlace() {
+        val shelf =
+            home(
+                    shelf =
+                        listOf(
+                            ShelfFact("long-road", "The Long Road.epub", true, 2),
+                            ShelfFact("winter", "Winter Letters.txt", false, null),
+                            ShelfFact("nine", "Nine Tales", true, 1),
+                            ShelfFact("orchard", "The Orchard.pdf", true, null),
+                            ShelfFact("old", "An Old Book", null, null),
+                        )
+                )
+                .shelf
+        assertEquals(listOf("Winter Letters", "Nine Tales", "The Orchard", "An Old Book"), shelf.map { it.title })
+        assertEquals(ShelfState.NotStarted, shelf[0].state)
+        assertEquals(ShelfState.Reading(2), shelf[1].state)
+        assertEquals(ShelfState.Reading(null), shelf[2].state)
+        assertEquals(ShelfState.Unknown, shelf[3].state)
+        assertFalse(shelf[0].state.started)
+        assertTrue(shelf[1].state.started)
+    }
+
+    @Test
+    fun aBooksClothIsChosenFromItsIdAndStaysTheSame() {
+        assertEquals(clothFor("long-road"), clothFor("long-road"))
+        assertTrue(clothFor("long-road") in Palette.Cloth.indices)
+        assertTrue(listOf("a", "b", "c", "d", "e", "f", "g", "h").map { clothFor(it) }.toSet().size > 1)
+        assertEquals(home().current!!.cloth, clothFor("long-road"))
+    }
+
+    @Test
+    fun withNoBookOpenThereIsNoCurrentStory() {
+        assertNull(home(current = false).current)
+    }
+
+    @Test
+    fun titlesDropTheFileExtensionOnly() {
+        assertEquals("The Long Road", displayTitle("The Long Road.epub"))
+        assertEquals("Notes v1.2", displayTitle("Notes v1.2"))
+        assertEquals("Mr. Fox", displayTitle("Mr. Fox.PDF"))
+        assertEquals(".txt", displayTitle(".txt"))
+    }
+
+    private fun importFact(state: String, phase: String = "document.extract", total: Long = 340, retry: Boolean = false) =
+        ImportFact("attempt", "big.pdf", state, "Extracting text from your book", phase, "application/pdf", 12, total, retry)
+
+    @Test
+    fun anArrivingStorySaysWhatIsHappeningAndHowFar() {
+        val arriving = home(import = importFact("preparing")).arriving!!
+        assertEquals("big", arriving.title)
+        assertEquals("Extracting text from your book", arriving.happening)
+        assertEquals(ArrivalState.Working, arriving.state)
+        assertEquals(12L, arriving.pagesDone)
+        assertEquals(340L, arriving.pagesTotal)
+        assertEquals(12f / 340f, arriving.fraction!!, 0.0001f)
+        assertFalse(arriving.canRetry)
+    }
+
+    @Test
+    fun pagesAreOnlyCountedWhileAPdfIsBeingExtracted() {
+        assertNull(Home.arriving(importFact("preparing", phase = "document.prepare"))!!.fraction)
+        assertNull(Home.arriving(importFact("preparing", total = 0))!!.fraction)
+    }
+
+    @Test
+    fun aStoppedOrFailedArrivalOffersRetryOnlyWhenItsSourceIsKept() {
+        assertEquals(ArrivalState.Stopped, Home.arriving(importFact("cancelled", retry = true))!!.state)
+        assertTrue(Home.arriving(importFact("cancelled", retry = true))!!.canRetry)
+        assertEquals(ArrivalState.Failed, Home.arriving(importFact("error"))!!.state)
+        assertFalse(Home.arriving(importFact("error"))!!.canRetry)
+    }
+
+    @Test
+    fun aFinishedImportIsNotShown() {
+        assertNull(Home.arriving(importFact("ready")))
+        assertNull(Home.arriving(null))
+    }
+
+    @Test
+    fun theGreetingIsNeverEmpty() {
+        assertTrue(greetingFor(9).isNotEmpty())
+    }
+
+    // Who is speaking?
+
+    @Test
+    fun theSpeakerSheetPutsTheLinesOwnSpeakerFirstThenTheMostRecentPeople() {
+        val sheet = SpeakerSheet.build("u6", SampleStory.lines, SampleStory.people)!!
+        assertEquals("“I keep everything,”", sheet.text)
+        assertEquals(Speaker.Named("Elsa"), sheet.current)
+        assertEquals(listOf("elsa", "tom", STORYTELLER, SOMEONE_ELSE), sheet.choices.map { it.id })
+        assertEquals(listOf(true, false, false, false), sheet.choices.map { it.selected })
+        assertTrue(sheet.canListenFromHere)
+        assertFalse(sheet.leftOut)
+    }
+
+    @Test
+    fun aStorytellerLineListsRecentPeopleBeforeTheStoryteller() {
+        val sheet = SpeakerSheet.build("u7", SampleStory.lines, SampleStory.people)!!
+        assertEquals(Speaker.Storyteller, sheet.current)
+        assertEquals(listOf("elsa", "tom", STORYTELLER, SOMEONE_ELSE), sheet.choices.map { it.id })
+        assertTrue(sheet.choices[2].selected)
+    }
+
+    @Test
+    fun aLineWithoutARecordingCannotBeListenedFromYet() {
+        assertFalse(SpeakerSheet.build("u8", SampleStory.lines, SampleStory.people)!!.canListenFromHere)
+    }
+
+    @Test
+    fun onlyPeopleTheListenerHasMetAreOffered() {
+        val sheet = SpeakerSheet.build("u8", SampleStory.lines, SampleStory.people.take(1))!!
+        assertEquals(listOf("elsa", STORYTELLER, SOMEONE_ELSE), sheet.choices.map { it.id })
+        assertEquals(Speaker.SomeoneElse, sheet.current)
+        assertTrue(sheet.choices.none { it.selected })
+    }
+
+    @Test
+    fun aLineThatIsNotOnThePageHasNoSheet() {
+        assertNull(SpeakerSheet.build("gone", SampleStory.lines, SampleStory.people))
+    }
+
+    // Contents
+
+    private fun chapter(
+        n: Int,
+        selected: Boolean = true,
+        begun: Boolean = false,
+        ready: Boolean = false,
+        heard: Boolean? = null,
+    ) = Chapter(ChapterName("c$n", "Chapter title $n", n - 1), selected, begun, ready, heard)
+
+    private val bookChapters =
+        listOf(
+            chapter(1, begun = true, ready = true, heard = true),
+            chapter(2, begun = true, ready = true, heard = false),
+            chapter(3, begun = true, ready = true),
+            chapter(4),
+            chapter(5, selected = false),
+            chapter(6),
+            chapter(7, begun = true),
+            chapter(8, begun = true, ready = true, heard = null),
+        )
+
+    private fun contents(preparing: Boolean = true, number: Int? = null) =
+        Contents.build("The Long Road", bookChapters, "c3", ReadyAudio.Minutes(12, false), preparing, number)
+
+    @Test
+    fun contentsGivesEachChapterAPlainState() {
+        val states = contents().rows.map { it.state }
+        assertEquals(ChapterState.Heard, states[0])
+        assertEquals(ChapterState.Ready, states[1])
+        assertEquals(ChapterState.Here(ReadyAudio.Minutes(12, false)), states[2])
+        assertEquals(ChapterState.GettingReady, states[3])
+        assertEquals(ChapterState.LeftOut, states[4])
+        assertEquals(ChapterState.NotReadyYet, states[5])
+        assertEquals(ChapterState.PartlyReady, states[6])
+        assertEquals(ChapterState.Ready, states[7])
+        assertEquals(listOf(1, 2, 3, 4, 5, 6, 7, 8), contents().rows.map { it.number })
+    }
+
+    @Test
+    fun whileTheListenersOwnChapterIsStillWantingAudioNoLaterChapterIsGettingReady() {
+        val chapters = listOf(chapter(1, begun = true), chapter(2))
+        val rows = Contents.build("B", chapters, "c1", ReadyAudio.Preparing, true, null).rows
+        assertEquals(ChapterState.Here(ReadyAudio.Preparing), rows[0].state)
+        assertEquals(ChapterState.NotReadyYet, rows[1].state)
+    }
+
+    @Test
+    fun nothingIsGettingReadyWhenPreparationIsNotRunning() {
+        val states = contents(preparing = false).rows.map { it.state }
+        assertEquals(ChapterState.NotReadyYet, states[3])
+        assertTrue(states.none { it == ChapterState.GettingReady })
+    }
+
+    @Test
+    fun theChapterThePreparationNamesIsTheOneGettingReady() {
+        val states = contents(number = 7).rows.map { it.state }
+        assertEquals(ChapterState.GettingReady, states[6])
+        assertEquals(ChapterState.NotReadyYet, states[3])
+    }
+
+    @Test
+    fun aChapterIsOnlyHeardWhenThePlumbingSaysEveryLineWas() {
+        val unknown = Contents.build("B", listOf(chapter(1, begun = true, ready = true, heard = null)), null, ReadyAudio.None, false, null)
+        assertEquals(ChapterState.Ready, unknown.rows.single().state)
+    }
+
+    // The people in this story
+
+    private val voices = mapOf("lyra" to "Lyra", "hugo" to "Hugo", "sol" to "Sol")
+
+    @Test
+    fun thePeopleListStartsWithTheStorytellerAndNamesEachVoice() {
+        val cast = Cast.build(SampleStory.people, SampleStory.lines, voices, "sol", "elsa")
+        assertEquals(listOf(STORYTELLER, "elsa", "tom"), cast.rows.map { it.id })
+        assertEquals(listOf("Sol", "Lyra", "Hugo"), cast.rows.map { it.voiceName })
+        assertEquals(listOf(false, true, false), cast.rows.map { it.speakingNow })
+    }
+
+    @Test
+    fun aVoiceSampleIsALineOfTheirsAlreadyHeardAndRecorded() {
+        val cast = Cast.build(SampleStory.people, SampleStory.lines, voices, "sol", null)
+        assertEquals("u2", cast.rows[0].sampleLineId)
+        assertEquals("u3", cast.rows[1].sampleLineId)
+        assertNull(cast.rows[2].sampleLineId)
+    }
+
+    @Test
+    fun aPersonWithoutAChosenVoiceIsGivenTheVoiceTheirLinesUse() {
+        val unchosen = listOf(Person("tom", "Tom", null))
+        assertEquals("Hugo", Cast.build(unchosen, SampleStory.lines, voices, null, null).rows[1].voiceName)
+        assertNull(Cast.build(listOf(Person("ann", "Ann", null)), SampleStory.lines, voices, null, null).rows[1].voiceName)
+    }
+
+    // Navigation
+
+    @Test
+    fun systemBackWalksFromContentsToReadingToTheShelfAndStaysThere() {
+        var stack = Navigation.stackFor(Screen.Contents)
+        assertEquals(listOf(Screen.Home, Screen.Reading, Screen.Contents), stack)
+        stack = Navigation.back(stack)
+        assertEquals(Screen.Reading, stack.last())
+        stack = Navigation.back(stack)
+        assertEquals(listOf(Screen.Home), stack)
+        assertEquals(listOf(Screen.Home), Navigation.back(stack))
+    }
+
+    @Test
+    fun peopleAndSettingsHaveTheirOwnWayBack() {
+        assertEquals(listOf(Screen.Home, Screen.Reading, Screen.People), Navigation.stackFor(Screen.People))
+        assertEquals(listOf(Screen.Home, Screen.Settings), Navigation.stackFor(Screen.Settings))
+    }
+
+    @Test
+    fun withoutAnOpenStoryOnlyTheShelfAndSettingsRemain() {
+        assertEquals(listOf(Screen.Home), Navigation.without(Navigation.stackFor(Screen.Contents), story = false))
+        assertEquals(
+            listOf(Screen.Home, Screen.Settings),
+            Navigation.without(Navigation.stackFor(Screen.Settings), story = false),
+        )
+        assertNotNull(Navigation.without(Navigation.stackFor(Screen.People), story = true))
+    }
+}

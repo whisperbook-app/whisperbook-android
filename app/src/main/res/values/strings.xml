@@ -1,0 +1,246 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Wording follows the approved design files. Lines the design does not show keep its voice. -->
+
+    <!-- Your stories -->
+    <string name="home_go_on">Shall we go on?</string>
+    <string name="home_begin">Shall we begin?</string>
+    <string name="home_begin_note">Bring a story, and it will be read to you.</string>
+    <string name="chapter_number">Chapter %1$s</string>
+    <string name="chapter_and_title">%1$s, %2$s</string>
+    <plurals name="ready_home">
+        <item quantity="one">%1$s minute is ready to hear.</item>
+        <item quantity="other">%1$s minutes are ready to hear.</item>
+    </plurals>
+    <plurals name="ready_home_at_least">
+        <item quantity="one">More than %1$s minute is ready to hear.</item>
+        <item quantity="other">More than %1$s minutes are ready to hear.</item>
+    </plurals>
+    <string name="ready_home_under">Less than a minute is ready to hear.</string>
+    <string name="ready_home_preparing">Getting ready.</string>
+    <string name="ready_home_none">Not ready yet.</string>
+    <string name="continue_story">Continue the story</string>
+    <string name="begin_story">Begin the story</string>
+    <string name="also_on_shelf">Also on your shelf</string>
+    <string name="on_your_shelf">On your shelf</string>
+    <string name="shelf_not_started">not started</string>
+    <string name="shelf_chapter">chapter %1$s</string>
+    <string name="shelf_started">started</string>
+    <string name="shelf_description">%1$s, %2$s</string>
+    <string name="add_story">Add a story</string>
+    <string name="opening_story">Opening your story…</string>
+    <string name="settings">Settings</string>
+
+    <!-- A story arriving (import), on Your stories -->
+    <string name="arriving_pages">Page %1$d of %2$d</string>
+    <string name="arriving_note">You can read and listen once the whole text is in.</string>
+    <string name="arriving_stop">Stop</string>
+    <string name="arriving_retry">Try again</string>
+
+    <!-- Add a story -->
+    <string name="add_language">The language it is written in</string>
+    <string name="language_english">English</string>
+    <string name="language_french">Français</string>
+    <string name="add_choose_file">Choose a file</string>
+    <string name="add_from_link">From a link</string>
+    <string name="add_sample">Open a short sample</string>
+    <string name="add_formats">Text, EPUB &amp; text-based PDF · English &amp; French\nYour books stay on this device.</string>
+    <string name="link_title">Import from a link</string>
+    <string name="link_note">The page is downloaded once. Reading and narration stay on this device.</string>
+    <string name="link_field">HTTPS link</string>
+    <string name="link_import">Import page</string>
+    <string name="link_opening">Opening page…</string>
+    <string name="cancel">Cancel</string>
+    <string name="close">Close</string>
+    <string name="offload_neural">Next import: document cleanup goes to %1$s · book %2$s. Neural character understanding and narration stay on this phone.</string>
+    <string name="offload_structural">Next import: document cleanup and structural speaker proposals go to %1$s · book %2$s. Narration stays on this phone.</string>
+    <string name="offload_keep_local">Keep this import on the phone</string>
+
+    <!-- A chapter being read -->
+    <string name="back_to_stories">Back to your stories</string>
+    <string name="contents">Contents</string>
+    <string name="people">People</string>
+    <string name="pause">Pause</string>
+    <string name="play">Play</string>
+    <string name="prepare_story">Get the story ready to hear</string>
+    <string name="is_speaking">%1$s is speaking</string>
+    <string name="speaks_next">%1$s speaks next</string>
+    <string name="the_storyteller">The storyteller</string>
+    <string name="someone">Someone</string>
+    <string name="change_who">%1$s. Change who says this line.</string>
+    <string name="player_waiting">Waiting for the next line</string>
+    <string name="player_ready">Ready to listen</string>
+    <string name="player_quiet">Read at your own pace</string>
+    <plurals name="ready_player">
+        <item quantity="one">%1$s minute ready</item>
+        <item quantity="other">%1$s minutes ready</item>
+    </plurals>
+    <plurals name="ready_player_at_least">
+        <item quantity="one">More than %1$s minute ready</item>
+        <item quantity="other">More than %1$s minutes ready</item>
+    </plurals>
+    <string name="ready_player_under">Less than a minute ready</string>
+    <string name="ready_player_preparing">Getting ready</string>
+    <string name="ready_player_none">Not ready yet</string>
+    <string name="reading_pace_normal">Reading pace, normal</string>
+    <string name="reading_pace">Reading pace, %1$s</string>
+    <string name="read_on">Read on</string>
+    <string name="back_to_listening">Back to where you are listening</string>
+    <string name="part_not_ready">This part is not ready yet.</string>
+    <string name="start_here">Start here</string>
+    <string name="no_narration">This preserved text has no narration span in this book’s pinned analysis. It remains readable here.</string>
+    <string name="choose_speaker_action">Choose who is speaking</string>
+    <string name="try_again">Try again</string>
+
+    <!-- Who is speaking? -->
+    <string name="who_is_speaking">Who is speaking?</string>
+    <string name="line_read_in">This line is read in %1$s voice. Choose another and only this line changes.</string>
+    <string name="line_no_speaker">This line has no speaker yet. Choose one and only this line changes.</string>
+    <string name="possessive">%1$s’s</string>
+    <string name="storyteller_possessive">the storyteller’s</string>
+    <string name="storyteller_possessive_capital">The storyteller’s</string>
+    <string name="someone_else">Someone else</string>
+    <string name="listen_from_line">Listen from this line</string>
+    <string name="leave_line_out">Leave this line out</string>
+    <string name="read_line_too">Read this line too</string>
+    <string name="line_not_ready">This line is not ready yet</string>
+    <string name="more_for_line">More for this line</string>
+    <string name="choice_selected">%1$s, chosen</string>
+
+    <!-- The short bar -->
+    <string name="undo">Undo</string>
+    <string name="says_line_now">%1$s says this line now.</string>
+    <string name="someone_else_says_now">Someone else says this line now.</string>
+    <string name="line_is_left_out">This line is left out.</string>
+    <string name="line_is_read_again">This line is read again.</string>
+    <string name="listening_from_line">Listening from this line.</string>
+    <string name="chapter_is_left_out">%1$s is left out.</string>
+    <string name="chapter_is_read_too">%1$s is read too.</string>
+    <string name="starting_from">Starting from %1$s.</string>
+    <string name="starting_from_chapter">Starting from this chapter.</string>
+    <string name="undone">Undone.</string>
+    <string name="saved_for_review">Saved, but not placed yet (%1$s). See Settings, Changes you made.</string>
+    <plurals name="saved_for_review_counted">
+        <item quantity="one">Saved, but not placed yet (%1$s, %2$d passage affected). See Settings, Changes you made.</item>
+        <item quantity="other">Saved, but not placed yet (%1$s, %2$d passages affected). See Settings, Changes you made.</item>
+    </plurals>
+
+    <!-- Contents -->
+    <string name="back_to_story">Back to the story</string>
+    <string name="state_heard">heard</string>
+    <string name="you_are_here">you are here</string>
+    <plurals name="ready_contents">
+        <item quantity="one">%1$s more minute is ready to hear.</item>
+        <item quantity="other">%1$s more minutes are ready to hear.</item>
+    </plurals>
+    <plurals name="ready_contents_at_least">
+        <item quantity="one">More than %1$s more minute is ready to hear.</item>
+        <item quantity="other">More than %1$s more minutes are ready to hear.</item>
+    </plurals>
+    <string name="ready_contents_under">Less than a minute more is ready to hear.</string>
+    <string name="ready_contents_preparing">Getting ready.</string>
+    <string name="ready_contents_none">Nothing more is ready yet.</string>
+    <string name="state_getting_ready">getting ready</string>
+    <string name="state_left_out">left out</string>
+    <string name="state_left_out_read_too">left out, read it too</string>
+    <string name="state_not_ready">not ready yet</string>
+    <string name="state_partly_ready">partly ready</string>
+    <string name="state_ready">ready</string>
+    <string name="earlier_chapters">Earlier chapters</string>
+    <string name="more_chapters">More chapters</string>
+    <string name="leave_chapter_out">Leave this chapter out</string>
+    <string name="start_from_chapter">Start from this chapter</string>
+    <string name="contents_row">%1$s, %2$s</string>
+    <string name="contents_row_numbered">%1$d, %2$s, %3$s</string>
+
+    <!-- The people in this story -->
+    <string name="people_title">The people in this story</string>
+    <string name="people_note">Those you have met so far. The others arrive when you reach them.</string>
+    <string name="storyteller_voice">The voice called %1$s, for all the rest.</string>
+    <string name="storyteller_no_voice">The voice for all the rest.</string>
+    <string name="speaking_now_voice">Speaking now, in the voice called %1$s.</string>
+    <string name="speaking_now">Speaking now.</string>
+    <string name="voice_called">The voice called %1$s.</string>
+    <string name="no_voice_yet">No voice chosen yet.</string>
+    <string name="hear_voice">Hear %1$s voice</string>
+    <string name="choose_voice_action">Choose a voice</string>
+    <string name="more_people">More people</string>
+    <string name="first_people">Back to the first people</string>
+    <string name="voice_of">%1$s voice</string>
+    <string name="voice_note">Changing a voice prepares a fresh recording.</string>
+    <string name="voices_none">Prepare the first passage to find voices for this book.</string>
+    <string name="prepare_narration">Prepare narration</string>
+    <string name="voice_offline">%1$s · Offline</string>
+    <string name="voice_numbered">Voice %1$d</string>
+
+    <!-- More for this line -->
+    <string name="line_tools_title">More for this line</string>
+    <string name="edit_words">Change the words</string>
+    <string name="say_again">Say it again</string>
+    <string name="line_voice">A voice for this line only</string>
+    <string name="edit_title">Edit reading text</string>
+    <string name="edit_field">Text for this passage</string>
+    <string name="save_correction">Save correction</string>
+    <string name="new_names_title">Unconfirmed name proposals</string>
+    <string name="new_names_note">Accept a source name only if it is this speaker. Names are separate proposals, including when their labels match.</string>
+    <string name="new_names_unavailable">Character proposals are unavailable.</string>
+    <string name="new_name_row">%1$s · Unconfirmed</string>
+    <string name="new_name_evidence">%1$s · %2$s</string>
+    <string name="use_speaker">Use speaker</string>
+    <string name="saying_again">This line will be said again.</string>
+    <string name="words_changed">The words are changed.</string>
+    <string name="line_voice_changed">This line has its own voice now.</string>
+
+    <!-- Settings: what the design has no screen for, unchanged in behaviour -->
+    <string name="settings_title">Settings</string>
+    <string name="settings_models">Offline models</string>
+    <string name="settings_models_note">Voices and character understanding, kept on this device.</string>
+    <string name="settings_companion">Prepare text on a companion</string>
+    <string name="settings_companion_note">Send the next import to a paired computer for text cleanup.</string>
+    <string name="settings_library">Your library</string>
+    <string name="settings_storage">Local storage: %1$s · books, recordings and model packs</string>
+    <string name="show_archived">Show archived books</string>
+    <string name="hide_archived">Hide archived books</string>
+    <string name="archived_restore">Archived · tap to restore</string>
+    <string name="book_current">The story you are reading</string>
+    <string name="book_saved">Saved book</string>
+    <string name="archive_named">Archive %1$s</string>
+    <string name="archive">Archive</string>
+    <string name="archive_title">Archive this book?</string>
+    <string name="archive_text">It will leave your library. Sources, recordings and corrections remain on this device; archiving does not reclaim storage.</string>
+    <string name="archive_confirm">Archive book</string>
+    <string name="archive_keep">Keep book</string>
+    <string name="settings_story">This story</string>
+    <string name="story_language_en">English · On this device</string>
+    <string name="story_language_fr">French · On this device</string>
+    <string name="settings_preparation">Narration</string>
+    <string name="try_preparing_again">Try preparing again</string>
+    <string name="settings_chapters">Chapters read aloud</string>
+    <string name="settings_chapters_note">Choose chapters for narration. Your reading text stays available.</string>
+    <string name="first_chapters">First chapters</string>
+    <string name="settings_changes">Changes you made</string>
+    <string name="changes_none">No corrections yet. Touch and hold a passage to edit it.</string>
+    <string name="first_corrections">First corrections</string>
+    <string name="more_corrections">More corrections</string>
+    <string name="correction_undone">undone</string>
+    <string name="correction_row">%1$s · %2$s</string>
+    <string name="correction_new_text">→ %1$s</string>
+    <string name="undo_correction">Undo correction</string>
+    <string name="correction_was_undone">Correction undone.</string>
+    <string name="settings_cleanup">Original cleanup review</string>
+    <string name="settings_cleanup_note">Original text remains preserved. Touch and hold a skipped passage in the reader to read it aloud or edit it. Excluded page furniture is shown below for review.</string>
+    <string name="cleanup_none">Nothing was set aside in the part that is open.</string>
+    <string name="settings_people">People not met yet</string>
+    <string name="reveal_people">Show all proposed characters…</string>
+    <string name="reveal_people_part">Show characters in this part…</string>
+    <string name="reveal_people_on">All proposed characters are shown for this story.</string>
+    <string name="reveal_title">Reveal all proposed characters?</string>
+    <string name="reveal_text">This includes names from chapters you have not reached. Speaker proposals may need correction.</string>
+    <string name="reveal_confirm">Reveal characters</string>
+    <string name="reveal_keep">Keep names hidden</string>
+    <string name="settings_parts">Long books</string>
+    <string name="settings_parts_note">Long books open one part at a time. Ready audio stays saved as preparation continues.</string>
+    <string name="part_narration">Current narration</string>
+    <string name="part_text">Reading text</string>
+    <string name="part_next">Next part</string>
+</resources>

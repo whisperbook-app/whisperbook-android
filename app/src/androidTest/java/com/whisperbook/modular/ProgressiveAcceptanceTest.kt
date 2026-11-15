@@ -110,6 +110,10 @@ class ProgressiveAcceptanceTest {
             }
             resumed
         }
+        // The app opens on "Your stories": step into the story this fixture made current.
+        await("The fixture's story must open from Your stories", host, 15_000) {
+            click("Continue the story") || click("Begin the story")
+        }
     }
 
     private fun nodes(): List<AccessibilityNodeInfo> {
@@ -136,6 +140,19 @@ class ProgressiveAcceptanceTest {
                     it.text?.toString() == label || it.contentDescription?.toString() == label
                 }
                 .getOrNull(occurrence) ?: return false
+        while (!node.isClickable) node = node.parent ?: return false
+        return node.isEnabled && node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+    }
+
+    /** A Contents row is described as "number, title, state"; tapping it starts listening there. */
+    private fun chapterRows() =
+        nodes().filter { it.contentDescription?.toString()?.matches(Regex("\\d+, .+")) == true }
+
+    private fun clickChapter(number: Int): Boolean {
+        var node =
+            chapterRows().firstOrNull {
+                it.contentDescription.toString().startsWith("$number, ")
+            } ?: return false
         while (!node.isClickable) node = node.parent ?: return false
         return node.isEnabled && node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
     }
@@ -361,7 +378,7 @@ class ProgressiveAcceptanceTest {
                             }
                         )
                     }
-                    clickWhenVisible("Play narration", host)
+                    clickWhenVisible("Play", host)
                     await("First WAV must play through the actual MediaSession", host, 15_000) {
                         var playing = false
                         main {
@@ -442,9 +459,9 @@ class ProgressiveAcceptanceTest {
                     objects(book.getJSONObject("reading").getJSONArray("chapters")).map {
                         it.getString("chapter_id")
                     }
-                clickWhenVisible("Contents and cleanup", host)
-                await("Contents must expose all three explicit Start here actions", host, 15_000) {
-                    nodes().count { it.text?.toString() == "Start here" } == 3
+                clickWhenVisible("Contents", host)
+                await("Contents must list all three chapters to start from", host, 15_000) {
+                    chapterRows().size == 3
                 }
                 prepare(id)
                 await(
@@ -457,7 +474,7 @@ class ProgressiveAcceptanceTest {
                         host.current()!!.getJSONArray("chapter_plans").length() == 1
                 }
                 val firstTakes = takeHashes(snapshot(host, id))
-                assertTrue("The third visible Start here action must work", click("Start here", 2))
+                assertTrue("Starting from the third chapter in Contents must work", clickChapter(3))
                 await("Start here must persist a pending chapter request", host, 15_000, 20) {
                     host.current()!!.optString("requested_chapter_id") == chapters[2]
                 }
@@ -516,7 +533,7 @@ class ProgressiveAcceptanceTest {
                 )
                 val player = controller()
                 try {
-                    clickWhenVisible("Play narration", host)
+                    clickWhenVisible("Play", host)
                     await(
                         "Explicit chapter three must be playable despite the earlier gap",
                         host,
@@ -599,7 +616,7 @@ class ProgressiveAcceptanceTest {
                 android.os.Process.killProcess(killedPid)
                 ChapterPipeline.awaitExit(context, "import", killedPid)
                 await("Reader must visibly explain the interrupted Cast worker", host, 20_000) {
-                    visible("Preparation was interrupted") && visible("Try preparing again")
+                    visible("Preparation was interrupted") && visible("Try again")
                 }
                 assertTakesRetained(hashes, snapshot(host, id))
                 assertEquals(
@@ -608,7 +625,7 @@ class ProgressiveAcceptanceTest {
                 )
                 val player = controller()
                 try {
-                    clickWhenVisible("Play narration", host)
+                    clickWhenVisible("Play", host)
                     await(
                         "Accepted audio must remain playable while Cast is stopped",
                         host,
@@ -680,7 +697,7 @@ class ProgressiveAcceptanceTest {
                     val resumeId = resume.getString("logical_utterance_id")
                     val resumeFrame = resume.getLong("sample_frame")
                     assertTrue(resumeFrame >= savedFrame)
-                    clickWhenVisible("Try preparing again", host)
+                    clickWhenVisible("Try again", host)
                     ready(host, id)
                     val after = snapshot(host, id)
                     assertTakesRetained(hashes, after)
