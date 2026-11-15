@@ -23,6 +23,7 @@ class PlaybackService : MediaSessionService() {
     private var desiredPlaying = false
     private var reportedPlaying: Boolean? = null
     private var positionedId: String? = null
+    private var queueRefresh: Job? = null
     private val checkpoints = PlaybackCheckpointTracker { id, start, end ->
         val item = media[id]
         val take = item?.mediaMetadata?.extras?.getString("take")
@@ -252,49 +253,47 @@ class PlaybackService : MediaSessionService() {
     }
 
     private fun syncQueue() {
+        if (queueRefresh?.isActive == true) return
         val player = session?.player ?: return
         val current = player.currentMediaItem ?: return
         val currentIndex = player.currentMediaItemIndex
         val currentId = current.mediaId
-        scope.launch {
+        queueRefresh = scope.launch {
+            var capturedBook: String? = null
             runCatching {
                 val bookId =
                     current.mediaMetadata.extras?.getString("book_id")
                         ?: composition.currentBookId()
                         ?: return@runCatching
-                val snapshot = composition.observeForUi(bookId).getJSONObject("snapshot")
-                val utterances = snapshot.getJSONArray("utterances")
-                val ordered = (0 until utterances.length()).map { utterances.getJSONObject(it) }
-                val index =
-                    ordered.indexOfFirst { it.getString("logical_utterance_id") == currentId }
-                if (index < 0) return@runCatching
-                val nextId =
-                    ordered
-                        .drop(index + 1)
-                        .firstOrNull { it.optBoolean("included", true) }
-                        ?.getString("logical_utterance_id")
-                val entries =
-                    ReaderLibrary.objects(
-                            if (nextId == null) org.json.JSONArray()
-                            else
-                                ReaderLibrary.playlist(
-                                    bookId,
-                                    snapshot,
-                                    nextId,
-                                    continuityFromId = currentId,
-                                )
-                        )
-                        .associateBy { it.getString("logical_id") }
+                capturedBook = bookId
+                var snapshot = composition.observeForPlayback(bookId, currentId).getJSONObject("snapshot")
+                val windowed = WindowReader.isWindowView(snapshot)
+                val entries = if (windowed) {
+                    val head = snapshot.getJSONObject("window_head")
+                    val original = ReaderLibrary.objects(snapshot.getJSONArray("window_rows")).first {
+                        it.getJSONObject("utterance").getString("logical_utterance_id") == currentId }
+                    var proof = original
+                    val queue = org.json.JSONArray()
+                    while (queue.length() < 63) {
+                        val page = WindowReader.followingPage(bookId, snapshot, proof, 63 - queue.length())
+                        ReaderLibrary.objects(page.entries).forEach { queue.put(it) }
+                        val cursor = snapshot.optJSONObject("window_next_cursor")
+                        if (!page.reachedEnd || cursor == null) break
+                        proof = page.continuity ?: original
+                        snapshot = WindowReader(composition).read(head, cursor = cursor,
+                            continuityRows = listOf(original, proof).distinctBy { it.getJSONObject("utterance").getString("logical_utterance_id") })
+                        if (snapshot.getLong("revision") != head.getLong("revision")) throw WindowReader.RevisionChanged()
+                    }
+                    ReaderLibrary.objects(queue)
+                } else {
+                    val ordered = ReaderLibrary.objects(snapshot.getJSONArray("utterances"))
+                    val index = ordered.indexOfFirst { it.getString("logical_utterance_id") == currentId }
+                    if (index < 0) return@runCatching
+                    val nextId = ordered.getOrNull(index + 1)?.getString("logical_utterance_id")
+                    ReaderLibrary.objects(if (nextId == null) org.json.JSONArray() else ReaderLibrary.playlist(bookId, snapshot, nextId, currentId))
+                }
                 val next = mutableListOf<MediaItem>()
-                for (utterance in ordered.drop(index + 1)) {
-                    if (!utterance.optBoolean("included", true)) continue
-                    val entry = entries[utterance.getString("logical_utterance_id")] ?: break
-                    val adopted = utterance.optJSONObject("adopted_take") ?: break
-                    if (
-                        adopted.getJSONObject("take").getString("sha256") !=
-                            entry.getJSONObject("take").getString("sha256")
-                    )
-                        break
+                for (entry in entries) {
                     val item =
                         MediaItem.Builder()
                             .setMediaId(entry.getString("logical_id"))
@@ -326,7 +325,9 @@ class PlaybackService : MediaSessionService() {
                 handler.post {
                     if (
                         player.currentMediaItem?.mediaId != currentId ||
-                            player.currentMediaItemIndex != currentIndex
+                            player.currentMediaItemIndex != currentIndex ||
+                            player.currentMediaItem?.mediaMetadata?.extras?.getString("book_id") != bookId ||
+                            player.currentMediaItem?.mediaMetadata?.extras?.getString("take") != current.mediaMetadata.extras?.getString("take")
                     )
                         return@post
                     val existing =
@@ -340,16 +341,35 @@ class PlaybackService : MediaSessionService() {
                         player.removeMediaItems(currentIndex + 1, player.mediaItemCount)
                         player.addMediaItems(next)
                     }
+                    if (windowed) {
+                        checkpoint()
+                        if (currentIndex > 0) player.removeMediaItems(0, currentIndex)
+                        val retained = (0 until player.mediaItemCount).map { player.getMediaItemAt(it).mediaId }.toSet()
+                        media.keys.retainAll(retained)
+                        checkpoints.retain(retained)
+                        startedQueues.retainAll((0 until player.mediaItemCount).mapNotNull {
+                            player.getMediaItemAt(it).mediaMetadata.extras?.getString("queue_token")
+                        }.toSet())
+                    }
                     if (
                         player.playbackState == Player.STATE_ENDED &&
                             desiredPlaying &&
                             next.isNotEmpty()
                     ) {
-                        player.seekTo(currentIndex + 1, 0)
+                        player.seekTo(player.currentMediaItemIndex + 1, 0)
                         player.prepare()
                         player.play()
                     }
                 }
+            }.onFailure { failure ->
+                if (failure is WindowReader.AnchorMissing) handler.post {
+                    if (player.currentMediaItem?.mediaId == currentId && player.currentMediaItemIndex == currentIndex &&
+                        player.currentMediaItem?.mediaMetadata?.extras?.getString("book_id") == capturedBook &&
+                        player.currentMediaItem?.mediaMetadata?.extras?.getString("take") == current.mediaMetadata.extras?.getString("take"))
+                        player.removeMediaItems(currentIndex + 1, player.mediaItemCount)
+                }
+                // Revision resets discard the whole proposed queue; the next coalesced tick
+                // starts again from the exact native anchor rather than mixing page revisions.
             }
         }
     }

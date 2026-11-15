@@ -4,6 +4,7 @@ import android.content.Context
 import java.io.File
 import java.security.MessageDigest
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicLong
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -33,6 +34,10 @@ interface NativeDocumentObserver {
  * Composition and local artifact resolution only. Processor semantics remain behind their C ABI.
  */
 class NativeComposition(val context: Context) {
+    /** Optional per-host diagnostics: action/collection names only, never request or book data. */
+    internal var onConductorAction: ((String) -> Unit)? = null
+    /** Invalidates presentation scheduling only; no accepted state or revision is stored here. */
+    internal val presentationChanges = AtomicLong()
     val home = File(context.filesDir, "library").apply { mkdirs() }
     val store = File(home, "store").apply { mkdirs() }
     val database = File(home, "conductor.sqlite").path
@@ -274,13 +279,12 @@ class NativeComposition(val context: Context) {
     fun terminateImportAttempt(id: String): Boolean = withLibraryLock {
         val active = importAttemptActive(id)
         atomic(File(home, "imports/$id/terminal"), byteArrayOf())
-        val cancelled =
+        val reportedState =
             runCatching {
-                    JSONObject(File(home, "imports/$id/status.json").readText()).optString("state") ==
-                        "cancelled"
+                    JSONObject(File(home, "imports/$id/status.json").readText()).optString("state")
                 }
-                .getOrDefault(false)
-        if (!cancelled) atomic(
+                .getOrDefault("")
+        if (reportedState !in setOf("cancelled", "error")) atomic(
             File(home, "imports/$id/status.json"),
             JSONObject()
                 .put("state", "error")
@@ -329,17 +333,20 @@ class NativeComposition(val context: Context) {
 
     /** Explicit listener acceptance of one source-evidenced proposal; never merges by name. */
     fun acceptCharacterProposal(bookId: String, candidateId: String): String {
-        val book =
-            books(includeArchived = true).firstOrNull { it.getString("id") == bookId }
-                ?: error("This saved book is unavailable.")
+        val book = savedBook(bookId)
         val originalRef = book.getJSONObject("candidates")
-        val original = artifact(originalRef)
         val candidate =
-            ReaderLibrary.objects(original.getJSONArray("candidates")).firstOrNull {
-                it.getString("candidate_id") == candidateId
-            } ?: error("This character proposal is unavailable.")
+            WindowPlanningInputs.candidate(objectFile(originalRef).bufferedReader(), candidateId)
+                ?: error("This character proposal is unavailable.")
         repeat(3) { attempt ->
-            val snapshot = observeForUi(bookId).getJSONObject("snapshot")
+            val snapshot = observeForUi(bookId, boundedBeforeScript = true).getJSONObject("snapshot")
+            fun change(kind: String, payload: JSONObject): JSONObject =
+                if (WindowReader.isWindowView(snapshot)) commandBounded(bookId, kind, payload)
+                else command(bookId, kind, payload)
+            val head = windowHeadOrNull(bookId)
+            if (WindowReader.isWindowView(snapshot) && head != null)
+                windowItems(head, "candidate_bindings").firstOrNull { it.getString("candidate_id") == candidateId }
+                    ?.let { return it.getString("logical_character_id") }
             snapshot
                 .getJSONObject("candidate_bindings")
                 .optString(candidateId)
@@ -349,10 +356,10 @@ class NativeComposition(val context: Context) {
                 }
             val accepted =
                 if (snapshot.optLong("cast_revision") > 0)
-                    putJson(snapshot.getJSONObject("cast_snapshot"))
+                    head?.getJSONObject("cast_snapshot_ref") ?: putJson(snapshot.getJSONObject("cast_snapshot"))
                 else null
             val grants =
-                (closure(originalRef) + (accepted?.let { closure(it) } ?: emptyList()))
+                closure(listOfNotNull(originalRef, accepted))
                     .distinctBy { it.getString("sha256") }
                     .toMutableList()
             val proposal =
@@ -360,7 +367,7 @@ class NativeComposition(val context: Context) {
                         "cast",
                         "cast.reconcile",
                         JSONObject()
-                            .put("mention_sets", original.getJSONArray("mention_sets"))
+                            .put("mention_sets", JSONArray(WindowPlanningInputs.mentionSets(objectFile(originalRef).bufferedReader())))
                             .apply { accepted?.let { put("accepted_cast", it) } },
                         grants,
                         pinnedProfile = baselineProfile("cast", JSONObject()),
@@ -368,26 +375,22 @@ class NativeComposition(val context: Context) {
                     .first { it.getString("schema_id") == "whisperbook.cast_candidates" }
             grants.addAll(closure(proposal))
             val reconciled =
-                ReaderLibrary.objects(artifact(proposal).getJSONArray("candidates")).firstOrNull {
-                    it.getString("candidate_id") == candidateId ||
-                        canonical(it.getJSONArray("evidence")) ==
-                            canonical(candidate.getJSONArray("evidence"))
+                WindowPlanningInputs.firstCandidate(objectFile(proposal).bufferedReader()) {
+                    it.getString("candidate_id") == candidateId || canonical(it.getJSONArray("evidence")) == canonical(candidate.getJSONArray("evidence"))
                 }
                     ?: error(
                         "The character proposal changed. Reopen the passage before accepting it."
                     )
-            command(
-                bookId,
+            change(
                 "accept_artifacts",
                 JSONObject()
                     .put("artifacts", JSONArray().put(proposal))
                     .put("input_artifacts", JSONArray(grants)),
             )
-            val fresh = observeForUi(bookId).getJSONObject("snapshot")
+            val fresh = observeForUi(bookId, boundedBeforeScript = true).getJSONObject("snapshot")
             val logicalId = "character-$candidateId"
             try {
-                command(
-                    bookId,
+                change(
                     "accept_cast",
                     JSONObject()
                         .put("proposal", proposal)
@@ -419,8 +422,7 @@ class NativeComposition(val context: Context) {
                             ?.optString("voice_id")
                     }
                 if (!suggestedVoice.isNullOrEmpty())
-                    command(
-                        bookId,
+                    change(
                         "set_voice",
                         JSONObject()
                             .put("logical_character_id", logicalId)
@@ -435,6 +437,11 @@ class NativeComposition(val context: Context) {
     }
 
     fun artifact(ref: JSONObject): JSONObject = JSONObject(objectFile(ref).readText())
+
+    private val grantDiscovery by lazy { GrantDiscovery(::objectFile) }
+
+    internal fun operationGrants(payload: JSONObject): List<JSONObject> =
+        NativeTiming.measure(context, "grants") { grantDiscovery.discover(ArtifactReferences.scan(payload.toString().reader())) }
 
     fun objectFile(ref: JSONObject): File {
         val sha = ref.getString("sha256")
@@ -451,30 +458,10 @@ class NativeComposition(val context: Context) {
      * store.
      */
     fun closure(root: JSONObject): List<JSONObject> {
-        val result = linkedMapOf<String, JSONObject>()
-        fun visit(value: Any?) {
-            when (value) {
-                is JSONObject ->
-                    if (
-                        value.has("sha256") &&
-                            value.has("byte_length") &&
-                            value.has("media_type") &&
-                            value.has("schema_id")
-                    ) {
-                        val sha = value.getString("sha256")
-                        if (!result.containsKey(sha)) {
-                            val file = objectFile(value)
-                            result[sha] = value
-                            if (value.getString("media_type") == "application/json")
-                                ArtifactReferences.scan(file.bufferedReader()).forEach { visit(it) }
-                        }
-                    } else value.keys().forEach { visit(value.get(it)) }
-                is JSONArray -> for (i in 0 until value.length()) visit(value.get(i))
-            }
-        }
-        visit(root)
-        return result.values.toList()
+        return NativeTiming.measure(context, "closure") { grantDiscovery.discover(ArtifactReferences.scan(root.toString().reader())) }
     }
+
+    internal fun closure(roots: List<JSONObject>): List<JSONObject> = NativeTiming.measure(context, "closure") { grantDiscovery.discover(roots) }
 
     fun put(bytes: ByteArray, schema: String, media: String): JSONObject {
         val sha = digest(bytes)
@@ -491,6 +478,20 @@ class NativeComposition(val context: Context) {
     fun putJson(value: JSONObject): JSONObject =
         put(canonical(value).toByteArray(), value.getString("schema_id"), "application/json")
 
+    /** Freeze one stage before a parallel region; execution performs no grant/catalog discovery. */
+    internal fun preparedInvocation(module: String, operation: String, payload: JSONObject,
+                                    inputs: List<JSONObject>, settings: JSONObject,
+                                    pinnedProfile: JSONObject): () -> List<JSONObject> {
+        val frozenPayload = payload.toString()
+        val frozenInputs = JSONArray(inputs).toString()
+        val frozenSettings = settings.toString()
+        val frozenProfile = pinnedProfile.toString()
+        return {
+            invoke(module, operation, JSONObject(frozenPayload), ReaderLibrary.objects(JSONArray(frozenInputs)),
+                JSONObject(frozenSettings), pinnedProfile = JSONObject(frozenProfile))
+        }
+    }
+
     fun invoke(
         module: String,
         operation: String,
@@ -501,7 +502,9 @@ class NativeComposition(val context: Context) {
         localScope: String? = null,
         pinnedProfile: JSONObject? = null,
         documentObserver: NativeDocumentObserver? = null,
-    ): List<JSONObject> {
+        requiredFeatures: List<String> = emptyList(),
+        onNativeStart: ((Int) -> Unit)? = null,
+    ): List<JSONObject> = NativeTiming.measure(context, "stage", operation = operation) {
         // A companion choice never replaces a selected local neural profile.
         val target =
             if (
@@ -525,7 +528,7 @@ class NativeComposition(val context: Context) {
                     (executionProfile.getJSONArray("model_assets").let { array ->
                         (0 until array.length()).map { array.getJSONObject(it) }
                     }))
-                .distinctBy { it.getString("sha256") }
+                .distinctBy { canonical(it) }
         val invocation =
             JSONObject()
                 .put("execution_id", UUID.randomUUID().toString())
@@ -537,7 +540,7 @@ class NativeComposition(val context: Context) {
                         .put("operation_version", 1)
                         .put("payload", payload)
                         .put("input_artifacts", JSONArray(granted))
-                        .put("required_features", JSONArray())
+                        .put("required_features", JSONArray(requiredFeatures))
                         .put("execution_profile", executionProfile),
                 )
         if (target != null) {
@@ -563,7 +566,7 @@ class NativeComposition(val context: Context) {
                     },
                 )
             val refs = result.getJSONArray("output_refs")
-            return (0 until refs.length()).map { refs.getJSONObject(it) }
+            return@measure (0 until refs.length()).map { refs.getJSONObject(it) }
         }
         val events =
             if (module == "conductor") {
@@ -573,20 +576,24 @@ class NativeComposition(val context: Context) {
                         .put("action", "execute")
                         .put("store_path", store.path)
                         .put("invocation", invocation)
-                NativeBridge.conductorRoundTrip {
-                    val response = JSONObject(NativeBridge.call(module, database, wrapper.toString()))
+                NativeTiming.measure(context, "conductor", action = "execute", operation = operation) { NativeBridge.conductorRoundTrip {
+                    onNativeStart?.invoke(granted.size)
+                    val response = JSONObject(NativeTiming.measure(context, "conductor_native", action = "execute", operation = operation) {
+                        NativeBridge.call(module, database, wrapper.toString())
+                    })
                     check(response.optBoolean("ok")) {
                         response.optJSONObject("error")?.optString("message") ?: "Planning failed"
                     }
                     val array = response.getJSONArray("result")
                     (0 until array.length()).map { array.getJSONObject(it) }
-                }
+                } }
             } else {
-                val response = NativeDeadline.run(this, module) {
+                val response = NativeTiming.measure(context, "stage_native", operation = operation) { NativeDeadline.run(this, module) {
+                        onNativeStart?.invoke(granted.size)
                         if (module == "document" && documentObserver != null)
                             NativeBridge.callDocument(store.path, invocation.toString(), documentObserver)
                         else NativeBridge.call(module, store.path, invocation.toString())
-                    }
+                    } }
                 val parsed = response
                     .lineSequence()
                     .filter { it.isNotBlank() }
@@ -597,9 +604,9 @@ class NativeComposition(val context: Context) {
         events
             .firstOrNull { it.optString("type") == "failed" || it.has("error") }
             ?.let {
-                throw IllegalStateException(
-                    it.optJSONObject("error")?.optString("message") ?: "Preparation failed"
-                )
+                val error = it.optJSONObject("error")
+                throw ProcessorFailure(module, operation, executionProfile.getString("profile_id"),
+                    error?.optString("code") ?: "unknown", error?.optString("message") ?: "Preparation failed")
             }
         val completed =
             events.lastOrNull { it.optString("type") == "completed" }
@@ -619,10 +626,12 @@ class NativeComposition(val context: Context) {
             check(flagged == null) { "audio_quality: ${flagged?.optString("message")}" }
         }
         val refs = completed.getJSONObject("result").getJSONArray("output_refs")
-        return (0 until refs.length()).map { refs.getJSONObject(it) }
+        (0 until refs.length()).map { refs.getJSONObject(it) }
     }
 
     fun command(bookId: String, kind: String, payload: JSONObject = JSONObject()): JSONObject {
+        if (kind != "open_book" && windowHeadOrNull(bookId)?.optString("script_mode") == "windowed")
+            return commandBounded(bookId, kind, payload)
         when (kind) {
             "set_chapter_selection" -> requireFeature("conductor.chapter_selection.v1")
             "undo_correction" -> requireFeature("conductor.undo_correction.v1")
@@ -658,6 +667,13 @@ class NativeComposition(val context: Context) {
         error("The library changed while this action was being applied. Try again.")
     }
 
+    /** UI-only bounded acknowledgement; worker/public command receipt behavior is unchanged. */
+    internal fun commandForUi(bookId: String, kind: String, payload: JSONObject = JSONObject()): JSONObject {
+        val head = windowHeadOrNull(bookId)
+        return if (head != null && (head.optString("script_mode") == "windowed" || head.getJSONObject("counts").getLong("utterances") == 0L))
+            commandBounded(bookId, kind, payload) else command(bookId, kind, payload)
+    }
+
     fun work(bookId: String): JSONObject =
         conductor(JSONObject().put("action", "work").put("book_id", bookId))
 
@@ -671,19 +687,116 @@ class NativeComposition(val context: Context) {
                 if (version == 2) requireFeature("conductor.snapshot.v2")
             }
 
-    fun observeForUi(bookId: String, cursor: Long = 0): JSONObject =
-        conductor(JSONObject().put("action", "observe").put("book_id", bookId).put("cursor", cursor), readingView = true)
+    fun observeForUi(bookId: String, cursor: Long = 0, windowCursor: JSONObject? = null,
+                     windowCollection: String = "utterances", chapterCursor: JSONObject? = null,
+                     auxiliaryCursor: JSONObject? = null, auxiliaryCollection: String? = null,
+                     knownHead: JSONObject? = null, boundedBeforeScript: Boolean = false): JSONObject {
+        knownHead?.let { require(it.optString("view_type") == "conductor.book_head" && it.optInt("schema_version") == 3 && it.getString("book_id") == bookId) }
+        val head = knownHead ?: windowHeadOrNull(bookId)
+        if (head != null && (head.optString("script_mode") == "windowed" || (boundedBeforeScript && head.getJSONObject("counts").getLong("utterances") == 0L)))
+            return JSONObject().put("snapshot", WindowReader(this).read(head, windowCursor, windowCollection, chapterCursor, auxiliaryCursor, auxiliaryCollection))
+        // UI callers consume the snapshot, not the accumulated event history. Keep the public
+        // observe() path unchanged; a command racing this head can still return its newer events.
+        val eventCursor = maxOf(cursor, head?.getLong("event_cursor") ?: cursor)
+        return conductor(JSONObject().put("action", "observe").put("book_id", bookId).put("cursor", eventCursor), readingView = true)
             .also {
                 val version = it.getJSONObject("snapshot").optInt("schema_version", 1)
                 check(version in 1..2) { "This library snapshot requires a newer app." }
                 if (version == 2) requireFeature("conductor.snapshot.v2")
             }
+    }
+
+    internal fun windowHeadOrNull(bookId: String): JSONObject? =
+        if (supportsFeature(WindowReader.FEATURE)) windowHead(bookId) else null
+
+    internal fun windowHead(bookId: String): JSONObject {
+        requireFeature(WindowReader.FEATURE)
+        return conductor(JSONObject().put("action", "head").put("book_id", bookId)
+            .put("snapshot_versions", JSONArray().put(3)).put("max_bytes", WindowReader.MAX_BYTES), bounded = true)
+            .also {
+                check(it.optString("view_type") == "conductor.book_head" && it.optInt("schema_version") == 3)
+                check(it.has("planning_locator")) { "This bounded reader requires an updated library." }
+            }
+    }
+
+    internal fun windowPage(head: JSONObject, collection: String, chapter: String? = null,
+                            offset: Long = 0, maxItems: Int = 64, anchorLogicalId: String? = null): JSONObject =
+        windowPageAt(head.getString("book_id"), head.getLong("revision"), collection, chapter, offset, maxItems, anchorLogicalId)
+
+    /** Revision can also come from an authoritative reset response; no synthetic head is needed. */
+    internal fun windowPageAt(bookId: String, revision: Long, collection: String, chapter: String? = null,
+                              offset: Long = 0, maxItems: Int = 64, anchorLogicalId: String? = null): JSONObject {
+        if (anchorLogicalId != null) {
+            require(collection == "utterances" && offset == 0L)
+            requireFeature(WindowReader.ANCHOR_FEATURE)
+        }
+        return conductor(JSONObject().put("action", "page").put("book_id", bookId)
+            .put("revision", revision).put("collection", collection)
+            .put("max_items", maxItems).put("max_bytes", WindowReader.MAX_BYTES).apply {
+                chapter?.let { put("chapter_id", it) }
+                anchorLogicalId?.let { put("anchor_logical_utterance_id", it) }
+                if (offset != 0L) put("cursor", JSONObject().put("book_id", bookId)
+                    .put("revision", revision).put("collection", collection)
+                    .put("chapter_id", chapter ?: JSONObject.NULL).put("offset", offset))
+            }, bounded = true).also {
+                check(it.optString("view_type") == "conductor.book_page")
+                check(it.getString("book_id") == bookId && it.getString("collection") == collection)
+                check(it.getJSONArray("items").length() <= 64)
+            }
+    }
+
+    internal fun observeForPlayback(bookId: String, currentId: String): JSONObject {
+        val head = windowHeadOrNull(bookId)
+        if (head?.optString("script_mode") != "windowed") return observeForUi(bookId)
+        return JSONObject().put("snapshot", WindowReader(this).read(head, anchorLogicalId = currentId))
+    }
+
+    /** Lazy traversal retains one wire-bounded page; callers must discard work on revision reset. */
+    internal fun windowItems(head: JSONObject, collection: String, chapter: String? = null): Sequence<JSONObject> = sequence {
+        var offset = 0L
+        do {
+            val page = windowPage(head, collection, chapter, offset)
+            if (page.optBoolean("reset_required") || page.getLong("revision") != head.getLong("revision"))
+                throw WindowReader.RevisionChanged()
+            for (row in ReaderLibrary.objects(page.getJSONArray("items"))) yield(row)
+            val more = page.getBoolean("has_more")
+            if (!more) break
+            val next = page.getJSONObject("next_cursor").getLong("offset")
+            check(next > offset) { "The library did not advance its page cursor." }
+            offset = next
+        } while (true)
+    }
+
+    internal fun commandBounded(bookId: String, kind: String, payload: JSONObject = JSONObject()): JSONObject {
+        repeat(3) { attempt ->
+            val command = JSONObject().put("command_id", UUID.randomUUID().toString())
+                .put("book_id", bookId).put("expected_revision", windowHead(bookId).getLong("revision"))
+                .put("type", kind).put("payload", payload)
+            val receipt = sendBoundedCommand(command)
+            if (receipt.optBoolean("accepted")) return receipt
+            val rejection = receipt.optJSONObject("error")
+            if (rejection?.optString("code") != "revision_conflict" || attempt == 2)
+                error(rejection?.optString("message") ?: "The library rejected this change.")
+        }
+        error("The library changed while this action was being applied. Try again.")
+    }
+
+    private fun sendBoundedCommand(command: JSONObject): JSONObject = conductor(
+        JSONObject().put("action", "command_bounded").put("command", command)
+            .put("max_bytes", WindowReader.MAX_BYTES), bounded = true)
 
     private var conductorFeatures: Set<String>? = null
+    private var conductorDescription: JSONObject? = null
 
-    private fun requireFeature(feature: String) {
+    private fun conductorCapabilities(): JSONObject = conductorDescription ?: conductor(JSONObject().put("action", "describe"))
+        .also { conductorDescription = it }
+
+    internal fun supportsConductorOperationFeature(operation: String, feature: String, profile: JSONObject): Boolean =
+        operationSupportsFeature(conductorCapabilities(), operation, feature, profile)
+
+    internal fun supportsFeature(feature: String): Boolean {
         if (conductorFeatures == null) {
-            val capabilities = conductor(JSONObject().put("action", "describe"))
+            val capabilities = conductorCapabilities()
             val operations = capabilities.getJSONArray("operations")
             conductorFeatures =
                 (0 until operations.length())
@@ -694,14 +807,24 @@ class NativeComposition(val context: Context) {
                     }
                     .toSet()
         }
-        check(feature in conductorFeatures.orEmpty()) {
+        return feature in conductorFeatures.orEmpty()
+    }
+
+    private fun requireFeature(feature: String) {
+        check(supportsFeature(feature)) {
             "The installed library does not support this action. Update the app."
         }
     }
 
-    private fun conductor(request: JSONObject, readingView: Boolean = false): JSONObject = NativeBridge.conductorRoundTrip {
+    private fun conductor(request: JSONObject, readingView: Boolean = false, bounded: Boolean = false): JSONObject = NativeTiming.measure(context, "conductor",
+        action = request.optString("action"), collection = request.optString("collection")) { NativeBridge.conductorRoundTrip {
         request.put("schema_version", 1).put("store_path", store.path)
-        val response = NativeBridge.call("conductor", database, request.toString())
+        if (request.optString("action") in setOf("command", "command_bounded")) presentationChanges.incrementAndGet()
+        onConductorAction?.invoke(request.getString("action") + if (request.optString("action") == "page") ":${request.getString("collection")}" else "")
+        val response = NativeTiming.measure(context, "conductor_native", action = request.optString("action"), collection = request.optString("collection")) {
+            NativeBridge.call("conductor", database, request.toString())
+        }
+        if (bounded) WindowReader.requireWireBound(response)
         val result =
             if (request.optString("action") == "observe" && readingView) {
                 val ref = ReadingViews.referenceObject(response.reader(), listOf("result", "snapshot", "reading_book"))
@@ -712,7 +835,7 @@ class NativeComposition(val context: Context) {
             result.optJSONObject("error")?.optString("message") ?: "Library unavailable"
         }
         result.getJSONObject("result")
-    }
+    } }
 
     fun profile(module: String, settings: JSONObject): JSONObject =
         if (module in listOf("voice", "cast") && ModelPacks(context).selected(module))
@@ -955,6 +1078,14 @@ class NativeComposition(val context: Context) {
     fun pendingChapter(book: JSONObject, snapshot: JSONObject): String? {
         val pending = book.optJSONArray("pending_chapters") ?: return null
         val ids = (0 until pending.length()).map { pending.getString(it) }.toSet()
+        if (WindowReader.isWindowView(snapshot)) {
+            val head = snapshot.getJSONObject("window_head")
+            val selected = windowItems(head, "chapters").filter { it.getBoolean("selected") }.map { it.getString("chapter_id") }.toSet()
+            val order = ReaderLibrary.objects(book.getJSONObject("reading").getJSONArray("chapters")).map { it.getString("chapter_id") }
+            val current = (head.optJSONObject("planning_locator") ?: head.optJSONObject("playback_locator"))?.optString("chapter_id")
+            val at = current?.let { order.indexOf(it).coerceAtLeast(0) } ?: 0
+            return ChapterOrder.nextPending(order.drop(at) + order.take(at), ids, selected, book.optString("requested_chapter_id"))
+        }
         val selection = snapshot.optJSONArray("chapter_selection")
         val selected =
             if (selection == null) null
@@ -976,6 +1107,13 @@ class NativeComposition(val context: Context) {
     }
 
     fun prioritizeChapter(bookId: String, chapterId: String) {
+        presentationChanges.incrementAndGet()
+        val head = windowHeadOrNull(bookId)
+        if (head != null && (head.optString("script_mode") == "windowed" || head.getJSONObject("counts").getLong("utterances") == 0L)) {
+            setWindowChapterIncluded(bookId, chapterId, true)
+            requestChapterMetadata(bookId, chapterId)
+            return
+        }
         val snapshot = observeForUi(bookId).getJSONObject("snapshot")
         val chapters =
             ReaderLibrary.objects(snapshot.getJSONObject("reading").getJSONArray("chapters")).map {
@@ -998,7 +1136,10 @@ class NativeComposition(val context: Context) {
                         ),
                     ),
             )
-        withLibraryLock {
+        requestChapterMetadata(bookId, chapterId)
+    }
+
+    private fun requestChapterMetadata(bookId: String, chapterId: String) = withLibraryLock {
             check(currentBookId() == bookId) { "A different book is open." }
             val previous = JSONObject(File(booksHome, "$bookId.json").readText())
             val fresh =
@@ -1011,7 +1152,42 @@ class NativeComposition(val context: Context) {
                 )
             atomic(File(booksHome, "$bookId.json"), fresh.toString().toByteArray())
             atomic(bookFile, fresh.toString().toByteArray())
+    }
+
+    internal fun setWindowChapterIncluded(bookId: String, chapterId: String, included: Boolean) {
+        repeat(3) { attempt ->
+        try {
+        val head = windowHead(bookId)
+        var found = false
+        var changed = false
+        val selected = windowItems(head, "chapters").filter { row ->
+            if (row.getString("chapter_id") == chapterId) {
+                found = true
+                changed = row.getBoolean("selected") != included
+                included
+            } else row.getBoolean("selected")
+        }.map { it.getString("chapter_id") }.toList()
+        require(found) { "This chapter is unavailable." }
+        if (!changed) return
+        val receipt = sendBoundedCommand(JSONObject().put("command_id", UUID.randomUUID().toString()).put("book_id", bookId)
+            .put("expected_revision", head.getLong("revision")).put("type", "set_chapter_selection")
+            .put("payload", JSONObject().put("chapter_ids", JSONArray(selected))))
+        if (receipt.optBoolean("accepted")) return
+        val rejection = receipt.optJSONObject("error")
+        if (rejection?.optString("code") != "revision_conflict" || attempt == 2)
+            error(rejection?.optString("message") ?: "The library rejected this chapter selection.")
+        } catch (changed: WindowReader.RevisionChanged) { if (attempt == 2) throw changed }
         }
+    }
+
+    internal fun windowCorrection(bookId: String, correctionId: String): JSONObject? {
+        repeat(3) {
+            val head = windowHead(bookId)
+            try {
+                return windowItems(head, "corrections").firstOrNull { it.getJSONObject("correction").getString("correction_id") == correctionId }
+            } catch (_: WindowReader.RevisionChanged) { }
+        }
+        throw WindowReader.RevisionChanged()
     }
 
     /** Exact command journaling closes the Conductor-commit/metadata-clear crash window. */
@@ -1026,6 +1202,7 @@ class NativeComposition(val context: Context) {
         var pending = metadataRecord(JSONObject(saved.readText()))
         if (BookMetadata.consume(pending, chapterId, token) == null) return@withLibraryLock false
         repeat(3) { attempt ->
+            val boundedHead = windowHeadOrNull(bookId)
             val proposed =
                 if (pending["requested_chapter_command"] is Map<*, *>) emptyMap()
                 else
@@ -1033,7 +1210,7 @@ class NativeComposition(val context: Context) {
                         "command_id" to UUID.randomUUID().toString(),
                         "book_id" to bookId,
                         "expected_revision" to
-                            observeForUi(bookId).getJSONObject("snapshot").getLong("revision"),
+                            (boundedHead?.getLong("revision") ?: observeForUi(bookId).getJSONObject("snapshot").getLong("revision")),
                         "type" to "set_listening_position",
                         "payload" to
                             mapOf("logical_utterance_id" to logicalUtteranceId, "sample_frame" to 0),
@@ -1043,7 +1220,8 @@ class NativeComposition(val context: Context) {
                     ?: return@withLibraryLock false
             writeOwnedMetadata(bookId, JSONObject(pending))
             val envelope = JSONObject(pending).getJSONObject("requested_chapter_command")
-            val receipt = conductor(JSONObject().put("action", "command").put("command", envelope))
+            val receipt = if (windowHeadOrNull(bookId)?.optString("script_mode") == "windowed") sendBoundedCommand(envelope)
+                else conductor(JSONObject().put("action", "command").put("command", envelope))
             if (receipt.optBoolean("accepted")) {
                 val consumed =
                     BookMetadata.consume(pending, chapterId, token) ?: return@withLibraryLock false
@@ -1174,6 +1352,23 @@ class NativeComposition(val context: Context) {
     companion object {
         private val libraryLock = Any()
         const val STORAGE_RESERVE = 128L * 1024 * 1024
+
+        /** An optional processor feature is scoped to an exact operation and selected profile. */
+        internal fun operationSupportsFeature(capabilities: JSONObject, operation: String, feature: String, profile: JSONObject): Boolean {
+            val descriptor = ReaderLibrary.objects(capabilities.optJSONArray("operations")).firstOrNull {
+                it.optString("operation_id") == operation && it.optJSONArray("operation_versions")?.let { versions ->
+                    (0 until versions.length()).any { index -> versions.optInt(index) == 1 }
+                } == true
+            } ?: return false
+            fun hasFeature(value: JSONObject) = value.optJSONArray("features")?.let { features ->
+                (0 until features.length()).any { features.getString(it) == feature }
+            } == true
+            return hasFeature(descriptor) && ReaderLibrary.objects(descriptor.optJSONArray("profiles")).any {
+                it.optString("profile_id") == profile.getString("profile_id") &&
+                    it.optString("adapter_id") == profile.getString("adapter_id") &&
+                    it.optString("adapter_version") == profile.getString("adapter_version") && hasFeature(it)
+            }
+        }
 
         fun digest(file: File): String {
             val hash = MessageDigest.getInstance("SHA-256")

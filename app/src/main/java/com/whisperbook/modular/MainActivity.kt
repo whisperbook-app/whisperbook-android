@@ -196,7 +196,8 @@ class MainActivity : ComponentActivity() {
         runCatching {
                 val current = book ?: composition.current() ?: return JSONArray()
                 val snapshot =
-                    observed ?: composition.observeForUi(current.getString("id")).getJSONObject("snapshot")
+                    observed ?: composition.observeForUi(current.getString("id"), boundedBeforeScript = true).getJSONObject("snapshot")
+                if (snapshot.optBoolean("window_refreshing")) return JSONArray()
                 ReaderLibrary.playlist(current.getString("id"), snapshot, requestedId).also {
                     entries ->
                     ReaderLibrary.objects(entries).forEach {
@@ -216,7 +217,10 @@ class MainActivity : ComponentActivity() {
             message = failure.message ?: "Could not save the new listening request."
             return
         }
-        val snapshot = composition.observeForUi(currentBook.getString("id")).getJSONObject("snapshot")
+        val snapshot = try {
+            composition.windowHeadOrNull(currentBook.getString("id"))
+                ?: composition.observeForUi(currentBook.getString("id"), boundedBeforeScript = true).getJSONObject("snapshot")
+        } catch (failure: Exception) { message = failure.message; return }
         val (selected, positionMs) = ReaderLibrary.playbackStart(playlist, snapshot, index)
         val queueToken = UUID.randomUUID().toString()
         val items =
@@ -401,6 +405,10 @@ class MainActivity : ComponentActivity() {
         var showArchived by remember { mutableStateOf(false) }
         var storageBytes by remember { mutableLongStateOf(0) }
         var contents by remember { mutableStateOf(false) }
+        var windowCursor by remember(book?.optString("id")) { mutableStateOf<JSONObject?>(null) }
+        var windowCollection by remember(book?.optString("id")) { mutableStateOf("utterances") }
+        var chapterCursor by remember(book?.optString("id")) { mutableStateOf<JSONObject?>(null) }
+        var auxiliaryCursor by remember(book?.optString("id")) { mutableStateOf<JSONObject?>(null) }
         var correctionHistory by remember { mutableStateOf(false) }
         var editPassage by remember { mutableStateOf<JSONObject?>(null) }
         var editedText by remember { mutableStateOf("") }
@@ -415,6 +423,7 @@ class MainActivity : ComponentActivity() {
         }
         LaunchedEffect(book?.optString("id")) {
             var metadataStamp = composition.bookFile.lastModified()
+            val readerPolling = UiReaderPolling(composition)
             while (true) {
                 withContext(Dispatchers.IO) {
                     documentImport = composition.latestDocumentImport() ?: JSONObject()
@@ -447,17 +456,32 @@ class MainActivity : ComponentActivity() {
                     val observed =
                         runCatching {
                                 book?.getString("id")?.let {
-                                    composition.observeForUi(it).getJSONObject("snapshot")
+                                    readerPolling.read(it, snapshot, windowCursor = windowCursor, windowCollection = windowCollection,
+                                        chapterCursor = chapterCursor, auxiliaryCursor = auxiliaryCursor,
+                                        auxiliaryCollection = if (voiceMenu || selectedPassage != null) "characters" else if (correctionHistory) "corrections" else null,
+                                        preparation = status, sounding = playing, readingRef = book?.optJSONObject("reading_ref"))
                                 } ?: JSONObject()
                             }
-                            .getOrDefault(JSONObject())
+                            .onFailure {
+                                if (it !is WindowReader.RevisionChanged) {
+                                    message = it.message ?: "This part could not be opened. Try again."
+                                    if (windowCollection == "reading_blocks") { windowCollection = "utterances"; windowCursor = null }
+                                }
+                            }
+                            .getOrElse { failure ->
+                                if (failure is WindowReader.RevisionChanged && WindowReader.isWindowView(snapshot) &&
+                                    snapshot.getJSONObject("window_head").getString("book_id") == book?.optString("id"))
+                                    JSONObject().apply { snapshot.keys().forEach { put(it, snapshot.get(it)) } }.put("window_refreshing", true)
+                                else JSONObject()
+                            }
                     playlist = loadPlaylist(observed = observed)
                     snapshot = observed
+                    if (observed.optBoolean("window_characters_reset")) auxiliaryCursor = null
                     val updatedStamp = composition.bookFile.lastModified()
                     if (updatedStamp != metadataStamp) {
                         metadataStamp = updatedStamp
                         composition.current()
-                            ?.takeIf { it.optString("id") == book?.optString("id") && it.has("script") }
+                            ?.takeIf { it.optString("id") == book?.optString("id") }
                             ?.let { book = it }
                     }
                 }
@@ -472,7 +496,8 @@ class MainActivity : ComponentActivity() {
             (0 until acceptedUtterances.length()).any {
                 acceptedUtterances.getJSONObject(it).getString("logical_utterance_id") == currentId
             } && (controller?.mediaItemCount ?: 0) > 0
-        val passages = remember(currentBook?.optJSONObject("reading_ref")?.optString("sha256"), snapshot.optLong("revision")) {
+        val passages = remember(currentBook?.optJSONObject("reading_ref")?.optString("sha256"), snapshot.optLong("revision"),
+            snapshot.optString("window_collection"), snapshot.optLong("window_offset"), snapshot.optLong("window_text_offset")) {
             if (currentBook == null) JSONArray()
             else ReaderLibrary.readingPassages(currentBook, snapshot)
         }
@@ -575,10 +600,10 @@ class MainActivity : ComponentActivity() {
                                         else if (playlist.length() > 0) play(playlist)
                                         else prepare()
                                     },
-                                    enabled =
+                                    enabled = playing || (!snapshot.optBoolean("window_refreshing") && (
                                         status.optString("state") != "preparing" ||
                                             playlist.length() > 0 ||
-                                            hasCurrentPlayback,
+                                            hasCurrentPlayback)),
                                     modifier = Modifier.size(56.dp),
                                     shape = RoundedCornerShape(18.dp),
                                 ) {
@@ -797,6 +822,16 @@ class MainActivity : ComponentActivity() {
                             }
                         Spacer(Modifier.height(24.dp))
                         HorizontalDivider(color = Hairline)
+                        if (WindowReader.isWindowView(snapshot)) {
+                            Spacer(Modifier.height(12.dp))
+                            Text("Long books open one part at a time. Ready audio stays saved as preparation continues.", fontSize = 13.sp, color = Muted)
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                TextButton(onClick = { windowCollection = "utterances"; windowCursor = null }) { Text("Current narration") }
+                                TextButton(onClick = { windowCollection = "reading_blocks"; windowCursor = null }) { Text("Reading text") }
+                                val next = snapshot.optJSONObject(if (windowCollection == "reading_blocks") "window_text_next_cursor" else "window_next_cursor")
+                                if (next != null) TextButton(onClick = { windowCursor = next }) { Text("Next part") }
+                            }
+                        }
                     }
                     if (documentImport.optString("state") in setOf("queued", "preparing", "error", "cancelled"))
                         item { DocumentImportProgress(documentImport) }
@@ -832,7 +867,7 @@ class MainActivity : ComponentActivity() {
                         val text = passage.getString("text")
                         val logicalId = passage.optString("logical_utterance_id")
                         val ready =
-                            passage.optJSONObject("adopted_take") != null &&
+                            !snapshot.optBoolean("window_refreshing") && passage.optJSONObject("adopted_take") != null &&
                                 passage.optBoolean("included", true)
                         val active = logicalId.isNotEmpty() && logicalId == currentId
                         if (passage.optBoolean("analysis_pending"))
@@ -863,7 +898,7 @@ class MainActivity : ComponentActivity() {
                                         onClick = {
                                             if (passage.optBoolean("analysis_pending"))
                                                 requestChapter(passage.getString("chapter_id"))
-                                            else if (ready) play(loadPlaylist(logicalId), 0)
+                                            else if (ready) play(loadPlaylist(logicalId, observed = snapshot), 0)
                                             else if (logicalId.isEmpty())
                                                 message =
                                                     "This preserved text has no narration span in this book’s pinned analysis. It remains readable here."
@@ -982,10 +1017,14 @@ class MainActivity : ComponentActivity() {
                                         activityScope.launch {
                                             runCatching {
                                                     withContext(Dispatchers.IO) {
+                                                        if (WindowReader.isWindowView(snapshot)) {
+                                                            composition.setWindowChapterIncluded(currentBook.getString("id"), id, enabled)
+                                                            return@withContext
+                                                        }
                                                         val fresh =
                                                             composition
                                                                 .observeForUi(
-                                                                    currentBook.getString("id")
+                                                                    currentBook.getString("id"), boundedBeforeScript = true
                                                                 )
                                                                 .getJSONObject("snapshot")
                                                         val prior =
@@ -1004,7 +1043,7 @@ class MainActivity : ComponentActivity() {
                                                                                     ) == it
                                                                                 }
                                                                 }
-                                                        composition.command(
+                                                        composition.commandForUi(
                                                             currentBook.getString("id"),
                                                             "set_chapter_selection",
                                                             JSONObject()
@@ -1031,6 +1070,14 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                         }
+                        if (WindowReader.isWindowView(snapshot)) {
+                            Row {
+                                TextButton(onClick = { chapterCursor = null }) { Text("First chapters") }
+                                snapshot.optJSONObject("window_chapters_next_cursor")?.let { next ->
+                                    TextButton(onClick = { chapterCursor = next }) { Text("More chapters") }
+                                }
+                            }
+                        }
                         HorizontalDivider(color = Hairline)
                         TextButton(
                             onClick = {
@@ -1048,7 +1095,7 @@ class MainActivity : ComponentActivity() {
                         )
                         val originalBlocks =
                             ReaderLibrary.objects(
-                                currentBook.getJSONObject("reading").optJSONArray("blocks")
+                                (snapshot.optJSONObject("reading") ?: currentBook.getJSONObject("reading")).optJSONArray("blocks")
                             )
                         originalBlocks
                             .filter {
@@ -1081,6 +1128,12 @@ class MainActivity : ComponentActivity() {
                     ) {
                         val records =
                             ReaderLibrary.objects(snapshot.optJSONArray("corrections")).asReversed()
+                        if (WindowReader.isWindowView(snapshot)) Row {
+                            TextButton(onClick = { auxiliaryCursor = null }) { Text("First corrections") }
+                            snapshot.optJSONObject("window_corrections_next_cursor")?.let { next ->
+                                TextButton(onClick = { auxiliaryCursor = next }) { Text("More corrections") }
+                            }
+                        }
                         if (records.isEmpty())
                             Text("No corrections yet. Touch and hold a passage to edit it.")
                         records.forEach { record ->
@@ -1107,7 +1160,7 @@ class MainActivity : ComponentActivity() {
                                         activityScope.launch {
                                             runCatching {
                                                     withContext(Dispatchers.IO) {
-                                                        composition.command(
+                                                        composition.commandForUi(
                                                             currentBook.getString("id"),
                                                             "undo_correction",
                                                             JSONObject()
@@ -1269,6 +1322,12 @@ class MainActivity : ComponentActivity() {
                             showAllCharacters,
                             selectedPassage?.optString("logical_utterance_id"),
                         )
+                    if (WindowReader.isWindowView(snapshot)) Row {
+                        TextButton(onClick = { auxiliaryCursor = null }) { Text("First characters") }
+                        snapshot.optJSONObject("window_characters_next_cursor")?.let { next ->
+                            TextButton(onClick = { auxiliaryCursor = next }) { Text("More characters") }
+                        }
+                    }
                     if (selectedPassage == null) {
                         Text("Choose a character, then a voice", fontSize = 14.sp, color = Muted)
                         FlowRow(
@@ -1303,7 +1362,7 @@ class MainActivity : ComponentActivity() {
                     }
                     if (!showAllCharacters)
                         TextButton(onClick = { revealCharacters = true }) {
-                            Text("Show all proposed characters…")
+                            Text(if (WindowReader.isWindowView(snapshot)) "Show characters in this part…" else "Show all proposed characters…")
                         }
                     selectedPassage?.let { passage ->
                         Row(
@@ -1443,7 +1502,7 @@ class MainActivity : ComponentActivity() {
                                                 activityScope.launch {
                                                     runCatching {
                                                             withContext(Dispatchers.IO) {
-                                                                composition.command(
+                                                                composition.commandForUi(
                                                                     currentBook!!.getString("id"),
                                                                     "set_voice",
                                                                     JSONObject()
@@ -1621,14 +1680,16 @@ class MainActivity : ComponentActivity() {
         afterSuccess: () -> Unit = {},
     ) {
         activityScope.launch {
+            val correctionId = UUID.randomUUID().toString()
             runCatching {
                     withContext(Dispatchers.IO) {
                         val observation =
                             composition
-                                .observeForUi(book.getString("id"))
+                                .observeForUi(book.getString("id"), boundedBeforeScript = true)
                                 .getJSONObject("snapshot")
                                 .getJSONArray("utterances")
-                        val logical =
+                        val logical = if (passage.has("logical_utterance_id") &&
+                            composition.windowHeadOrNull(book.getString("id"))?.optString("script_mode") == "windowed") passage else
                             (0 until observation.length())
                                 .map { observation.getJSONObject(it) }
                                 .firstOrNull {
@@ -1636,10 +1697,10 @@ class MainActivity : ComponentActivity() {
                                         passage.optString("utterance_id")
                                 } ?: error("Prepare narration before editing this passage.")
                         val snapshot =
-                            composition.observeForUi(book.getString("id")).getJSONObject("snapshot")
+                            composition.observeForUi(book.getString("id"), boundedBeforeScript = true).getJSONObject("snapshot")
                         val correction =
                             JSONObject()
-                                .put("correction_id", UUID.randomUUID().toString())
+                                .put("correction_id", correctionId)
                                 .put("logical_target_id", logical.getString("logical_utterance_id"))
                                 .put("kind", kind)
                                 .put("value", value)
@@ -1648,23 +1709,28 @@ class MainActivity : ComponentActivity() {
                                     "anchor",
                                     ReaderLibrary.anchor(composition, book, snapshot, logical),
                                 )
-                        composition.command(
+                        composition.commandForUi(
                             book.getString("id"),
                             "correct",
                             JSONObject().put("correction", correction),
-                        )
+                        ).also { receipt ->
+                            if (receipt.optString("view_type") == "conductor.receipt_ref")
+                                receipt.put("android_correction_record", composition.windowCorrection(book.getString("id"), correctionId))
+                        }
                     }
                 }
                 .onSuccess { receipt ->
                     refreshAfterChange(book.getString("id"))
-                    val result = receipt.getJSONObject("result")
+                    val bounded = receipt.optString("view_type") == "conductor.receipt_ref"
+                    val result = if (bounded) receipt.optJSONObject("android_correction_record") ?: JSONObject() else receipt.getJSONObject("result")
                     val placement =
                         result.optJSONObject("placement")?.optString("status", "unplaced")
                             ?: "unplaced"
                     val affected = result.optJSONArray("affected_utterance_ids")?.length() ?: 0
-                    if (placement != "attached" || affected == 0)
+                    if (placement != "attached" || (!bounded && affected == 0))
                         message =
-                            "Correction saved for review: $placement, $affected passages affected. Open Contents → Corrections to review or undo."
+                            if (bounded) "Correction saved for review: $placement. Open Contents → Corrections to review or undo."
+                            else "Correction saved for review: $placement, $affected passages affected. Open Contents → Corrections to review or undo."
                     else {
                         message = "Correction saved. You can undo it in Contents → Corrections."
                         afterSuccess()

@@ -8,6 +8,21 @@ class PlaybackCheckpointTrackerTest {
     private data class Heard(val id: String, val start: Long, val end: Long)
 
     @Test
+    fun pruningConsumedQueueKeepsExactTailAndResumedSeekGap() {
+        val heard = mutableListOf<Heard>()
+        val tracker = PlaybackCheckpointTracker { id, start, end -> heard.add(Heard(id, start, end)) }
+        tracker.start("first", 0, true)
+        tracker.automaticTransition("first", 200, "second", 40, true)
+        tracker.retain(setOf("second"))
+        tracker.progress("second", 100, true)
+        // Revisiting a removed item begins at the requested clock, with no credit for its gap.
+        tracker.start("first", 500, true)
+        tracker.progress("first", 550, true)
+        assertEquals(listOf(Heard("first", 0, 200), Heard("second", 0, 40),
+            Heard("second", 40, 100), Heard("first", 500, 550)), heard)
+    }
+
+    @Test
     fun explicitForwardSeekRetainsItsUnheardGap() {
         val heard = mutableListOf<Heard>()
         val tracker = PlaybackCheckpointTracker { id, start, end ->

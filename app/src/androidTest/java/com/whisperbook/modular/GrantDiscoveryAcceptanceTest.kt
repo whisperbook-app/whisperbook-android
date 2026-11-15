@@ -1,0 +1,358 @@
+package com.whisperbook.modular
+
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import java.io.File
+import java.io.Reader
+import java.security.MessageDigest
+import java.util.UUID
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/** Immutable authored JSON files only: these tests do not load any native module or book state. */
+@RunWith(AndroidJUnit4::class)
+class GrantDiscoveryAcceptanceTest {
+    private val directory =
+        File(
+                ApplicationProvider.getApplicationContext<Context>().cacheDir,
+                "grant-discovery-${UUID.randomUUID()}",
+            )
+            .apply { check(mkdirs()) }
+
+    @After
+    fun removeAuthoredFiles() {
+        check(directory.deleteRecursively())
+    }
+
+    @Test
+    fun multiRootDiamondResolvesEveryFullReferenceOnceAndPreservesLegacyDfsOrder() {
+        val fixture = Fixture(directory)
+        val d = fixture.node("d")
+        val b = fixture.node("b", d)
+        val c = fixture.node("c", d)
+        val a = fixture.node("a", b, c)
+        val roots = listOf(a, b, c, d)
+        val discovery = GrantDiscovery(fixture::resolve)
+        val actual = discovery.discover(roots)
+        assertEquals(listOf(a, b, d, c).map(::key), actual.map(::key))
+        assertEquals(legacyClosure(fixture, roots).map(::key), actual.map(::key))
+        assertEquals(4, fixture.resolutions.size)
+        assertTrue(fixture.resolutions.values.all { it == 1 })
+        fixture.resolutions.clear()
+        assertEquals(actual.map(::key), discovery.discover(roots).map(::key))
+        assertEquals(
+            "A warm adjacency cache still verifies every reached file",
+            4,
+            fixture.resolutions.size,
+        )
+        assertTrue(fixture.resolutions.values.all { it == 1 })
+    }
+
+    @Test
+    fun fullTupleAliasesRemainDistinctAndAnInvalidSameShaLengthIsNotDropped() {
+        val fixture = Fixture(directory)
+        val root = fixture.node("root")
+        val schemaAlias = JSONObject(root.toString()).put("schema_id", "whisperbook.another_schema")
+        val versionAlias = JSONObject(root.toString()).put("schema_version", 2)
+        val mediaAlias = JSONObject(root.toString()).put("media_type", "application/octet-stream")
+        val discovery = GrantDiscovery(fixture::resolve)
+        val aliases = listOf(root, schemaAlias, versionAlias, mediaAlias)
+        assertEquals(aliases.map(::key), discovery.discover(aliases).map(::key))
+        assertEquals(4, fixture.resolutions.size)
+        assertTrue(fixture.resolutions.values.all { it == 1 })
+        fixture.resolutions.clear()
+        val wrongLength =
+            JSONObject(root.toString()).put("byte_length", root.getLong("byte_length") + 1)
+        assertTrue(runCatching { discovery.discover(listOf(root, wrongLength)) }.isFailure)
+        assertEquals(1, fixture.resolutions[key(root)])
+        assertEquals(
+            "The mismatched full reference must reach verification",
+            1,
+            fixture.resolutions[key(wrongLength)],
+        )
+        assertEquals(0 to 0, discovery.cacheUsage())
+    }
+
+    @Test
+    fun cachedChildrenAreReverifiedOnEveryCallAndTamperingClearsAdjacency() {
+        val fixture = Fixture(directory)
+        val child = fixture.node("child")
+        val root = fixture.node("root", child)
+        val discovery = GrantDiscovery(fixture::resolve)
+        discovery.discover(listOf(root))
+        assertTrue(discovery.cacheUsage().first > 0)
+        val file = fixture.file(child)
+        val original = file.readBytes()
+        file.writeBytes(ByteArray(original.size) { 'x'.code.toByte() })
+        fixture.resolutions.clear()
+        assertTrue(runCatching { discovery.discover(listOf(root)) }.isFailure)
+        assertEquals(1, fixture.resolutions[key(root)])
+        assertEquals(1, fixture.resolutions[key(child)])
+        assertEquals(0 to 0, discovery.cacheUsage())
+        file.writeBytes(original)
+        fixture.resolutions.clear()
+        assertEquals(listOf(root, child).map(::key), discovery.discover(listOf(root)).map(::key))
+        assertTrue(fixture.resolutions.values.all { it == 1 })
+    }
+
+    @Test
+    fun callerMutationCannotPoisonCachedFullReferencesAndClearDropsAllAdjacency() {
+        val fixture = Fixture(directory)
+        val child = fixture.node("child")
+        val root = fixture.node("root", child)
+        val expected = listOf(root, child).map(::key)
+        val discovery = GrantDiscovery(fixture::resolve)
+        val first = discovery.discover(listOf(root))
+        first[0].put("media_type", "mutated").put("schema_version", 100)
+        first[1].put("sha256", "0".repeat(64)).put("byte_length", 0)
+        assertEquals(expected, discovery.discover(listOf(root)).map(::key))
+        val originalRoot = JSONObject(root.toString())
+        root.put("byte_length", root.getLong("byte_length") + 1)
+        assertTrue(runCatching { discovery.discover(listOf(root)) }.isFailure)
+        assertEquals(0 to 0, discovery.cacheUsage())
+        assertEquals(expected, discovery.discover(listOf(originalRoot)).map(::key))
+        discovery.clear()
+        assertEquals(0 to 0, discovery.cacheUsage())
+        fixture.resolutions.clear()
+        assertEquals(expected, discovery.discover(listOf(originalRoot)).map(::key))
+        assertTrue(fixture.resolutions.values.all { it == 1 })
+    }
+
+    @Test
+    fun malformedCompleteReferenceAbortsAndClearsPreviouslyVerifiedAdjacency() {
+        val fixture = Fixture(directory)
+        val child = fixture.node("child")
+        val root = fixture.node("root", child)
+        val discovery = GrantDiscovery(fixture::resolve)
+        discovery.discover(listOf(root))
+        val malformed = JSONObject(child.toString()).put("extra", true)
+        val invalid = fixture.node("invalid", malformed)
+        assertTrue(runCatching { discovery.discover(listOf(invalid)) }.isFailure)
+        assertEquals(0 to 0, discovery.cacheUsage())
+        assertEquals(listOf(root, child).map(::key), discovery.discover(listOf(root)).map(::key))
+    }
+
+    @Test
+    fun visitorStreamsFirstNestedReferenceBeforeReadingThe129000RowSuffix() {
+        val fixture = Fixture(directory)
+        val reference = fixture.node("leaf")
+        var generated = 0
+        val input =
+            ChunkReader(
+                sequence {
+                        yield("""{"rows":[""")
+                        repeat(129_000) { index ->
+                            if (index > 0) yield(",")
+                            generated++
+                            yield("""{"evidence":[{"mentions":$reference}]}""")
+                        }
+                        yield("]}")
+                    }
+                    .iterator()
+            )
+        var received = 0
+        val stopped =
+            runCatching {
+                    ArtifactReferences.forEach(input) {
+                        assertEquals(key(reference), key(it))
+                        received++
+                        throw StopScanning()
+                    }
+                }
+                .exceptionOrNull()
+        assertTrue(stopped is StopScanning)
+        assertEquals(1, received)
+        assertTrue(
+            "Parent arrays must not collect the full reference suffix before emitting",
+            generated <= 2,
+        )
+        assertTrue(input.closed)
+        val second = fixture.node("second")
+        val reservedContainers =
+            JSONObject()
+                .put("items", JSONArray().put(reference))
+                .put("media_type", JSONObject().put("asset", second))
+        val emitted = mutableListOf<JSONObject>()
+        ArtifactReferences.forEach(reservedContainers.toString().reader()) { emitted.add(it) }
+        assertEquals(listOf(reference, second).map(::key), emitted.map(::key))
+        assertEquals(
+            emitted.map(::key),
+            ArtifactReferences.scan(reservedContainers.toString().reader()).map(::key),
+        )
+        val malformedContainer =
+            JSONObject(reference.toString()).put("media_type", JSONObject().put("asset", second))
+        assertTrue(
+            runCatching { ArtifactReferences.forEach(malformedContainer.toString().reader()) {} }
+                .isFailure
+        )
+    }
+
+    @Test
+    fun actual129000RowProposalCachesOnlyIts36UniqueImmediateReferences() {
+        val fixture = Fixture(directory)
+        val mentions = (0 until 36).map { fixture.node("mentions-$it") }
+        val source = File(directory, "proposal-input.json")
+        source.bufferedWriter(Charsets.UTF_8).use { writer ->
+            writer.write(
+                """{"schema_id":"whisperbook.cast_candidates","schema_version":1,"mention_sets":${JSONArray(mentions)},"candidates":["""
+            )
+            repeat(129_000) { index ->
+                if (index > 0) writer.write(",")
+                writer.write(
+                    """{"candidate_id":"candidate-$index","labels":[],"evidence":[{"mention_id":"mention-$index","mentions":${mentions[index % mentions.size]}}]}"""
+                )
+            }
+            writer.write("],\"base_cast\":null}")
+        }
+        val proposal = fixture.store(source, "whisperbook.cast_candidates")
+        val discovery = GrantDiscovery(fixture::resolve)
+        val grants = discovery.discover(listOf(proposal) + mentions)
+        assertEquals((listOf(proposal) + mentions).map(::key), grants.map(::key))
+        assertEquals(37, grants.size)
+        assertTrue(fixture.resolutions.values.all { it == 1 })
+        assertEquals(
+            "Repeated evidence refs consume unique adjacency slots only",
+            36,
+            discovery.cacheUsage().second,
+        )
+        assertTrue(discovery.cacheUsage().first <= 256)
+        fixture.resolutions.clear()
+        assertEquals(grants.map(::key), discovery.discover(listOf(proposal)).map(::key))
+        assertEquals(37, fixture.resolutions.size)
+        assertTrue(fixture.resolutions.values.all { it == 1 })
+    }
+
+    @Test
+    fun boundedAdjacencyEvictionPreservesTheCompleteUnion() {
+        val fixture = Fixture(directory)
+        val children = (0 until 300).map { fixture.node("child-$it") }
+        val root = fixture.node("root", *children.toTypedArray())
+        val discovery = GrantDiscovery(fixture::resolve)
+        val expected = (listOf(root) + children).map(::key)
+        assertEquals(expected, discovery.discover(listOf(root)).map(::key))
+        assertTrue(discovery.cacheUsage().first <= 256)
+        assertTrue(discovery.cacheUsage().second <= 4096)
+        fixture.resolutions.clear()
+        assertEquals(expected, discovery.discover(listOf(root)).map(::key))
+        assertEquals(301, fixture.resolutions.size)
+        assertTrue(fixture.resolutions.values.all { it == 1 })
+    }
+
+    private fun legacyClosure(fixture: Fixture, roots: List<JSONObject>): List<JSONObject> {
+        val refs = linkedMapOf<String, JSONObject>()
+        fun visitValue(value: Any?) {
+            when (value) {
+                is JSONObject ->
+                    if (
+                        listOf("sha256", "byte_length", "media_type", "schema_id").all {
+                            value.has(it)
+                        }
+                    ) {
+                        if (
+                            refs.putIfAbsent(key(value), value) == null &&
+                                value.getString("media_type") == "application/json"
+                        )
+                            visitValue(JSONObject(fixture.file(value).readText()))
+                    } else value.keys().forEach { visitValue(value.get(it)) }
+                is JSONArray -> repeat(value.length()) { visitValue(value.get(it)) }
+            }
+        }
+        roots.forEach { visitValue(it) }
+        return refs.values.toList()
+    }
+
+    private class Fixture(private val directory: File) {
+        val resolutions = linkedMapOf<String, Int>()
+
+        fun node(marker: String, vararg children: JSONObject): JSONObject {
+            val value =
+                JSONObject()
+                    .put("schema_id", "whisperbook.fixture")
+                    .put("schema_version", 1)
+                    .put("marker", marker)
+                    .put("children", JSONArray(children.toList()))
+            val file = File(directory, "input-${UUID.randomUUID()}.json")
+            file.writeText(value.toString())
+            return store(file, "whisperbook.fixture")
+        }
+
+        fun store(source: File, schemaId: String): JSONObject {
+            val sha = digest(source)
+            val target = File(directory, sha)
+            source.copyTo(target, overwrite = true)
+            source.delete()
+            return JSONObject()
+                .put("sha256", sha)
+                .put("byte_length", target.length())
+                .put("media_type", "application/json")
+                .put("schema_id", schemaId)
+                .put("schema_version", 1)
+        }
+
+        fun file(ref: JSONObject) = File(directory, ref.getString("sha256"))
+
+        fun resolve(ref: JSONObject): File {
+            val identity = key(ref)
+            resolutions[identity] = resolutions.getOrDefault(identity, 0) + 1
+            val file = file(ref)
+            check(
+                file.length() == ref.getLong("byte_length") &&
+                    digest(file) == ref.getString("sha256")
+            ) {
+                "Artifact integrity check failed"
+            }
+            return file
+        }
+    }
+
+    private class StopScanning : RuntimeException()
+
+    private class ChunkReader(private val chunks: Iterator<String>) : Reader() {
+        private var chunk = ""
+        private var position = 0
+        var closed = false
+            private set
+
+        override fun read(buffer: CharArray, offset: Int, length: Int): Int {
+            check(!closed)
+            if (length == 0) return 0
+            while (position == chunk.length) {
+                if (!chunks.hasNext()) return -1
+                chunk = chunks.next()
+                position = 0
+            }
+            val count = minOf(length, chunk.length - position)
+            chunk.toCharArray(buffer, offset, position, position + count)
+            position += count
+            return count
+        }
+
+        override fun close() {
+            closed = true
+        }
+    }
+
+    private companion object {
+        fun key(ref: JSONObject): String =
+            listOf("sha256", "byte_length", "media_type", "schema_id", "schema_version")
+                .joinToString("\u0000") { ref.get(it).toString() }
+
+        fun digest(file: File): String {
+            val hash = MessageDigest.getInstance("SHA-256")
+            file.inputStream().use { stream ->
+                val buffer = ByteArray(64 * 1024)
+                while (true) {
+                    val read = stream.read(buffer)
+                    if (read < 0) break
+                    hash.update(buffer, 0, read)
+                }
+            }
+            return hash.digest().joinToString("") { "%02x".format(it) }
+        }
+    }
+}

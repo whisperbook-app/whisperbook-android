@@ -78,6 +78,17 @@ class NativeBundleTest(unittest.TestCase):
         self.install()
         self.assertFalse((self.destination / "libsherpa-onnx-piper.so").exists())
 
+    def test_script_windows_contract_bundle(self):
+        self.manifest["contract_version"] = "1.2.0"
+        self.install()
+        self.assertEqual(self.sentinel.read_bytes(), b"voice")
+        self.assertEqual(json.loads((self.destination / "release-manifest.json").read_bytes()), self.manifest)
+
+    def test_script_windows_contract_still_checks_all_artifact_bytes(self):
+        self.manifest["contract_version"] = "1.2.0"
+        (self.root / "lib/libwhisperbook_conductor.so").write_bytes(b"tampered")
+        self.rejected_without_mutation()
+
     def test_tampered_piper(self):
         (self.root / "lib/libsherpa-onnx-piper.so").write_bytes(b"tampered")
         self.rejected_without_mutation()
@@ -138,7 +149,7 @@ class NativeBundleTest(unittest.TestCase):
         self.rejected_without_mutation()
 
     def test_unknown_contract(self):
-        self.manifest["contract_version"] = "1.2.0"
+        self.manifest["contract_version"] = "1.3.0"
         self.rejected_without_mutation()
 
     def test_manifest_digest(self):

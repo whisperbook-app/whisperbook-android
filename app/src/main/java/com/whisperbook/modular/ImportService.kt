@@ -153,7 +153,11 @@ private suspend fun NativeComposition.importOnWorkerLocked(
                 val status =
                     runCatching { JSONObject(File(directory, "status.json").readText()) }
                         .getOrDefault(JSONObject())
-                if (status.optString("state") == "error") error(status.optString("message"))
+                if (status.optString("state") == "error") {
+                    if (status.has("error_code")) throw ProcessorFailure(status.getString("failed_module"),
+                        status.getString("failed_operation"), status.getString("profile_id"), status.getString("error_code"), status.getString("error_detail"))
+                    error(status.optString("message"))
+                }
                 if (status.optString("state") == "cancelled") error(status.optString("message"))
                 if (status.optString("state") == "ready") {
                     context.stopService(Intent(context, ImportService::class.java))
@@ -284,6 +288,8 @@ class ImportService : Service() {
                 val request =
                     runCatching { JSONObject(File(directory, "request.json").readText()) }
                         .getOrNull()
+                val message = if (e is ProcessorFailure) e.userMessage(request?.optString("mode") == "chapter")
+                    else e.message ?: "Book preparation stopped."
                 request
                     ?.optString("book_id")
                     ?.takeIf { it.isNotEmpty() }
@@ -292,12 +298,11 @@ class ImportService : Service() {
                             host,
                             bookId,
                             "error",
-                            e.message
-                                ?: "Chapter analysis stopped. Your ready passages are saved; try preparing again.",
+                            message,
                             "import",
                         )
                     }
-                report("error", e.message ?: "Book preparation stopped.")
+                report("error", message, e as? ProcessorFailure)
             } finally {
                 completed = true
                 // Failed/cancelled attempts retain their staged bytes for an explicit local retry.
@@ -315,12 +320,17 @@ class ImportService : Service() {
         return START_NOT_STICKY
     }
 
-    private fun report(state: String, message: String) {
+    private fun report(state: String, message: String, failure: ProcessorFailure? = null) {
         directory?.let {
             if (!NativeComposition(this).importAttemptActive(it.name)) return
             NativeComposition.atomic(
                 File(it, "status.json"),
-                JSONObject().put("state", state).put("message", message).toString().toByteArray(),
+                JSONObject().put("state", state).put("message", message).apply {
+                    failure?.let {
+                        put("error_code", it.code).put("error_detail", it.detail)
+                            .put("failed_module", it.module).put("failed_operation", it.operation).put("profile_id", it.profileId)
+                    }
+                }.toString().toByteArray(),
             )
         }
     }

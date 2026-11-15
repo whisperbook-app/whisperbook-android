@@ -15,6 +15,8 @@ internal object ReaderLibrary {
         requestedId: String? = null,
         continuityFromId: String? = null,
     ): JSONArray {
+        if (WindowReader.isWindowView(snapshot))
+            return WindowReader.playlist(bookId, snapshot, requestedId, continuityFromId)
         val ordered = objects(snapshot.optJSONArray("utterances"))
         val target =
             requestedId ?: snapshot.optJSONObject("playback")?.optString("logical_utterance_id")
@@ -92,6 +94,15 @@ internal object ReaderLibrary {
         fun shallow(value: JSONObject) = JSONObject().apply {
             value.keys().forEach { key -> put(key, value.get(key)) }
         }
+        if (WindowReader.isWindowView(snapshot) && snapshot.optString("window_collection") != "reading_blocks" && snapshot.getJSONArray("utterances").length() > 0)
+            return JSONArray(objects(snapshot.getJSONArray("utterances")).map {
+                shallow(it).put("utterance_id", it.getString("script_utterance_id"))
+            })
+        if (WindowReader.isWindowView(snapshot)) return JSONArray(objects(snapshot.getJSONArray("window_reading_rows")).map { row ->
+            shallow(row.getJSONObject("block")).put("chapter_id", row.getString("chapter_id"))
+                .put("analysis_pending", true).put("range", JSONObject().put("start", 0)
+                    .put("end", row.getJSONObject("block").getString("text").toByteArray().size))
+        })
         val accepted =
             objects(snapshot.optJSONArray("utterances")).groupBy { it.getString("block_id") }
         val reading = snapshot.optJSONObject("reading") ?: book.getJSONObject("reading")
@@ -188,6 +199,29 @@ internal object ReaderLibrary {
         requestedId: String?,
         showAll: Boolean,
     ): List<CharacterProposal> {
+        if (WindowReader.isWindowView(snapshot)) {
+            val utterances = objects(snapshot.optJSONArray("utterances"))
+            val wanted = requestedId ?: snapshot.getJSONObject("playback").optString("logical_utterance_id")
+            val through = utterances.indexOfFirst { it.optString("logical_utterance_id") == wanted }
+            val visible = utterances.filterIndexed { index, u -> showAll || index <= through || u.optBoolean("heard_complete") }
+                .map { it.getString("logical_utterance_id") }.toSet()
+            val used = linkedMapOf<String, JSONObject>()
+            for (row in objects(snapshot.getJSONArray("window_rows"))) {
+                val u = row.getJSONObject("utterance")
+                if (u.getString("logical_utterance_id") !in visible) continue
+                val planned = WindowPlanningInputs.scriptUtterance(host.objectFile(row.getJSONObject("script")).bufferedReader(), u.getString("script_utterance_id")) ?: continue
+                if (planned.optString("speaker_kind") == "candidate") used.putIfAbsent(planned.getString("candidate_id"), u)
+            }
+            if (used.isEmpty()) return emptyList()
+            for (binding in host.windowItems(snapshot.getJSONObject("window_head"), "candidate_bindings")) used.remove(binding.getString("candidate_id"))
+            return WindowPlanningInputs.candidateLabels(host.objectFile(book.getJSONObject("candidates")).bufferedReader(), used.keys).map { candidate ->
+                val u = used.getValue(candidate.candidateId)
+                val title = objects(snapshot.getJSONArray("window_chapters")).firstOrNull { it.getString("chapter_id") == u.getString("chapter_id") }?.getString("title")
+                    ?: u.getString("chapter_id")
+                CharacterProposal(candidate.candidateId, candidate.labels.firstOrNull() ?: candidate.candidateId, title,
+                    u.getString("text").take(160).let { if (it.lastOrNull()?.isHighSurrogate() == true) it.dropLast(1) else it })
+            }
+        }
         val reading = snapshot.optJSONObject("reading") ?: book.getJSONObject("reading")
         val blocks = objects(reading.getJSONArray("blocks"))
         val order =

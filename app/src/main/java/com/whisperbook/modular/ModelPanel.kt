@@ -59,7 +59,7 @@ fun ModelPanel(
                     )
                     if (module == "cast")
                         Text(
-                            "Enable to try local speaker suggestions. They can be wrong; review character voices and correct any passage.",
+                            "Enable to try local speaker suggestions. They can be wrong; review character voices and correct any passage. ${ProcessorFailure.CHARACTER_MODEL_HINT}",
                             style = MaterialTheme.typography.bodySmall,
                         )
                     Text(

@@ -26,6 +26,30 @@ import org.junit.runner.RunWith
 class ImportAcceptanceTest {
     private val context = ApplicationProvider.getApplicationContext<Context>()
 
+    @Test
+    fun failedImportRetainsModelGuidanceAndTypedCodeAfterAttemptTermination() {
+        val host = NativeComposition(context)
+        val requested = File(host.home, "requested-import.json")
+        val previous = requested.takeIf { it.exists() }?.readBytes()
+        val id = UUID.randomUUID().toString()
+        try {
+            host.beginImportAttempt(id)
+            val failure = ProcessorFailure("cast", "cast.attribute", "qwen3-test-profile", "resource_exhausted", "limit_exceeded: chapter input limit")
+            val status = File(host.home, "imports/$id/status.json")
+            NativeComposition.atomic(status, JSONObject().put("state", "error").put("message", failure.message)
+                .put("error_code", failure.code).put("error_detail", failure.detail).toString().toByteArray())
+            host.terminateImportAttempt(id)
+            val retained = JSONObject(status.readText())
+            assertEquals("error", retained.getString("state"))
+            assertEquals(failure.message, retained.getString("message"))
+            assertEquals("resource_exhausted", retained.getString("error_code"))
+            assertFalse(host.importAttemptActive(id))
+        } finally {
+            if (previous == null) requested.delete() else NativeComposition.atomic(requested, previous)
+            File(host.home, "imports/$id").deleteRecursively()
+        }
+    }
+
     private fun foreground() {
         InstrumentationRegistry.getInstrumentation().startActivitySync(
             Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -194,11 +218,67 @@ class ImportAcceptanceTest {
     }
 
     @Test
+    fun createFreshAuthorityForExplicitLargeBookFirstTake() = runBlocking {
+        assumeTrue("Private measurement requires explicit opt-in", InstrumentationRegistry.getArguments().getString("run_private_large_pdf") == "true")
+        withTimeout(180_000) {
+            val host = NativeComposition(context)
+            val measurement = File(context.filesDir, "verification/large-import-result.json")
+            assertTrue("A successful measured large-book import is required", measurement.isFile)
+            val sourceId = JSONObject(measurement.readText()).getString("book_id")
+            val source = host.savedBook(sourceId)
+            val profile = host.windowHead(sourceId).getJSONObject("profile")
+            val id = UUID.randomUUID().toString()
+            val clone = JSONObject().apply { source.keys().forEach { put(it, source.get(it)) } }
+                .put("id", id).put("name", "Large-book first-take acceptance $id")
+                .put("opened_at", System.currentTimeMillis())
+                .put("reading", JSONObject().put("view_type", "android.reading_reference.v1").put("chapters",
+                    JSONArray(ReaderLibrary.objects(source.getJSONObject("reading").getJSONArray("chapters")).map {
+                        JSONObject().put("chapter_id", it.getString("chapter_id")).put("title", it.optString("title"))
+                    })))
+            listOf("voice_assignment", "voice_library", "script", "script_refs", "script_revision", "voice", "voices",
+                "source_sample_rates", "sample_rate", "pcm_normalization", "metadata_revision", "requested_chapter_id", "requested_chapter_token",
+                "requested_chapter_command").forEach { clone.remove(it) }
+            host.command(id, "open_book", JSONObject().put("source_snapshot", source.getJSONObject("source")).put("profile", profile)
+                .put("input_artifacts", JSONArray(host.closure(source.getJSONObject("source")))))
+            host.commandBounded(id, "accept_artifacts", JSONObject().put("artifacts", JSONArray().put(source.getJSONObject("reading_ref")))
+                .put("input_artifacts", JSONArray(host.closure(source.getJSONObject("reading_ref")))))
+            host.persist(clone, activate = false)
+            val head = host.windowHead(id)
+            assertEquals(0L, head.getLong("cast_revision"))
+            assertEquals(0L, head.getJSONObject("counts").getLong("utterances"))
+            assertEquals(0L, head.getJSONObject("counts").getLong("fragments"))
+            assertEquals("whole", head.getString("script_mode"))
+            assertEquals(NativeComposition.canonical(source.getJSONObject("reading_ref")), NativeComposition.canonical(head.getJSONObject("reading_book")))
+            assertEquals(NativeComposition.canonical(profile), NativeComposition.canonical(head.getJSONObject("profile")))
+            val cast = head.getJSONObject("cast_snapshot_ref")
+            assertEquals(0, CharacterSummaries.read(cast, host.objectFile(cast).bufferedReader()).getJSONArray("items").length())
+            assertFalse(host.savedBook(id).has("voice_assignment"))
+            File(host.home, "preparation.json").delete()
+            NativeComposition.atomic(File(context.filesDir, "verification/large-first-take-book.json"), JSONObject()
+                .put("book_id", id).put("source_book_id", sourceId).put("profile_id", profile.getString("profile_id"))
+                .put("reading_ref", source.getJSONObject("reading_ref")).toString().toByteArray())
+            println("LARGE_PDF_FRESH_AUTHORITY book_id=$id cast_revision=0 utterances=0 fragments=0")
+        }
+    }
+
+    @Test
+    fun openFreshLargeBookForDiagnostic() {
+        assumeTrue("Private measurement requires explicit opt-in", InstrumentationRegistry.getArguments().getString("run_private_large_pdf") == "true")
+        val host = NativeComposition(context)
+        val reference = File(context.filesDir, "verification/large-first-take-book.json")
+        assertTrue("An explicitly created fresh authority is required first", reference.isFile)
+        val expectedId = JSONObject(reference.readText()).getString("book_id")
+        host.openBook(expectedId)
+        assertEquals("Diagnostic preparation must target the explicitly opened fresh book", expectedId, host.currentBookId())
+    }
+
+    @Test
     fun prepareAndPlayFirstTakeOfExplicitLargeBook() = runBlocking {
         assumeTrue("Private measurement requires explicit opt-in", InstrumentationRegistry.getArguments().getString("run_private_large_pdf") == "true")
         withTimeout(180_000) {
             val host = NativeComposition(context)
-            val reference = File(context.filesDir, "verification/large-import-result.json")
+            val fresh = InstrumentationRegistry.getArguments().getString("fresh_large_authority") == "true"
+            val reference = File(context.filesDir, if (fresh) "verification/large-first-take-book.json" else "verification/large-import-result.json")
             assertTrue("A successful explicit large-book import is required first", reference.isFile)
             val expectedId = JSONObject(reference.readText()).getString("book_id")
             if (host.currentBookId() != expectedId) host.openBook(expectedId)
@@ -207,8 +287,12 @@ class ImportAcceptanceTest {
             val book = host.current() ?: error("Import the staged large PDF first")
             val id = book.getString("id")
             val initial = host.observeForUi(id).getJSONObject("snapshot")
-            assertEquals("android.reading.v1", initial.getJSONObject("reading").getString("view_type"))
+            assertTrue("The reader must use an explicit private reading view", initial.getJSONObject("reading").getString("view_type") in
+                setOf("android.reading.v1", "android.window_reading.v1"))
             File(host.home, "preparation.json").delete()
+            val preparationStarted = android.os.SystemClock.elapsedRealtime()
+            val milestones = File(context.filesDir, "verification/large-first-take-milestones.json")
+            NativeComposition.atomic(milestones, JSONObject().put("book_id", id).put("first_ready_ms", JSONObject.NULL).toString().toByteArray())
             androidx.core.content.ContextCompat.startForegroundService(context,
                 Intent(context, PreparationService::class.java).putExtra("book_id", id))
             try {
@@ -216,7 +300,12 @@ class ImportAcceptanceTest {
                     while (true) {
                         val status = runCatching { JSONObject(File(host.home, "preparation.json").readText()) }.getOrDefault(JSONObject())
                         assertNotEquals("First-take preparation must succeed", "error", status.optString("state"))
-                        if (status.optInt("ready") > 0) break
+                        if (status.optString("book_id") == id && status.optInt("ready") > 0) {
+                            val firstReady = android.os.SystemClock.elapsedRealtime() - preparationStarted
+                            NativeComposition.atomic(milestones, JSONObject().put("book_id", id).put("first_ready_ms", firstReady).toString().toByteArray())
+                            println("LARGE_PDF_FIRST_READY book_id=$id first_ready_ms=$firstReady")
+                            break
+                        }
                         delay(50)
                     }
                 }
@@ -254,9 +343,21 @@ class ImportAcceptanceTest {
                     }
                 }
                 withTimeout(10_000) {
+                    var revision = snapshot.getLong("revision")
+                    val windowed = WindowReader.isWindowView(snapshot)
+                    val offset = if (windowed) snapshot.getLong("window_offset") + ReaderLibrary.objects(snapshot.getJSONArray("window_rows"))
+                        .indexOfFirst { it.getJSONObject("utterance").getString("logical_utterance_id") == entry.getString("logical_id") } else 0L
                     while (true) {
-                        val heard = ReaderLibrary.objects(host.observeForUi(id).getJSONObject("snapshot").getJSONArray("utterances"))
-                            .single { it.getString("logical_utterance_id") == entry.getString("logical_id") }
+                        val heard = if (windowed) {
+                            val page = host.windowPageAt(id, revision, "utterances", offset = offset, maxItems = 1)
+                            if (page.optBoolean("reset_required")) { revision = page.getLong("revision"); continue }
+                            page.getJSONArray("items").getJSONObject(0).getJSONObject("utterance").also {
+                                assertEquals("Heard proof must still identify the exact played passage", entry.getString("logical_id"), it.getString("logical_utterance_id"))
+                            }
+                        } else try {
+                            ReaderLibrary.objects(host.observeForUi(id).getJSONObject("snapshot").getJSONArray("utterances"))
+                                .single { it.getString("logical_utterance_id") == entry.getString("logical_id") }
+                        } catch (_: WindowReader.RevisionChanged) { continue }
                         val ranges = heard.getJSONObject("heard_ranges").optJSONArray(entry.getJSONObject("take").getString("sha256"))
                         if (heard.optBoolean("heard_complete") && ranges?.length() == 1 &&
                             ranges.getJSONArray(0).getLong(0) == 0L &&
@@ -265,6 +366,8 @@ class ImportAcceptanceTest {
                     }
                 }
                 println("LARGE_PDF_FIRST_TAKE book_id=$id frames=${entry.getLong("sample_frames")} sample_rate=${entry.getInt("sample_rate")} played=true")
+                NativeComposition.atomic(milestones, JSONObject(milestones.readText()).put("heard_complete", true)
+                    .put("heard_frames", entry.getLong("sample_frames")).toString().toByteArray())
             } finally {
                 instrumentation.runOnMainSync { player.pause(); player.clearMediaItems(); player.release() }
             }

@@ -6,6 +6,11 @@ internal class PlaybackCheckpointTracker(private val heard: (String, Long, Long)
 
     private val positions = mutableMapOf<String, Position>()
 
+    /** Call only after transition/tail checkpoints have been captured for removed queue items. */
+    fun retain(mediaIds: Set<String>) {
+        positions.keys.retainAll(mediaIds)
+    }
+
     fun start(mediaId: String, atFrame: Long, isPlaying: Boolean) {
         positions[mediaId] = Position(atFrame, isPlaying)
     }
