@@ -1,6 +1,31 @@
-# Verification — 2026-11-15
+# Verification — 2026-11-16
 
-## 1.1.0 / code 10 candidate — current gates
+## 1.2.0 / code 11 — merge and designed interface, 2026-11-16
+
+This section records only what was run for 1.2.0. **None of the device results below were re-run**, and nothing here is an acceptance claim for the app with its native processors.
+
+What changed: `handoff/take-check` (`2b90256`) was merged into the 1.1.0 snapshot (`1d89258`), and the single-composable interface was replaced by the designed one in `ui/` (see README, Interface). The plumbing is unchanged apart from that merge.
+
+Run on the development machine, Gradle strictly offline, in the worktree at this commit:
+
+- `./gradlew --offline testDebugUnitTest --rerun`: **120 tests, 0 failures, 0 errors, 0 skipped**. That is the 52 tests of the 1.1.0 snapshot, the 16 the merge brought (`AudioScreeningTest` 8, `VoiceReadingPolicyTest` 8) and 52 new ones for the screen builders, navigation and theme contrast.
+- `./gradlew --offline lintDebug`: **0 errors, 7 warnings**, all in code this work did not touch (ChromeOS ABI, custom trust manager, exported service, data extraction rules, usable space ×2, KTX).
+- `./gradlew --offline compileDebugAndroidTestKotlin`: succeeds.
+- `./gradlew --offline assembleDebug`: succeeds. The four processor libraries and three runtime libraries are build outputs that git does not track and are **absent from this worktree**, so this APK contains only the JNI bridge and cannot prepare or play a book.
+
+Looked at on an emulator (AVD `Pixel_10_API_37`, 1080×2424, started headless for this purpose; no phone was used):
+
+- The five designed screens in day and night, drawn by the debug-only `ui.PreviewActivity` from an **authored sample story** through the same builders the app uses. Text was also checked at font scale 1.6 for clipping.
+- The real `MainActivity` without the native processors: Your stories with an empty library, Add a story, Settings, Offline models, and a sample import that fails with the bridge's own "Native document processor is not installed", shown on Your stories with Try again.
+- The APK for these runs was built with a different application id (`…debug.uipreview`) so that the retained data of the earlier candidate on that AVD was not replaced; it was uninstalled afterwards.
+
+Not run for 1.2.0:
+
+- Any instrumentation test. `ProgressiveAcceptanceTest` and `ReleaseFlowTest` drive the interface by its labels in a few places; those labels were updated to the new interface and compiled, **not run**.
+- The app with the native processors, models, a real book, real preparation or real playback, on any emulator or phone. Reading, the speaker sheet, Contents, the people and every undo were therefore exercised with sample state only.
+- The Kotlin formatter (`scripts/format-kotlin.sh`): its pinned jar is not on this machine and downloads were not allowed.
+
+## 1.1.0 / code 10 candidate — the candidate this work started from
 
 This is an **uncommitted local candidate, not a completed release**. Executable source is frozen on top of Android checkpoint `d62fcd9` (1.0.3 / code 9). All **44 JVM tests**, instrumentation Kotlin compilation and Android Lint pass. Candidate10 APK SHA-256 is `9d987e212c80f78d04fc51f434466221223e461b957bc0acc15aca501ab2f47f`; its test APK is `3e18d4e9264a155f76d90bd0392fc4399df836a47ef811e71400058a99933686`. Its independently verified native cohort is Document 1.1.0 `50ec49d`, Cast 1.0.2 `46852a1`, Voice 1.1.0 `936928d` and Conductor 1.1.6 `39c5492`. The `1.1.0-windows-8` source-free bundle manifest SHA-256 is `761d1f7fb161074b2bca30758cd50d738daf0f2ef2ff7c2494e1e54e4c9eaa7b`. Core's 125 tests and source audit, plus the integration owner's 29 host cases, pass. Native cohort and APK alignment checks remain separate from Android runtime acceptance. Candidate10's native-reader and fresh first-speech gates are currently running; these component results do not establish its final latency or phone acceptance.
 
