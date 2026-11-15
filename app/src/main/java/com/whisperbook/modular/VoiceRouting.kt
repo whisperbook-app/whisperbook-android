@@ -3,7 +3,7 @@ package com.whisperbook.modular
 /** Defaults for new imports only. Existing books always resolve their immutable profile. */
 internal object VoiceRouting {
     fun defaultAdapterVersion(module: String): String =
-        if (module == "voice" || module == "voice-fr") "1.1.0" else "1.0.0"
+        if (module in setOf("document", "voice", "voice-fr")) "1.1.0" else "1.0.0"
 
     fun moduleForLanguage(language: String): String =
         when (language) {

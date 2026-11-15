@@ -72,7 +72,7 @@ class PlaybackService : MediaSessionService() {
                                         ?.mediaMetadata
                                         ?.extras
                                         ?.getString("book_id")
-                                        ?: composition.current()?.optString("id")
+                                        ?: composition.currentBookId()
                                 if (
                                     bookId != null &&
                                         runCatching { composition.cancelChapterRequest(bookId) }
@@ -209,7 +209,7 @@ class PlaybackService : MediaSessionService() {
         action: (NativeComposition, String) -> Unit,
     ) {
         // Capture authority before dispatch: the library pointer may change while IO is queued.
-        val captured = bookId ?: composition.current()?.optString("id") ?: return
+        val captured = bookId ?: composition.currentBookId() ?: return
         scope.launch { runCatching { action(composition, captured) } }
     }
 
@@ -260,9 +260,9 @@ class PlaybackService : MediaSessionService() {
             runCatching {
                 val bookId =
                     current.mediaMetadata.extras?.getString("book_id")
-                        ?: composition.current()?.getString("id")
+                        ?: composition.currentBookId()
                         ?: return@runCatching
-                val snapshot = composition.observe(bookId).getJSONObject("snapshot")
+                val snapshot = composition.observeForUi(bookId).getJSONObject("snapshot")
                 val utterances = snapshot.getJSONArray("utterances")
                 val ordered = (0 until utterances.length()).map { utterances.getJSONObject(it) }
                 val index =

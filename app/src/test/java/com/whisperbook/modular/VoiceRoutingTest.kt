@@ -5,11 +5,12 @@ import org.junit.Test
 
 class VoiceRoutingTest {
     @Test
-    fun freshVoiceDefaultsDoNotBumpIndependentCastAdapter() {
+    fun freshDocumentAndVoiceDefaultsDoNotBumpIndependentCastAdapter() {
         assertEquals("1.1.0", VoiceRouting.defaultAdapterVersion("voice"))
         assertEquals("1.1.0", VoiceRouting.defaultAdapterVersion("voice-fr"))
         assertEquals("1.0.0", VoiceRouting.defaultAdapterVersion("cast"))
-        assertEquals("1.0.0", VoiceRouting.defaultAdapterVersion("document"))
+        assertEquals("1.1.0", VoiceRouting.defaultAdapterVersion("document"))
+        assertEquals("1.0.0", VoiceRouting.defaultAdapterVersion("conductor"))
     }
 
     @Test

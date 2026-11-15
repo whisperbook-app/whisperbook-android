@@ -84,6 +84,30 @@ suspend fun NativeComposition.importOnWorker(
 ): JSONObject =
     importRequests.withLock { importOnWorkerLocked(name, bytes, mediaType, language, offload) }
 
+/** Explicit retry reuses the staged local source; no picker or model download is required. */
+suspend fun NativeComposition.retryDocumentImport(attemptId: String): JSONObject {
+    require(attemptId.matches(Regex("[a-f0-9-]{36}")))
+    val directory = File(home, "imports/$attemptId")
+    val request = JSONObject(File(directory, "request.json").readText())
+    require(request.optString("mode") != "chapter")
+    val target =
+        request.optJSONObject("offload")?.let {
+            OffloadTarget(
+                it.getString("endpoint"),
+                it.getString("certificate_sha256"),
+                it.getString("client_id"),
+                it.getString("remote_book_id"),
+            )
+        }
+    return importOnWorker(
+        request.getString("name"),
+        File(directory, "source").readBytes(),
+        request.getString("media_type"),
+        request.getString("language"),
+        target,
+    )
+}
+
 private suspend fun NativeComposition.importOnWorkerLocked(
     name: String,
     bytes: ByteArray,
@@ -130,6 +154,7 @@ private suspend fun NativeComposition.importOnWorkerLocked(
                     runCatching { JSONObject(File(directory, "status.json").readText()) }
                         .getOrDefault(JSONObject())
                 if (status.optString("state") == "error") error(status.optString("message"))
+                if (status.optString("state") == "cancelled") error(status.optString("message"))
                 if (status.optString("state") == "ready") {
                     context.stopService(Intent(context, ImportService::class.java))
                     // Release Cast's mmap and repacked weights before a Voice worker can start.
@@ -143,10 +168,8 @@ private suspend fun NativeComposition.importOnWorkerLocked(
                         ) delay(25)
                     }
                     val bookId = status.getString("book_id")
-                    val book =
-                        books().firstOrNull { it.getString("id") == bookId }
-                            ?: error("The imported book could not be reopened.")
-                    check(current()?.optString("id") == bookId) {
+                    val book = savedBook(bookId)
+                    check(currentBookId() == bookId) {
                         "A newer import replaced this request."
                     }
                     succeeded = true
@@ -277,7 +300,14 @@ class ImportService : Service() {
                 report("error", e.message ?: "Book preparation stopped.")
             } finally {
                 completed = true
-                File(directory, "source").delete()
+                // Failed/cancelled attempts retain their staged bytes for an explicit local retry.
+                val ready =
+                    runCatching {
+                            JSONObject(File(directory, "status.json").readText()).optString("state") ==
+                                "ready"
+                        }
+                        .getOrDefault(false)
+                if (ready) File(directory, "source").delete()
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
             }
