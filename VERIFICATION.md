@@ -20,7 +20,27 @@ Run on a throwaway emulator (API 37 image, created and deleted for this; every c
 - `ReadingViewsAcceptanceTest`: **4 tests, OK** on this build.
 - Seen on screen, day and night (captures in the architecture repository, `docs/architecture/reviews/assets/2026-11-16-book-title/`): the shelf and the cover say "The Lamp Keeper"; the contents page names the book and lists three chapters; the reading page shows the title line, then "Chapter 1" once, then the text. A book imported under a name with no title line of its own still shows that name.
 
-**Not run:** preparation and playback (they need a voice pack), the other instrumentation classes, anything on a phone. **Seen and not changed:** the title line sits close under the top bar of the reading page; a chapter's name on the line below "Chapter 1" ("The Harbour") is still shown and read as an ordinary sentence.
+**Not run in that session:** preparation and playback (they need a voice pack; run later the same day, below), the other instrumentation classes, anything on a phone. **Seen and not changed:** the title line sits close under the top bar of the reading page; a chapter's name on the line below "Chapter 1" ("The Harbour") is still shown and read as an ordinary sentence.
+
+### Preparation and playback with the English voice pack, 2026-11-16 (same build, no code change)
+
+Run by hand through the app's own screens on a second throwaway emulator (API 37 image, 4 GB of memory, started without a window and without host audio, created and deleted for this; every call pinned to its serial). The owner approved this one download; the French pack and the character-understanding pack were not downloaded.
+
+- **Voice pack.** Settings, Offline models, English neural voices, Download. The app fetched the seven pinned files from the pinned Hugging Face revision in about one minute and checked each against its SHA-256: "Installed and verified · 145.3 MB · ready offline" (145,295,768 bytes).
+- **Import.** Add a story, Choose a file, `the-lamp-keeper.txt` (2,270 bytes) through the system file picker. The reading page opened with the title line, "Chapter 1" once, then the text.
+- **Preparation.** The headphones button, then about two minutes: 60 of 60 passages, "Ready to listen". No error.
+- **The recordings.** All 60 playlist entries were copied off the emulator and checked on the development machine: every file matches its SHA-256 and byte length; mono, 16 bit, 44,100 Hz; frame counts equal the playlist's; 174.4 seconds in all; loudness (RMS 0.036 to 0.074 of full scale, peak at most 0.62) and pace (6 to 18 characters a second, median 11) are those of speech, none silent, none clipped. **Not checked:** that the words spoken are the words written. Nobody listened and no speech recogniser was run.
+- **Playback.** Play. The media session reported "The Lamp Keeper", playing, and moved through all 60 passages in order, then stopped by itself after the last. The page followed the voice (the line being spoken is marked, the page scrolled into chapters 2 and 3). No crash in the log.
+- **Automated, with the pack installed:** `PlaybackAcceptanceTest` **4 tests, OK**; `WindowPlaybackAcceptanceTest` **4 tests, OK**.
+
+Found by this run, not changed:
+
+1. **A story heard to its end looks like one never started.** After the last passage, the reading page says "The storyteller speaks next · Not ready yet", and the shelf says "Shall we begin?", "Chapter 3", "Not ready yet." and "Begin the story", although all 60 passages are recorded and were heard. Pressing Play starts the book again from its first passage, and "Two minutes ready" returns. Read in the code: ready audio is measured from the listener's place onwards (`ReadyAudio.of`), and at the end nothing lies ahead, which gives "Not ready yet"; the shelf says "begin" when the snapshot holds no saved place (`StateReader.savedLineId`). Why no saved place is found after the last passage was not established before the emulator was deleted. There is no "finished" state in the screens' models.
+2. **Chapter headings are not spoken.** The playlist has no "Chapter 1", "Chapter 2" or "Chapter 3"; the voice goes from the end of one chapter straight to the next chapter's first line. The title line is not spoken either, which is what front matter is for. Silent headings are what the code has always done (the architecture report already says so); this run is the first time it was heard in order, and a listener gets no audible sign that a chapter has changed.
+3. While the pack downloads, its button reads "Resume download".
+4. The notification prompt appears on the first press of the headphones button; it was declined, and preparation and playback worked without it.
+
+**Still not run:** anything on a phone; a French book (needs the French pack); character understanding (needs its pack); the other instrumentation classes.
 
 ## 1.2.1 / code 12 — the book's own title, 2026-11-16
 
