@@ -5,6 +5,7 @@
     <!-- Your stories -->
     <string name="home_go_on">Shall we go on?</string>
     <string name="home_begin">Shall we begin?</string>
+    <string name="home_again">Shall we hear it again?</string>
     <string name="home_begin_note">Bring a story, and it will be read to you.</string>
     <string name="chapter_number">Chapter %1$s</string>
     <string name="chapter_and_title">%1$s, %2$s</string>
@@ -21,6 +22,8 @@
     <string name="ready_home_none">Not ready yet.</string>
     <string name="continue_story">Continue the story</string>
     <string name="begin_story">Begin the story</string>
+    <string name="hear_again">Hear it again</string>
+    <string name="heard_to_end">Heard to the end.</string>
     <string name="also_on_shelf">Also on your shelf</string>
     <string name="on_your_shelf">On your shelf</string>
     <string name="shelf_not_started">not started</string>
@@ -71,6 +74,8 @@
     <string name="player_waiting">Waiting for the next line</string>
     <string name="player_ready">Ready to listen</string>
     <string name="player_quiet">Read at your own pace</string>
+    <string name="player_finished">The end of the story</string>
+    <string name="player_again">Play to hear it again</string>
     <plurals name="ready_player">
         <item quantity="one">%1$s minute ready</item>
         <item quantity="other">%1$s minutes ready</item>

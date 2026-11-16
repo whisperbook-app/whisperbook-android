@@ -302,7 +302,9 @@ private fun Player(player: PlayerModel, actions: ReadingActions) {
             horizontalArrangement = Arrangement.spacedBy(Measure.GapItem),
         ) {
             val voice = Wording.playerVoice(player.voice)
-            val ready = Wording.ready(player.ready, Wording.ReadyPlace.Player)
+            val ready =
+                if (player.voice == PlayerVoice.Finished) stringResource(R.string.player_again)
+                else Wording.ready(player.ready, Wording.ReadyPlace.Player)
             val change = stringResource(R.string.change_who, voice)
             Column(
                 Modifier.weight(1f)

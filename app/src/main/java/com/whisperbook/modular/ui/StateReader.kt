@@ -135,6 +135,31 @@ internal object StateReader {
         }
     }
 
+    /**
+     * How far each chapter that is read aloud was heard, in the book's order, for [heardToTheEnd].
+     * Empty for a long book open one part at a time: its view lists only the open part, so it
+     * cannot say whether the last line of the book was heard.
+     */
+    fun hearing(book: JSONObject, snapshot: JSONObject): List<ChapterHearing> {
+        if (WindowReader.isWindowView(snapshot)) return emptyList()
+        val reading = snapshot.optJSONObject("reading") ?: book.optJSONObject("reading")
+        val selection =
+            snapshot.optJSONArray("chapter_selection")?.let { values ->
+                (0 until values.length()).map { values.getString(it) }.toSet()
+            }
+        val scripted = snapshot.optJSONObject("script_refs")
+        // The last line read aloud in each chapter: the plumbing lists lines in reading order.
+        val lastHeard = mutableMapOf<String, Boolean>()
+        ReaderLibrary.objects(snapshot.optJSONArray("utterances")).forEach { utterance ->
+            if (utterance.optBoolean("included", true))
+                lastHeard[utterance.optString("chapter_id")] = utterance.optBoolean("heard_complete")
+        }
+        return ReaderLibrary.objects(reading?.optJSONArray("chapters"))
+            .map { it.getString("chapter_id") }
+            .filter { selection == null || it in selection }
+            .map { ChapterHearing(planned = scripted?.has(it) == true, lastLineHeard = lastHeard[it]) }
+    }
+
     /** Names of the chapters the page can show an opener for, by chapter id. */
     fun chapterNames(chapters: List<Chapter>, snapshot: JSONObject): Map<String, ChapterName> {
         val names = chapters.associate { it.name.id to it.name }.toMutableMap()

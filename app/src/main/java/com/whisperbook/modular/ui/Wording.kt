@@ -103,6 +103,7 @@ internal object Wording {
             PlayerVoice.Waiting -> stringResource(R.string.player_waiting)
             PlayerVoice.ReadyToListen -> stringResource(R.string.player_ready)
             PlayerVoice.Quiet -> stringResource(R.string.player_quiet)
+            PlayerVoice.Finished -> stringResource(R.string.player_finished)
         }
 
     /** The short state at the end of a shelf row; null when the plumbing could not say. */

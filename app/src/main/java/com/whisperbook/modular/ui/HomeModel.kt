@@ -21,6 +21,8 @@ internal data class CurrentStory(
     /** Where the listener is, when known. */
     val chapter: ChapterName?,
     val ready: ReadyAudio,
+    /** The story was heard to its end: the listener has no place in it, and may hear it again. */
+    val finished: Boolean = false,
 )
 
 internal data class ShelfStory(
@@ -125,6 +127,7 @@ internal object Home {
         shelf: List<ShelfFact>,
         import: ImportFact?,
         opening: Boolean,
+        finished: Boolean = false,
     ): HomeModel =
         HomeModel(
             greeting = greetingFor(hour),
@@ -135,9 +138,10 @@ internal object Home {
                         id = currentId,
                         title = storyTitle(currentName, currentTitle),
                         cloth = clothFor(currentId),
-                        started = started,
-                        chapter = chapter,
+                        started = started && !finished,
+                        chapter = chapter.takeUnless { finished },
                         ready = ready,
+                        finished = finished,
                     ),
             shelf =
                 shelf

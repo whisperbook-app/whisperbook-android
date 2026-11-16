@@ -68,6 +68,7 @@ class ScreenModelsTest {
         started: Boolean = true,
         shelf: List<ShelfFact> = emptyList(),
         import: ImportFact? = null,
+        finished: Boolean = false,
     ) =
         Home.build(
             hour = 21,
@@ -79,7 +80,64 @@ class ScreenModelsTest {
             shelf = shelf,
             import = import,
             opening = false,
+            finished = finished,
         )
+
+    // The end of a story
+
+    private fun heard(lastLine: Boolean? = true, planned: Boolean = true) = ChapterHearing(planned, lastLine)
+
+    @Test
+    fun aStoryIsHeardToTheEndWhenNoPlaceIsSavedAndItsLastLineWasHeard() {
+        assertTrue(heardToTheEnd(null, listOf(heard(), heard(), heard())))
+    }
+
+    @Test
+    fun linesSkippedOnTheWayDoNotKeepAStoryFromItsEnd() {
+        assertTrue(heardToTheEnd(null, listOf(heard(lastLine = false), heard())))
+    }
+
+    @Test
+    fun aStoryWithASavedPlaceIsNotAtItsEnd() {
+        assertFalse(heardToTheEnd("u8", listOf(heard(), heard())))
+    }
+
+    @Test
+    fun aStoryMadeReadyButNeverHeardIsNotAtItsEnd() {
+        assertFalse(heardToTheEnd(null, listOf(heard(lastLine = false), heard(lastLine = false))))
+    }
+
+    @Test
+    fun waitingForTheNextChaptersScriptIsNotTheEnd() {
+        val waiting = listOf(heard(), heard(lastLine = null, planned = false))
+        assertFalse(heardToTheEnd(null, waiting))
+    }
+
+    @Test
+    fun aLastChapterWithNothingReadAloudLeavesTheEndToTheOneBefore() {
+        assertTrue(heardToTheEnd(null, listOf(heard(), heard(lastLine = null))))
+        assertFalse(heardToTheEnd(null, listOf(heard(lastLine = false), heard(lastLine = null))))
+    }
+
+    @Test
+    fun aStoryWithNothingReadAloudHasNoEndToReach() {
+        assertFalse(heardToTheEnd(null, emptyList()))
+        assertFalse(heardToTheEnd(null, listOf(heard(lastLine = null))))
+    }
+
+    @Test
+    fun homeSaysAFinishedStoryWasHeardToTheEndAndNamesNoChapter() {
+        val current = home(started = false, finished = true).current!!
+        assertTrue(current.finished)
+        assertNull(current.chapter)
+        assertFalse(current.started)
+    }
+
+    @Test
+    fun aStoryInProgressIsNotFinished() {
+        assertFalse(home().current!!.finished)
+        assertEquals("The Crossing", home().current!!.chapter?.title)
+    }
 
     @Test
     fun homeShowsTheCurrentBookWithItsChapterAndWhatIsReady() {

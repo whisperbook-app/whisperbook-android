@@ -314,6 +314,15 @@ internal fun MainActivity.ReaderHost() {
         remember(lines, lineId, snapshot.optLong("revision")) {
             StateReader.currentChapterId(snapshot, lines, lineId)
         }
+    // Read from the plumbing's own state, so a finished story still says so after the app restarts.
+    val finished =
+        remember(currentBook?.optString("id"), snapshot.optLong("revision")) {
+            currentBook != null &&
+                heardToTheEnd(
+                    StateReader.savedLineId(snapshot),
+                    StateReader.hearing(currentBook, snapshot),
+                )
+        }
     val reading =
         ReadingModel(
             items = items,
@@ -329,6 +338,7 @@ internal fun MainActivity.ReaderHost() {
                         preparing = preparing,
                         refreshing = refreshing,
                         pace = pace,
+                        finished = finished,
                     ),
                     ready,
                     line,
@@ -517,6 +527,7 @@ internal fun MainActivity.ReaderHost() {
                     shelf = shelf,
                     import = StateReader.import(documentImport),
                     opening = importing,
+                    finished = finished,
                 ),
                 HomeActions(
                     onContinue = { nav.open(Screen.Reading) },
@@ -594,7 +605,8 @@ internal fun MainActivity.ReaderHost() {
                             currentBook?.optString("title"),
                         ),
                     chapters = chapters,
-                    currentChapterId = currentChapterId,
+                    // A finished story has no bookmark: its last chapter is heard like the others.
+                    currentChapterId = currentChapterId.takeUnless { finished },
                     ready = ready,
                     preparing = preparing,
                     preparingNumber = status.optInt("chapter_index").takeIf { it > 0 },

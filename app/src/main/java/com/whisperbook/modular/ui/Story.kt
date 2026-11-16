@@ -54,6 +54,31 @@ internal data class Chapter(
     val heard: Boolean?,
 )
 
+/** How far one chapter that is read aloud has been heard, as the plumbing tells it. */
+internal data class ChapterHearing(
+    /** The chapter has its script, so its lines are known. */
+    val planned: Boolean,
+    /** Whether its last line read aloud was heard through; null when none of it is read aloud. */
+    val lastLineHeard: Boolean?,
+)
+
+/**
+ * True when the listener heard the story to its end. [chapters] are those read aloud, in the
+ * book's order.
+ *
+ * The Conductor keeps no place in a book whose last line was heard through, exactly as in one
+ * never opened, so the saved place cannot tell the two apart: what was heard does. Lines skipped on
+ * the way do not count against the end; a chapter still waiting for its script after the last
+ * heard line does, because the story then goes on.
+ */
+internal fun heardToTheEnd(savedLineId: String?, chapters: List<ChapterHearing>): Boolean {
+    if (savedLineId != null) return false
+    val closing = chapters.indexOfLast { it.lastLineHeard != null }
+    return closing >= 0 &&
+        chapters[closing].lastLineHeard == true &&
+        chapters.drop(closing + 1).all { it.planned }
+}
+
 /** A person of the story the listener may see. */
 internal data class Person(val id: String, val name: String, val voiceId: String?)
 

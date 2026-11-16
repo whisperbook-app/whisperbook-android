@@ -83,6 +83,9 @@ internal sealed interface PlayerVoice {
 
     data object ReadyToListen : PlayerVoice
 
+    /** The story was heard to its end; pressing play reads it again from the beginning. */
+    data object Finished : PlayerVoice
+
     data object Quiet : PlayerVoice
 }
 
@@ -118,6 +121,8 @@ internal data class PlaybackFacts(
     /** The page is being reloaded after the book changed. */
     val refreshing: Boolean,
     val pace: Float,
+    /** The story was heard to its end, from [heardToTheEnd]. */
+    val finished: Boolean = false,
 )
 
 internal object Reading {
@@ -142,7 +147,8 @@ internal object Reading {
             if (first.startsChapter && chapter != null && title.isNotBlank()) {
                 val heading = openingHeading(lines, index)
                 // What stands before the heading in the book stands before the opener here.
-                if (heading != null) while (index < heading) index = paragraph(lines, index, items)
+                if (heading != null)
+                    while (index < heading) index = paragraph(lines, index, items, setAside = true)
                 items +=
                     ChapterOpener(
                         key = "chapter:${chapter.id}",
@@ -195,8 +201,18 @@ internal object Reading {
         return end
     }
 
-    /** Adds the block that begins at [start] as one paragraph; returns the row after it. */
-    private fun paragraph(lines: List<Line>, start: Int, items: MutableList<ReadingItem>): Int {
+    /**
+     * Adds the block that begins at [start] as one paragraph; returns the row after it. Text the
+     * book [setAside] before a chapter's heading was never the listener's to leave out, so it is
+     * not marked left out, although the plumbing reports it as not included once the chapter is
+     * planned.
+     */
+    private fun paragraph(
+        lines: List<Line>,
+        start: Int,
+        items: MutableList<ReadingItem>,
+        setAside: Boolean = false,
+    ): Int {
         val end = endOfBlock(lines, start)
         items +=
             Paragraph(
@@ -206,7 +222,7 @@ internal object Reading {
                         Sentence(
                             id = line.id?.takeIf { it.isNotEmpty() },
                             text = line.text.trim(),
-                            leftOut = !line.included,
+                            leftOut = !line.included && !setAside,
                             pendingChapterId = line.chapterId.takeIf { line.pending },
                         )
                     },
@@ -238,13 +254,14 @@ internal object Reading {
                 when {
                     facts.playing && who != null -> PlayerVoice.Speaking(who)
                     facts.wantsToPlay && facts.preparing && !facts.playing -> PlayerVoice.Waiting
+                    facts.finished && !facts.playing -> PlayerVoice.Finished
                     who != null && (facts.holdsLine || facts.queueReady) -> PlayerVoice.Next(who)
                     facts.queueReady || facts.playing -> PlayerVoice.ReadyToListen
                     else -> PlayerVoice.Quiet
                 },
             ready = ready,
             pace = facts.pace,
-            lineId = line?.id,
+            lineId = line?.id.takeUnless { facts.finished && !facts.playing },
         )
     }
 

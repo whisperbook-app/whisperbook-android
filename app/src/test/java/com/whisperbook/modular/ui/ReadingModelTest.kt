@@ -85,6 +85,22 @@ class ReadingModelTest {
     }
 
     @Test
+    fun aTitleLineBeforeTheOpenerIsNotCrossedOutOnceItsChapterIsPlanned() {
+        // Once a chapter is planned, the plumbing reports text that is never read aloud as not
+        // included, exactly as it reports a line the listener left out.
+        val lines =
+            listOf(
+                row("b1", "chapter-1", "The Lamp Keeper", starts = true, aside = true)
+                    .copy(included = false),
+                row("b2", "chapter-1", "Chapter 1", heading = true),
+                row("b3", "chapter-1", "The fog came in before supper.", id = "u1"),
+            )
+        val title = Reading.items(lines, twoChapters).first() as Paragraph
+        assertEquals("The Lamp Keeper", title.text)
+        assertFalse("The book's own title is not a line the listener left out", title.sentences.single().leftOut)
+    }
+
+    @Test
     fun aChapterThatBeginsWithTextReadAloudKeepsThatTextUnderItsOpener() {
         val lines =
             listOf(
@@ -174,6 +190,38 @@ class ReadingModelTest {
         assertEquals(PlayerVoice.Next(Speaker.Named("Tom")), player.voice)
         assertEquals(PlayerButton.Play, player.button)
         assertTrue(player.enabled)
+    }
+
+    @Test
+    fun atTheEndOfTheStoryThePlayerSaysSoAndOffersToPlayItAgain() {
+        // What the app sees right after the last line: the player still holds it, nothing lies ahead.
+        val ended =
+            SampleStory.playing.copy(playing = false, wantsToPlay = false, ended = true, finished = true)
+        val player = model("u8", ended).player
+        assertEquals(PlayerVoice.Finished, player.voice)
+        assertEquals(PlayerButton.Play, player.button)
+        assertTrue(player.enabled)
+        assertNull("No line is waiting for a speaker at the end", player.lineId)
+    }
+
+    @Test
+    fun aFinishedStoryOpenedLaterSaysSoWithoutAHeldLine() {
+        val reopened =
+            SampleStory.playing.copy(
+                playing = false,
+                wantsToPlay = false,
+                holdsLine = false,
+                finished = true,
+            )
+        val player = Reading.player(reopened, twelve, null, emptyMap())
+        assertEquals(PlayerVoice.Finished, player.voice)
+        assertEquals(PlayerButton.Play, player.button)
+    }
+
+    @Test
+    fun soundComingAgainAfterTheEndNamesTheSpeaker() {
+        val again = SampleStory.playing.copy(finished = true)
+        assertEquals(PlayerVoice.Speaking(Speaker.Named("Elsa")), model("u3", again).player.voice)
     }
 
     @Test

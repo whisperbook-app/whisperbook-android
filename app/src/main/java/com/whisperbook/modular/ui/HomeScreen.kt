@@ -66,8 +66,11 @@ internal fun HomeScreen(model: HomeModel, actions: HomeActions, notice: @Composa
                         Text(model.greeting, style = Type.Label, color = wb.soft)
                         Text(
                             stringResource(
-                                if (current?.started == true) R.string.home_go_on
-                                else R.string.home_begin
+                                when {
+                                    current?.finished == true -> R.string.home_again
+                                    current?.started == true -> R.string.home_go_on
+                                    else -> R.string.home_begin
+                                }
                             ),
                             style = Type.Display,
                             color = wb.ink,
@@ -84,8 +87,11 @@ internal fun HomeScreen(model: HomeModel, actions: HomeActions, notice: @Composa
                         Gap(Measure.GapBlock)
                         PrimaryButton(
                             stringResource(
-                                if (current.started) R.string.continue_story
-                                else R.string.begin_story
+                                when {
+                                    current.finished -> R.string.hear_again
+                                    current.started -> R.string.continue_story
+                                    else -> R.string.begin_story
+                                }
                             ),
                             actions.onContinue,
                             Modifier.fillMaxWidth(),
@@ -159,7 +165,8 @@ private fun CurrentStoryBlock(story: CurrentStory) {
                 Text(Wording.chapterLine(it), style = Type.Note, color = wb.soft)
             }
             Text(
-                Wording.ready(story.ready, Wording.ReadyPlace.Home),
+                if (story.finished) stringResource(R.string.heard_to_end)
+                else Wording.ready(story.ready, Wording.ReadyPlace.Home),
                 style = Type.Note,
                 color = wb.soft,
             )

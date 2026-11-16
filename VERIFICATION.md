@@ -1,5 +1,36 @@
 # Verification — 2026-11-16
 
+## 1.2.3 / code 14 — the end of a story, 2026-11-16
+
+What changed since 1.2.2, both found by playing a real book to its end:
+
+- **A story heard to its end says so.** The shelf reads "Shall we hear it again?", "Heard to the end." and "Hear it again"; the reading page's player reads "The end of the story · Play to hear it again"; Contents shows the last chapter as heard instead of "you are here". Before, a finished story looked like one never started ("Shall we begin?", "Not ready yet").
+  - Cause, read in the Conductor's source: when the last line of the last chapter is heard through, the Conductor clears the saved place (`advance_playback`), and it does not publish its own "completed through" mark. The screens took "no saved place" to mean "never started".
+  - Rule (`heardToTheEnd` in `ui/Story.kt`): no place is saved, the last line read aloud was heard through, and no later chapter is still waiting for its script. Lines skipped on the way do not count against the end. It is read from the book's own state, so it holds after the app restarts.
+- **The book's title line is no longer crossed out.** Once a chapter is planned, text that is never read aloud is reported as not included, like a line the listener left out, and the title line above "Chapter 1" was drawn struck through. What the book sets aside before a chapter's heading is now shown plain.
+
+Run on the development machine, Gradle strictly offline:
+
+- `./gradlew --offline testDebugUnitTest`: **140 tests, 0 failures, 0 errors** (127 for 1.2.2). The 13 new ones are 9 in `ScreenModelsTest` and 4 in `ReadingModelTest`; 7 were seen failing on their assertions first, the other 6 guard the cases that must stay "not finished".
+- `./gradlew --offline lintDebug`: **0 errors, 7 warnings**, as before. Debug APK and instrumentation APK build.
+
+Run by hand on a throwaway emulator (API 37 image, created and deleted for this; every call pinned to its serial). **No voice pack and no download:** "Neural narration for new English books" was switched off in Offline models, so the book was prepared with the emulator's own system voice.
+
+- A two-chapter text with a title line: imported, prepared (5 of 5 passages), played to the end.
+- At the end: the reading page, the shelf and Contents read as described above, in day and night. After force-stopping and reopening the app, the same. Pressing Play starts the story again and the screens go back to "is speaking" and "Shall we go on?"; at the second end they say "heard to the end" again. No crash in the log.
+- The title line is shown plain after preparation.
+- `BookTitleAcceptanceTest` **1 test, OK**; `ReadingViewsAcceptanceTest` **4 tests, OK** on this build.
+
+**Limits of this change:**
+
+1. **A long book does not get the finished state.** A book with a chapter of more than 64 passages is opened one part at a time, and that view does not say whether the last line of the book was heard. Such a book still looks never started after its end. The fact exists inside the Conductor; publishing it in the book's head is a Conductor change and needs a rebuilt Conductor library for Android.
+2. For the same reason, **a finished book that is not the open one** still reads "not started" in the shelf list.
+3. Someone who jumps into the middle of the last line and hears only its end reaches the end without the last line counting as heard through; the story then still looks never started.
+
+**Seen and not changed:** a book that was prepared but never played already reads "Shall we go on?" and "Continue the story", because the Conductor gives it a place as soon as its first chapter is planned.
+
+**Not run for this build:** `PlaybackAcceptanceTest` and `WindowPlaybackAcceptanceTest` (they require the neural voice pack, which was deleted with the earlier emulator), the other instrumentation classes, anything on a phone.
+
 ## 1.2.2 / code 13 — the title seen with a real book, 2026-11-16
 
 What changed since 1.2.1, all found by running a real import:
