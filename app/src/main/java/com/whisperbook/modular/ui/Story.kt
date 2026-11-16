@@ -30,7 +30,13 @@ internal data class Line(
     val heading: Boolean = false,
     /** True when this row is known to be the first of its chapter. */
     val startsChapter: Boolean = false,
+    /** True for text the book keeps but never reads aloud: a title line, a title page, a note. */
+    val aside: Boolean = false,
 )
+
+/** Whether a reading block of this role is kept in the book but never read aloud. */
+internal fun isSetAside(role: String?): Boolean =
+    !role.isNullOrEmpty() && role !in setOf("narration", "dialogue", "heading")
 
 /** A chapter's name and its place in the book (zero-based), when the place is known. */
 internal data class ChapterName(val id: String, val title: String, val index: Int?)

@@ -3,7 +3,14 @@ package com.whisperbook.modular
 /** Defaults for new imports only. Existing books always resolve their immutable profile. */
 internal object VoiceRouting {
     fun defaultAdapterVersion(module: String): String =
-        if (module in setOf("document", "voice", "voice-fr")) "1.1.0" else "1.0.0"
+        when (module) {
+            // 1.3.0 is the first Document that gives a text file's own title and keeps that
+            // title line out of the chapters. A request pinned lower gets neither, whatever
+            // library is installed, so the bundled library must be 1.3.0 or later.
+            "document" -> "1.3.0"
+            "voice", "voice-fr" -> "1.1.0"
+            else -> "1.0.0"
+        }
 
     fun moduleForLanguage(language: String): String =
         when (language) {

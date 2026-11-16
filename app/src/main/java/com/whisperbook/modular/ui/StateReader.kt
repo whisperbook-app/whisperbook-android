@@ -60,6 +60,7 @@ internal object StateReader {
                     else -> changes
                 }
             previousChapter = chapter
+            val role = text(passage, "role") ?: block?.let { roles[it] }
             Line(
                 key = passage.optString("utterance_id", passage.optString("block_id")),
                 id = id,
@@ -72,8 +73,9 @@ internal object StateReader {
                 recorded = passage.optJSONObject("adopted_take") != null,
                 heard = passage.optBoolean("heard_complete"),
                 pending = passage.optBoolean("analysis_pending"),
-                heading = (text(passage, "role") ?: block?.let { roles[it] }) == "heading",
+                heading = role == "heading",
                 startsChapter = starts,
+                aside = isSetAside(role),
             )
         }
     }

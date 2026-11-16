@@ -9,7 +9,8 @@ class VoiceRoutingTest {
         assertEquals("1.1.0", VoiceRouting.defaultAdapterVersion("voice"))
         assertEquals("1.1.0", VoiceRouting.defaultAdapterVersion("voice-fr"))
         assertEquals("1.0.0", VoiceRouting.defaultAdapterVersion("cast"))
-        assertEquals("1.1.0", VoiceRouting.defaultAdapterVersion("document"))
+        // Document 1.3.0 is the first that gives a text file's own title (reading_book.title).
+        assertEquals("1.3.0", VoiceRouting.defaultAdapterVersion("document"))
         assertEquals("1.0.0", VoiceRouting.defaultAdapterVersion("conductor"))
     }
 

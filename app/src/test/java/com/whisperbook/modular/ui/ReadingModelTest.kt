@@ -23,6 +23,109 @@ class ReadingModelTest {
         assertTrue(items.filterIsInstance<Paragraph>().none { it.text == "The Crossing" })
     }
 
+    // A book whose first chapter begins with a line that is not read aloud: a title line in a
+    // text file, a title page in an EPUB. Rows are in the book's own order.
+    private fun row(
+        block: String,
+        chapter: String,
+        text: String,
+        id: String? = null,
+        heading: Boolean = false,
+        starts: Boolean = false,
+        aside: Boolean = false,
+    ) =
+        Line(
+            key = block,
+            id = id,
+            chapterId = chapter,
+            blockId = block,
+            text = text,
+            // Before a chapter is planned every row counts as included, set aside or not.
+            included = true,
+            heading = heading,
+            startsChapter = starts,
+            aside = aside,
+        )
+
+    private val twoChapters =
+        mapOf(
+            "chapter-1" to ChapterName("chapter-1", "Chapter 1", 0),
+            "chapter-2" to ChapterName("chapter-2", "Chapter 2", 1),
+        )
+
+    private fun page(lines: List<Line>) =
+        Reading.items(lines, twoChapters).map {
+            when (it) {
+                is ChapterOpener -> "opener: ${it.title}"
+                is Paragraph -> (if (it.heading) "heading: " else "text: ") + it.text
+                else -> it.toString()
+            }
+        }
+
+    @Test
+    fun whatStandsBeforeAChaptersHeadingStandsBeforeItsOpenerAndTheHeadingIsNotRepeated() {
+        val lines =
+            listOf(
+                row("b1", "chapter-1", "The Lamp Keeper", starts = true, aside = true),
+                row("b2", "chapter-1", "Chapter 1", heading = true),
+                row("b3", "chapter-1", "The fog came in before supper.", id = "u1"),
+                row("b4", "chapter-2", "Chapter 2", heading = true, starts = true),
+                row("b5", "chapter-2", "The letter arrived on a Tuesday.", id = "u2"),
+            )
+        assertEquals(
+            listOf(
+                "text: The Lamp Keeper",
+                "opener: Chapter 1",
+                "text: The fog came in before supper.",
+                "opener: Chapter 2",
+                "text: The letter arrived on a Tuesday.",
+            ),
+            page(lines),
+        )
+    }
+
+    @Test
+    fun aChapterThatBeginsWithTextReadAloudKeepsThatTextUnderItsOpener() {
+        val lines =
+            listOf(
+                row("b1", "chapter-1", "It began in the fog.", id = "u1", starts = true),
+                row("b2", "chapter-1", "A Later Heading", heading = true),
+                row("b3", "chapter-1", "The fog came in before supper.", id = "u2"),
+            )
+        assertEquals(
+            listOf(
+                "opener: Chapter 1",
+                "text: It began in the fog.",
+                "heading: A Later Heading",
+                "text: The fog came in before supper.",
+            ),
+            page(lines),
+        )
+    }
+
+    @Test
+    fun aChapterWithFrontMatterAndNoHeadingKeepsItUnderTheOpener() {
+        val lines =
+            listOf(
+                row("b1", "chapter-1", "iii", starts = true, aside = true),
+                row("b2", "chapter-1", "The fog came in before supper.", id = "u1"),
+            )
+        assertEquals(listOf("opener: Chapter 1", "text: iii", "text: The fog came in before supper."), page(lines))
+    }
+
+    @Test
+    fun furnitureAndNotesAreSetAsideAndStoryTextIsNot() {
+        assertTrue(isSetAside("furniture"))
+        assertTrue(isSetAside("note"))
+        assertTrue(isSetAside("unknown"))
+        assertFalse(isSetAside("narration"))
+        assertFalse(isSetAside("dialogue"))
+        assertFalse(isSetAside("heading"))
+        // A row whose role is not known is treated as story text.
+        assertFalse(isSetAside(null))
+        assertFalse(isSetAside(""))
+    }
+
     @Test
     fun sentencesOfOneBlockMakeOneParagraphInOrder() {
         val second = model().items.filterIsInstance<Paragraph>()[1]

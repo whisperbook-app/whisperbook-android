@@ -140,53 +140,79 @@ internal object Reading {
             val title =
                 chapter?.title?.ifBlank { if (first.heading) first.text.trim() else "" }.orEmpty()
             if (first.startsChapter && chapter != null && title.isNotBlank()) {
-                val foldsHeading = first.heading
+                val heading = openingHeading(lines, index)
+                // What stands before the heading in the book stands before the opener here.
+                if (heading != null) while (index < heading) index = paragraph(lines, index, items)
                 items +=
                     ChapterOpener(
                         key = "chapter:${chapter.id}",
                         number = chapter.index?.plus(1)?.takeUnless { titleGivesNumber(title) },
                         title = title,
-                        lineId = if (foldsHeading) first.id else null,
+                        lineId = heading?.let { lines[it].id },
                     )
-                if (foldsHeading) {
+                if (heading != null) {
                     // The heading's block is shown as the opener's title, not again as text.
-                    val block = first.blockId
-                    index++
-                    while (block != null && index < lines.size && lines[index].blockId == block &&
-                        lines[index].chapterId == first.chapterId && !lines[index].startsChapter)
-                        index++
+                    index = endOfBlock(lines, heading)
                     continue
                 }
             }
-            val block = first.blockId
-            val sentences = mutableListOf<Sentence>()
-            var end = index
-            do {
-                val line = lines[end]
-                sentences +=
-                    Sentence(
-                        id = line.id?.takeIf { it.isNotEmpty() },
-                        text = line.text.trim(),
-                        leftOut = !line.included,
-                        pendingChapterId = line.chapterId.takeIf { line.pending },
-                    )
-                end++
-            } while (
-                block != null &&
-                    end < lines.size &&
-                    lines[end].blockId == block &&
-                    lines[end].chapterId == first.chapterId &&
-                    !lines[end].startsChapter
-            )
-            items +=
-                Paragraph(
-                    key = "text:${first.key}",
-                    sentences = sentences,
-                    heading = first.heading,
-                )
-            index = end
+            index = paragraph(lines, index, items)
         }
         return items
+    }
+
+    /**
+     * Where the heading that opens a chapter stands: on the chapter's first row, or after rows
+     * the book sets aside (a title line, a title page). Null when the chapter begins with story
+     * text or has no heading; its opener then folds nothing. "Left out" cannot tell these rows
+     * apart: before a chapter is planned every row counts as included.
+     */
+    private fun openingHeading(lines: List<Line>, start: Int): Int? {
+        var at = start
+        while (
+            at < lines.size &&
+                lines[at].chapterId == lines[start].chapterId &&
+                (at == start || !lines[at].startsChapter)
+        ) {
+            if (lines[at].heading) return at
+            if (!lines[at].aside) return null
+            at++
+        }
+        return null
+    }
+
+    /** The row after the last row of the block that begins at [start]. */
+    private fun endOfBlock(lines: List<Line>, start: Int): Int {
+        val first = lines[start]
+        var end = start + 1
+        while (
+            first.blockId != null &&
+                end < lines.size &&
+                lines[end].blockId == first.blockId &&
+                lines[end].chapterId == first.chapterId &&
+                !lines[end].startsChapter
+        ) end++
+        return end
+    }
+
+    /** Adds the block that begins at [start] as one paragraph; returns the row after it. */
+    private fun paragraph(lines: List<Line>, start: Int, items: MutableList<ReadingItem>): Int {
+        val end = endOfBlock(lines, start)
+        items +=
+            Paragraph(
+                key = "text:${lines[start].key}",
+                sentences =
+                    lines.subList(start, end).map { line ->
+                        Sentence(
+                            id = line.id?.takeIf { it.isNotEmpty() },
+                            text = line.text.trim(),
+                            leftOut = !line.included,
+                            pendingChapterId = line.chapterId.takeIf { line.pending },
+                        )
+                    },
+                heading = lines[start].heading,
+            )
+        return end
     }
 
     fun player(

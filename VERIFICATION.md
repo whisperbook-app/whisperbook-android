@@ -1,5 +1,27 @@
 # Verification — 2026-11-16
 
+## 1.2.2 / code 13 — the title seen with a real book, 2026-11-16
+
+What changed since 1.2.1, all found by running a real import:
+
+- New imports pin Document **1.3.0** (they pinned 1.1.0). A request pinned lower gets no title and no title-line rule whatever library is installed, so 1.2.1 could never have shown a title. The bundled Document library must now be 1.3.0 or later; an older one refuses the profile.
+- The reading page puts what stands before a chapter's heading before that chapter's opener, and no longer prints the heading twice. It decides by the block's role (set aside or not), because before a chapter is prepared every row counts as included. This also covers an EPUB title page.
+
+The Document library used here was built on this machine from `handoff/text-title` (`63a96d4`, Document 1.3.0): compiled as a static library by the official Rust 1.99.1 compiler in the local `rust:1.99-trixie` container with the downloaded `rust-std-1.99.1-aarch64-linux-android` (SHA-256 checked against the publisher's), then linked with NDK 27.1.12297006. SHA-256 prefix `031ddf396dbc0881`; same three exported symbols, same system libraries and same 16 KB alignment as the library it replaces (`dc3a5e8a198eb10e`, kept aside, not deleted). It is untracked like the others. The other six libraries are unchanged.
+
+Run on the development machine, Gradle strictly offline:
+
+- `./gradlew --offline testDebugUnitTest`: **127 tests, 0 failures, 0 errors** (123 for 1.2.1; the 4 new ones are in `ReadingModelTest`, and `VoiceRoutingTest` changed its expected Document version; each was seen failing first).
+- `./gradlew --offline lintDebug`: **0 errors, 7 warnings**, as before. Debug APK and instrumentation APK build.
+
+Run on a throwaway emulator (API 37 image, created and deleted for this; every call pinned to its serial; no Gradle `connected*` task), with the new library:
+
+- `BookTitleAcceptanceTest` (imports a text through the native processors): **fails** on a build that pins Document 1.1.0 (title empty) and **passes** on this build: the book's title is "The Lamp Keeper", its chapters are "Chapter 1", "Chapter 2", "Chapter 3", and the book record, the shelf summary and the reading artifact all carry the title.
+- `ReadingViewsAcceptanceTest`: **4 tests, OK** on this build.
+- Seen on screen, day and night (captures in the architecture repository, `docs/architecture/reviews/assets/2026-11-16-book-title/`): the shelf and the cover say "The Lamp Keeper"; the contents page names the book and lists three chapters; the reading page shows the title line, then "Chapter 1" once, then the text. A book imported under a name with no title line of its own still shows that name.
+
+**Not run:** preparation and playback (they need a voice pack), the other instrumentation classes, anything on a phone. **Seen and not changed:** the title line sits close under the top bar of the reading page; a chapter's name on the line below "Chapter 1" ("The Harbour") is still shown and read as an ordinary sentence.
+
 ## 1.2.1 / code 12 — the book's own title, 2026-11-16
 
 What changed: a book is called by the title its own text gives (`reading_book.title`, contract proposal `582a055`), and by its file name without extension when the text gives none. The import keeps the title in the book record; the shelf, the contents page, the story settings and the playback notification show it. Nothing else changed.
@@ -15,7 +37,7 @@ Run on a throwaway emulator (API 37 image, created for this and deleted afterwar
 - `ReadingViewsAcceptanceTest#theBooksOwnTitleIsKeptInTheReadingViewAndInTheBookSummary`: **fails** on a build without the reading-view change ("No value for title") and **passes** on this build.
 - The whole class `ReadingViewsAcceptanceTest`: **4 tests, OK**. One of them imports a text through the native processors, so the import still works with the title field added to the book record.
 
-**Not shown, and why:** a real book appearing under its own title. The native libraries in `jniLibs` are the same prebuilt, untracked files as for 1.2.0 and contain Document 1.2.0, which writes no title; with them every book still shows its file name, which is the fallback path. Seeing "The Lamp Keeper" on the shelf needs `libwhisperbook_document.so` rebuilt from Document 1.3.0 (`handoff/text-title`, `63a96d4`), and the Rust standard library for `aarch64-linux-android` is not installed on this machine. No other instrumentation test was run, and nothing was run on a phone.
+**Not shown, and why:** a real book appearing under its own title. The native libraries in `jniLibs` are the same prebuilt, untracked files as for 1.2.0. Their Document library writes no title; with it every book still shows its file name, which is the fallback path. (Corrected in 1.2.2: this entry first said that library was Document 1.2.0. It is older: it has no block-language code at all. Its exact version is still not established.) Seeing "The Lamp Keeper" on the shelf needs `libwhisperbook_document.so` rebuilt from Document 1.3.0 (`handoff/text-title`, `63a96d4`), and the Rust standard library for `aarch64-linux-android` is not installed on this machine. No other instrumentation test was run, and nothing was run on a phone.
 
 ## 1.2.0 / code 11 — merge and designed interface, 2026-11-16
 
