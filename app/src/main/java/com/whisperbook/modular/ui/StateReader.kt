@@ -38,14 +38,15 @@ internal object StateReader {
                         it.optLong("ordinal", -1)
                 }
             else emptyMap()
+        // A long book's rows are its spoken lines, which carry no role; the book's own record
+        // keeps each block's role, so a title line and a heading are known for what they are.
         val roles =
-            if (windowed) emptyMap()
-            else
-                ReaderLibrary.objects(
-                        (snapshot.optJSONObject("reading") ?: book.optJSONObject("reading"))
-                            ?.optJSONArray("blocks")
-                    )
-                    .associate { it.optString("block_id") to it.optString("role") }
+            ReaderLibrary.objects(
+                    (snapshot.optJSONObject("reading")?.takeUnless { windowed }
+                            ?: book.optJSONObject("reading"))
+                        ?.optJSONArray("blocks")
+                )
+                .associate { it.optString("block_id") to it.optString("role") }
         val textOffset = snapshot.optLong("window_text_offset")
         var previousChapter: String? = null
         return ReaderLibrary.objects(passages).mapIndexed { index, passage ->
@@ -134,6 +135,14 @@ internal object StateReader {
             )
         }
     }
+
+    /**
+     * The Conductor's own word on whether the story stands at its end, for [storyFinished]: the
+     * head of a long book carries `playback_ended` (from Conductor 1.4.0; an older one never says
+     * so). Null for a whole book, whose view has no head and lists every line instead.
+     */
+    fun publishedEnd(snapshot: JSONObject): Boolean? =
+        snapshot.optJSONObject("window_head")?.optBoolean("playback_ended")
 
     /**
      * How far each chapter that is read aloud was heard, in the book's order, for [heardToTheEnd].

@@ -41,6 +41,9 @@ internal sealed interface ShelfState {
     /** The plumbing could not be asked about this book. */
     data object Unknown : ShelfState
 
+    /** Heard to its end, by the Conductor's own word. */
+    data object Finished : ShelfState
+
     val started: Boolean
         get() = this is Reading
 }
@@ -54,6 +57,8 @@ internal data class ShelfFact(
     val chapterIndex: Int?,
     /** The title the book's own text gives; null when it gives none. */
     val title: String? = null,
+    /** The Conductor says the story stands at its end (`playback_ended` in the book's head). */
+    val finished: Boolean = false,
 )
 
 /** A document import in progress, stopped or failed, in the plumbing's own words. */
@@ -152,10 +157,11 @@ internal object Home {
                             title = storyTitle(it.name, it.title),
                             cloth = clothFor(it.id),
                             state =
-                                when (it.started) {
-                                    null -> ShelfState.Unknown
-                                    false -> ShelfState.NotStarted
-                                    true -> ShelfState.Reading(it.chapterIndex?.plus(1))
+                                when {
+                                    it.finished -> ShelfState.Finished
+                                    it.started == null -> ShelfState.Unknown
+                                    it.started -> ShelfState.Reading(it.chapterIndex?.plus(1))
+                                    else -> ShelfState.NotStarted
                                 },
                         )
                     },

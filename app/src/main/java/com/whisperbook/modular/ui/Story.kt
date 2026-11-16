@@ -79,6 +79,18 @@ internal fun heardToTheEnd(savedLineId: String?, chapters: List<ChapterHearing>)
         chapters.drop(closing + 1).all { it.planned }
 }
 
+/**
+ * Whether the open story is finished. [published] is the Conductor's own word (`playback_ended` in
+ * the book's head): true or false when the view carries a head, null when it does not. A long
+ * book, open one part at a time, has only that word; a whole book's view lists every line, and
+ * [heardToTheEnd] reads it.
+ */
+internal fun storyFinished(
+    published: Boolean?,
+    savedLineId: String?,
+    chapters: List<ChapterHearing>,
+): Boolean = published ?: heardToTheEnd(savedLineId, chapters)
+
 /** A person of the story the listener may see. */
 internal data class Person(val id: String, val name: String, val voiceId: String?)
 

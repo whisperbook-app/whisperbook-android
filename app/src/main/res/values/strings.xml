@@ -29,6 +29,7 @@
     <string name="shelf_not_started">not started</string>
     <string name="shelf_chapter">chapter %1$s</string>
     <string name="shelf_started">started</string>
+    <string name="shelf_finished">heard to the end</string>
     <string name="shelf_description">%1$s, %2$s</string>
     <string name="add_story">Add a story</string>
     <string name="opening_story">Opening your story…</string>

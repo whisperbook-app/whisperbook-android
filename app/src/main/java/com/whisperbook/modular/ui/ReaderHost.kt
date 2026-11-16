@@ -59,7 +59,7 @@ private fun MainActivity.shelfFact(summary: JSONObject): ShelfFact {
                     ReaderLibrary.objects(composition.windowPage(head, "chapters").optJSONArray("items"))
                         .indexOfFirst { it.optString("chapter_id") == chapter }
                         .takeIf { it >= 0 }
-            ShelfFact(id, name, started, index, title)
+            ShelfFact(id, name, started, index, title, head.optBoolean("playback_ended"))
         }
         .getOrElse { ShelfFact(id, name, null, null, title) }
 }
@@ -318,7 +318,8 @@ internal fun MainActivity.ReaderHost() {
     val finished =
         remember(currentBook?.optString("id"), snapshot.optLong("revision")) {
             currentBook != null &&
-                heardToTheEnd(
+                storyFinished(
+                    StateReader.publishedEnd(snapshot),
                     StateReader.savedLineId(snapshot),
                     StateReader.hearing(currentBook, snapshot),
                 )
@@ -465,6 +466,29 @@ internal fun MainActivity.ReaderHost() {
         if (!place.playing) controller?.pause()
     }
 
+    /**
+     * Plays a finished story from its first line. A long book keeps no queue once playback holds
+     * no line, and may show a later part: read its first part afresh and start there.
+     */
+    fun hearAgain() {
+        val bookNow = book ?: return
+        val first =
+            runCatching {
+                    composition
+                        .observeForUi(bookNow.getString("id"), boundedBeforeScript = true)
+                        .getJSONObject("snapshot")
+                }
+                .getOrNull() ?: return
+        val lineId =
+            Reading.firstToHear(
+                StateReader.lines(ReaderLibrary.readingPassages(bookNow, first), bookNow, first)
+            ) ?: return
+        textChosen = false
+        windowCursor = null
+        jumpToTop = true
+        play(loadPlaylist(lineId, observed = first), 0)
+    }
+
     val savedForReview = stringResource(R.string.saved_for_review)
     val resources = LocalResources.current
     fun outcome(done: String): (MainActivity.CorrectionOutcome) -> Unit = { result ->
@@ -574,7 +598,9 @@ internal fun MainActivity.ReaderHost() {
                                     (controller?.playbackState != Player.STATE_ENDED || preparing)
                             )
                                 controller?.play()
-                            else if (playlist.length() > 0) play(playlist) else prepare()
+                            else if (playlist.length() > 0) play(playlist)
+                            else if (finished) hearAgain()
+                            else prepare()
                         },
                         onSpeaker = { pickedLineId = reading.player.lineId },
                         onPace = {

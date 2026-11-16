@@ -115,6 +115,7 @@ internal object Wording {
                 state.number?.let { stringResource(R.string.shelf_chapter, Numbers.words(it)) }
                     ?: stringResource(R.string.shelf_started)
             ShelfState.Unknown -> null
+            ShelfState.Finished -> stringResource(R.string.shelf_finished)
         }
 
     /** A chapter's state in words, as Contents shows it. */

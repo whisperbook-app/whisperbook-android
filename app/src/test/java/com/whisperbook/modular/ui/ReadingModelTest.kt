@@ -219,6 +219,38 @@ class ReadingModelTest {
     }
 
     @Test
+    fun aFinishedLongBookWithNothingQueuedStillOffersPlayNotPreparation() {
+        // A long book at its end: no line is held and no recording is queued from a place.
+        val ended =
+            SampleStory.playing.copy(
+                playing = false,
+                wantsToPlay = false,
+                holdsLine = false,
+                queueReady = false,
+                finished = true,
+            )
+        val player = Reading.player(ended, ReadyAudio.None, null, emptyMap())
+        assertEquals(PlayerButton.Play, player.button)
+        assertTrue(player.enabled)
+        assertEquals(PlayerVoice.Finished, player.voice)
+    }
+
+    @Test
+    fun hearingAgainStartsAtTheFirstLineThatCanBePlayed() {
+        val lines =
+            listOf(
+                SampleStory.line(0, "The Long Road", included = false, recorded = false),
+                SampleStory.line(1, "The Crossing", heading = true, id = null),
+                SampleStory.line(2, "A line left out.", included = false),
+                SampleStory.line(3, "Not recorded yet.", recorded = false),
+                SampleStory.line(4, "The ferry was late."),
+                SampleStory.line(5, "Nobody minded."),
+            )
+        assertEquals("u4", Reading.firstToHear(lines))
+        assertNull(Reading.firstToHear(lines.take(4)))
+    }
+
+    @Test
     fun soundComingAgainAfterTheEndNamesTheSpeaker() {
         val again = SampleStory.playing.copy(finished = true)
         assertEquals(PlayerVoice.Speaking(Speaker.Named("Elsa")), model("u3", again).player.voice)

@@ -1,5 +1,42 @@
 # Verification — 2026-11-16
 
+## 1.2.4 / code 15 — the end of a long book, 2026-11-16
+
+What changed since 1.2.3, which could not show the end of a long book or of a book that is not the open one:
+
+- **The Conductor's own word is read.** From Conductor 1.4.0 the book's head carries `playback_ended: true` while the story stands at its end (contract branch `handoff/playback-end`, `f39bc90`; Conductor branch `handoff/playback-end`, `d5f5ee0`). A long book, opened one part at a time, is finished when its head says so; a whole book keeps the 1.2.3 rule, which its view can answer itself (`storyFinished` in `ui/Story.kt`).
+- **The shelf list** shows a finished book that is not the open one as "heard to the end", for long and whole books alike, from the same head.
+- **Play at the end of a long book** starts it again from its first line. Before, the button fell back to "Get the story ready to hear" and ran a preparation the book did not need, because a long book keeps no queue once playback holds no line.
+- **A long book's page after preparation** showed its title line and "Chapter 1" crossed out under the chapter opener: its rows are spoken lines, which carry no role. They now take the role of their block from the book's own record, so the title stands above the opener and the heading is shown once.
+
+The Conductor library used here was built on this machine from the Conductor branch (1.4.0): the official Rust 1.100.0 toolchain with the Android target that `scripts/build-native.sh` keeps in `.toolchain/`, NDK 27.1.12297006, `--offline --locked`, output outside every checkout. SHA-256 prefix `330df313c3159503`; same two exported symbols, same three system libraries and the same 16 KB alignment as the library it replaces (`6d9a9274a8e6c6b9`, kept aside). **The replaced library was several Conductor releases older** (it has neither character identity nor slice analysis), so this is the first time the app ran against the current Conductor.
+
+Run on the development machine, Gradle strictly offline:
+
+- `./gradlew --offline testDebugUnitTest`: **146 tests, 0 failures, 0 errors** (140 for 1.2.3). The 6 new ones: 4 in `ScreenModelsTest`, 2 in `ReadingModelTest`; 5 were seen failing first, 1 guards "not known to be finished".
+- `./gradlew --offline lintDebug`: **0 errors, 7 warnings**, as before.
+
+Run by hand on a throwaway emulator (API 37 image, created and deleted for this; every call pinned to its serial), with the system voice and **no voice pack or download**:
+
+- **A long book** (title line, a first chapter of 72 sentences, a short second chapter; 77 lines planned in windows of 64, 10 and 3): imported, prepared, played to its end. The player then read "The end of the story · Play to hear it again" with a Play button, and the shelf "Shall we hear it again?", still after the app was restarted. Play started it again from chapter 1 and the screens went back to "is speaking" and "Shall we go on?"; the second end brought the finished state back. The Conductor's stored state was copied off and read: all three windows adopted, no line held, the last chapter heard through.
+- **A short whole book** with the same library: imported, prepared, played to its end, finished state as in 1.2.3.
+- **The shelf list**: with either book open, the other read "heard to the end".
+- **The long book's page** after preparation: title line, then "Chapter 1" once, then the text.
+
+**The app's instrumentation classes, old Conductor library against new**, same emulator, app data cleared before each run, the five classes that need a neural pack or a private book left out: **94 tests, 76 pass, 6 skipped by their own opt-in, 12 fail, with each library; the same tests in each list.** No test tells the two libraries apart. The 12 that fail with both:
+
+- 8 in `ReleaseFlowTest` require a device with no network ("Release run must remain offline"); the emulator was online.
+- 1 in `LazyPlanningAcceptanceTest` requires the English neural pack.
+- 3 in `NativeIntegrationTest` (`backgroundPreparationExportsSchemaConformantArtifacts`, `workerPreparesAllChaptersAndAdoptsActualSpeech`, `frenchSampleRetainsEveryAdoptedTake`) fail on what the emulator's system voice produced. The third fails with a different message under each library. Their cause was not looked into.
+
+**Seen and not changed:**
+
+1. The preparation status file keeps "64 of 77" after the later windows are prepared; the audio was all there.
+2. Contents shows a finished long book's chapters as "ready", not "heard": its view does not say, chapter by chapter, what was heard.
+3. Pressing "prepare" on a book whose system voice has changed since (the emulator's speech engine updated itself during the run) stops with "The system voice engine changed since this book was prepared". Playing what is already recorded still works.
+
+**Not run for this build:** the five instrumentation classes that need a neural pack or a private book, anything on a phone, a French book, a real novel.
+
 ## 1.2.3 / code 14 — the end of a story, 2026-11-16
 
 What changed since 1.2.2, both found by playing a real book to its end:
@@ -23,8 +60,8 @@ Run by hand on a throwaway emulator (API 37 image, created and deleted for this;
 
 **Limits of this change:**
 
-1. **A long book does not get the finished state.** A book with a chapter of more than 64 passages is opened one part at a time, and that view does not say whether the last line of the book was heard. Such a book still looks never started after its end. The fact exists inside the Conductor; publishing it in the book's head is a Conductor change and needs a rebuilt Conductor library for Android.
-2. For the same reason, **a finished book that is not the open one** still reads "not started" in the shelf list.
+1. **(Lifted in 1.2.4 with Conductor 1.4.0.) A long book does not get the finished state.** A book with a chapter of more than 64 passages is opened one part at a time, and that view does not say whether the last line of the book was heard. Such a book still looks never started after its end. The fact exists inside the Conductor; publishing it in the book's head is a Conductor change and needs a rebuilt Conductor library for Android.
+2. (Lifted in 1.2.4.) For the same reason, **a finished book that is not the open one** still reads "not started" in the shelf list.
 3. Someone who jumps into the middle of the last line and hears only its end reaches the end without the last line counting as heard through; the story then still looks never started.
 
 **Seen and not changed:** a book that was prepared but never played already reads "Shall we go on?" and "Continue the story", because the Conductor gives it a place as soon as its first chapter is planned.

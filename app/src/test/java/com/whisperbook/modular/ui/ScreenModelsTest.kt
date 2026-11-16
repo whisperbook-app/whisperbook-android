@@ -125,6 +125,40 @@ class ScreenModelsTest {
         assertFalse(heardToTheEnd(null, listOf(heard(lastLine = null))))
     }
 
+    // The Conductor's own word, when the view carries it (the head of a long book).
+
+    @Test
+    fun theConductorsWordThatAStoryEndedIsEnoughWithoutCountingLines() {
+        assertTrue(storyFinished(published = true, savedLineId = null, chapters = emptyList()))
+    }
+
+    @Test
+    fun withoutTheConductorsWordALongBookIsNotKnownToBeFinished() {
+        assertFalse(storyFinished(published = false, savedLineId = null, chapters = emptyList()))
+    }
+
+    @Test
+    fun aViewThatCarriesNoWordFallsBackOnWhatWasHeard() {
+        assertTrue(storyFinished(published = null, savedLineId = null, chapters = listOf(heard(), heard())))
+        assertFalse(storyFinished(published = null, savedLineId = "u8", chapters = listOf(heard(), heard())))
+    }
+
+    @Test
+    fun aFinishedBookOnTheShelfSaysSoInsteadOfNotStarted() {
+        val shelf =
+            home(
+                    shelf =
+                        listOf(
+                            ShelfFact("winter", "Winter Letters.txt", false, null, finished = true),
+                            ShelfFact("nine", "Nine Tales", false, null),
+                        )
+                )
+                .shelf
+        assertEquals(ShelfState.Finished, shelf[0].state)
+        assertEquals(ShelfState.NotStarted, shelf[1].state)
+        assertFalse("A finished book has no place in it", shelf[0].state.started)
+    }
+
     @Test
     fun homeSaysAFinishedStoryWasHeardToTheEndAndNamesNoChapter() {
         val current = home(started = false, finished = true).current!!

@@ -243,13 +243,14 @@ internal object Reading {
             button =
                 when {
                     facts.playing -> PlayerButton.Pause
-                    facts.queueReady || facts.holdsLine -> PlayerButton.Play
+                    // A finished story is played again, never prepared again: its audio exists.
+                    facts.queueReady || facts.holdsLine || facts.finished -> PlayerButton.Play
                     else -> PlayerButton.Prepare
                 },
             enabled =
                 facts.playing ||
                     (!facts.refreshing &&
-                        (!facts.preparing || facts.queueReady || facts.holdsLine)),
+                        (!facts.preparing || facts.queueReady || facts.holdsLine || facts.finished)),
             voice =
                 when {
                     facts.playing && who != null -> PlayerVoice.Speaking(who)
@@ -264,6 +265,10 @@ internal object Reading {
             lineId = line?.id.takeUnless { facts.finished && !facts.playing },
         )
     }
+
+    /** Where hearing a story again starts: the first line of [lines] that has a recording to play. */
+    fun firstToHear(lines: List<Line>): String? =
+        lines.firstOrNull { it.id != null && it.included && it.recorded }?.id
 
     /** The line with this id, when it is on the page. */
     fun line(lines: List<Line>, lineId: String?): Line? =
