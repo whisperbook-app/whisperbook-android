@@ -83,6 +83,34 @@ class ScreenModelsTest {
             finished = finished,
         )
 
+    // The greeting
+
+    @Test
+    fun theGreetingFollowsTheHourOfTheDay() {
+        for (hour in 5..11) assertEquals("hour $hour", "Good morning", greetingFor(hour))
+        for (hour in 12..17) assertEquals("hour $hour", "Good afternoon", greetingFor(hour))
+        for (hour in 18..23) assertEquals("hour $hour", "Good evening", greetingFor(hour))
+    }
+
+    @Test
+    fun lateAtNightTheGreetingIsStillTheEveningsNotAFarewell() {
+        // "Good night" takes leave; someone opening a story at two in the morning is arriving.
+        for (hour in 0..4) assertEquals("hour $hour", "Good evening", greetingFor(hour))
+    }
+
+    @Test
+    fun anHourOutsideTheDayWrapsAroundTheClock() {
+        assertEquals(greetingFor(0), greetingFor(24))
+        assertEquals(greetingFor(5), greetingFor(29))
+        assertEquals(greetingFor(23), greetingFor(-1))
+        assertEquals("Good morning", greetingFor(-15))
+    }
+
+    @Test
+    fun homeGreetsByTheHourItIsGiven() {
+        assertEquals("Good evening", home().greeting)
+    }
+
     // The end of a story
 
     private fun heard(lastLine: Boolean? = true, planned: Boolean = true) = ChapterHearing(planned, lastLine)

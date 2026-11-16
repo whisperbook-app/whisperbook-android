@@ -1,5 +1,15 @@
 # Verification — 2026-11-16
 
+## 1.2.5 / code 16 — the greeting follows the hour, 2026-11-16
+
+The home screen said "Good evening" at every hour: `greetingFor(hour)` had been left for the owner to write, who then asked for it to be written.
+
+- **Rule (`ui/Greeting.kt`):** "Good morning" from 5 to 11, "Good afternoon" from 12 to 17, "Good evening" from 18 through the night to 4. There is no "Good night": it takes leave, and someone opening a story at two in the morning is arriving. An hour outside 0 to 23 wraps around the clock.
+- `./gradlew --offline testDebugUnitTest`: **150 tests, 0 failures, 0 errors** (146 for 1.2.4). The 4 new ones are in `ScreenModelsTest`; 2 were seen failing first, 2 guard the hours that already read "Good evening".
+- `./gradlew --offline lintDebug`: **0 errors, 7 warnings**, as before. Debug APK and instrumentation APK build.
+
+**Not run:** nothing on a device for this change. The morning and afternoon greetings have not been seen on a screen; they are set in the same one-line label as the evening one.
+
 ## 1.2.4 / code 15 — the end of a long book, 2026-11-16
 
 What changed since 1.2.3, which could not show the end of a long book or of a book that is not the open one:
