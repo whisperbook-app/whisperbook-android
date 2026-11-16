@@ -1,5 +1,22 @@
 # Verification — 2026-11-16
 
+## 1.2.1 / code 12 — the book's own title, 2026-11-16
+
+What changed: a book is called by the title its own text gives (`reading_book.title`, contract proposal `582a055`), and by its file name without extension when the text gives none. The import keeps the title in the book record; the shelf, the contents page, the story settings and the playback notification show it. Nothing else changed.
+
+Run on the development machine, Gradle strictly offline, in the worktree at this commit:
+
+- `./gradlew --offline testDebugUnitTest`: **123 tests, 0 failures, 0 errors, 0 skipped** (120 before; the 3 new ones are in `ScreenModelsTest`, two of them seen failing first).
+- `./gradlew --offline lintDebug`: **0 errors, 7 warnings**, the same seven as for 1.2.0.
+- `./gradlew --offline assembleDebug assembleDebugAndroidTest`: both build.
+
+Run on a throwaway emulator (API 37 image, created for this and deleted afterwards; every call pinned to its serial; no Gradle `connected*` task):
+
+- `ReadingViewsAcceptanceTest#theBooksOwnTitleIsKeptInTheReadingViewAndInTheBookSummary`: **fails** on a build without the reading-view change ("No value for title") and **passes** on this build.
+- The whole class `ReadingViewsAcceptanceTest`: **4 tests, OK**. One of them imports a text through the native processors, so the import still works with the title field added to the book record.
+
+**Not shown, and why:** a real book appearing under its own title. The native libraries in `jniLibs` are the same prebuilt, untracked files as for 1.2.0 and contain Document 1.2.0, which writes no title; with them every book still shows its file name, which is the fallback path. Seeing "The Lamp Keeper" on the shelf needs `libwhisperbook_document.so` rebuilt from Document 1.3.0 (`handoff/text-title`, `63a96d4`), and the Rust standard library for `aarch64-linux-android` is not installed on this machine. No other instrumentation test was run, and nothing was run on a phone.
+
 ## 1.2.0 / code 11 — merge and designed interface, 2026-11-16
 
 This section records only what was run for 1.2.0. **None of the device results below were re-run**, and nothing here is an acceptance claim for the app with its native processors.

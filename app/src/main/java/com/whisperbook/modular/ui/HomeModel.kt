@@ -50,6 +50,8 @@ internal data class ShelfFact(
     /** Null when the place could not be read. */
     val started: Boolean?,
     val chapterIndex: Int?,
+    /** The title the book's own text gives; null when it gives none. */
+    val title: String? = null,
 )
 
 /** A document import in progress, stopped or failed, in the plumbing's own words. */
@@ -117,6 +119,7 @@ internal object Home {
         currentId: String?,
         currentName: String?,
         started: Boolean,
+        currentTitle: String? = null,
         chapter: ChapterName?,
         ready: ReadyAudio,
         shelf: List<ShelfFact>,
@@ -130,7 +133,7 @@ internal object Home {
                 else
                     CurrentStory(
                         id = currentId,
-                        title = displayTitle(currentName),
+                        title = storyTitle(currentName, currentTitle),
                         cloth = clothFor(currentId),
                         started = started,
                         chapter = chapter,
@@ -142,7 +145,7 @@ internal object Home {
                     .map {
                         ShelfStory(
                             id = it.id,
-                            title = displayTitle(it.name),
+                            title = storyTitle(it.name, it.title),
                             cloth = clothFor(it.id),
                             state =
                                 when (it.started) {

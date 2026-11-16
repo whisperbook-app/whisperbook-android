@@ -22,6 +22,7 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.whisperbook.modular.ui.ReaderHost
 import com.whisperbook.modular.ui.WhisperbookTheme
+import com.whisperbook.modular.ui.storyTitle
 import java.io.File
 import java.time.Instant
 import java.util.UUID
@@ -273,7 +274,12 @@ class MainActivity : ComponentActivity() {
                     )
                     .setMediaMetadata(
                         MediaMetadata.Builder()
-                            .setTitle(currentBook.getString("name"))
+                            .setTitle(
+                                storyTitle(
+                                    currentBook.getString("name"),
+                                    currentBook.optString("title"),
+                                )
+                            )
                             .setArtist("Whisperbook")
                             .setExtras(
                                 Bundle().apply {

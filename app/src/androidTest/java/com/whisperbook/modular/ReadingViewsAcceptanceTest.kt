@@ -35,6 +35,17 @@ class ReadingViewsAcceptanceTest {
     }
 
     @Test
+    fun theBooksOwnTitleIsKeptInTheReadingViewAndInTheBookSummary() {
+        val reading = """{"blocks":[],"chapters":[],"coverage":{"status":"complete"},"language":"en","raw_book":{"sha256":"r"},"schema_id":"whisperbook.reading_book","schema_version":1,"source_map":[],"title":"The Lamp Keeper"}"""
+        assertEquals("The Lamp Keeper", ReadingViews.reading(reading.reader()).getString("title"))
+        val untitled = reading.replace(""","title":"The Lamp Keeper"""", "")
+        assertFalse(ReadingViews.reading(untitled.reader()).has("title"))
+        val summary = ReadingViews.summary("""{"id":"b","language":"en","name":"the-lamp-keeper.txt","reading":{"blocks":[]},"title":"The Lamp Keeper"}""".reader())
+        assertEquals("The Lamp Keeper", summary.getString("title"))
+        assertEquals("the-lamp-keeper.txt", summary.getString("name"))
+    }
+
+    @Test
     fun streamedProvenanceRetainsUtf8CorrectionAndUndo() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val host = NativeComposition(context)

@@ -104,6 +104,13 @@ internal fun displayTitle(name: String): String {
     else trimmed
 }
 
+/**
+ * What a book is called on screen: the title its own text gives when it gives one, else the
+ * file name without its extension.
+ */
+internal fun storyTitle(name: String, title: String?): String =
+    title?.trim()?.takeIf { it.isNotEmpty() } ?: displayTitle(name)
+
 /** A stable cover cloth for a book: the same id always gets the same colour. */
 internal fun clothFor(bookId: String, cloths: Int = Palette.Cloth.size): Int {
     var hash = 7

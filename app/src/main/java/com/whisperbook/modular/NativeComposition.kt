@@ -1054,6 +1054,8 @@ class NativeComposition(val context: Context) {
             JSONObject()
                 .put("id", bookId)
                 .put("name", name)
+                // The title the book's own text gives (reading_book.title); absent when it gives none.
+                .put("title", readingData.optString("title").trim().ifEmpty { null })
                 .put("language", language)
                 .put("source", source)
                 .put("reading_ref", reading)

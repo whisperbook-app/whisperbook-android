@@ -44,8 +44,9 @@ private class Place(val lineId: String, val positionMs: Long, val playing: Boole
 private fun MainActivity.shelfFact(summary: JSONObject): ShelfFact {
     val id = summary.getString("id")
     val name = summary.optString("name")
+    val title = summary.optString("title")
     return runCatching {
-            val head = composition.windowHeadOrNull(id) ?: return ShelfFact(id, name, null, null)
+            val head = composition.windowHeadOrNull(id) ?: return ShelfFact(id, name, null, null, title)
             val saved = head.optJSONObject("playback")?.optString("logical_utterance_id").orEmpty()
             val started = saved.isNotEmpty() && saved != "null"
             val chapter =
@@ -58,9 +59,9 @@ private fun MainActivity.shelfFact(summary: JSONObject): ShelfFact {
                     ReaderLibrary.objects(composition.windowPage(head, "chapters").optJSONArray("items"))
                         .indexOfFirst { it.optString("chapter_id") == chapter }
                         .takeIf { it >= 0 }
-            ShelfFact(id, name, started, index)
+            ShelfFact(id, name, started, index, title)
         }
-        .getOrElse { ShelfFact(id, name, null, null) }
+        .getOrElse { ShelfFact(id, name, null, null, title) }
 }
 
 /**
@@ -509,6 +510,7 @@ internal fun MainActivity.ReaderHost() {
                     hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY),
                     currentId = currentBook?.optString("id"),
                     currentName = currentBook?.optString("name"),
+                    currentTitle = currentBook?.optString("title"),
                     started = StateReader.savedLineId(snapshot) != null,
                     chapter = currentChapterId?.let { chapterNames[it] },
                     ready = ready,
@@ -586,7 +588,11 @@ internal fun MainActivity.ReaderHost() {
         Screen.Contents ->
             ContentsScreen(
                 Contents.build(
-                    bookTitle = displayTitle(currentBook?.optString("name").orEmpty()),
+                    bookTitle =
+                        storyTitle(
+                            currentBook?.optString("name").orEmpty(),
+                            currentBook?.optString("title"),
+                        ),
                     chapters = chapters,
                     currentChapterId = currentChapterId,
                     ready = ready,
@@ -661,7 +667,7 @@ internal fun MainActivity.ReaderHost() {
                         savedBooks.map {
                             LibraryBook(
                                 id = it.getString("id"),
-                                title = displayTitle(it.optString("name")),
+                                title = storyTitle(it.optString("name"), it.optString("title")),
                                 archived = it.optBoolean("archived"),
                                 current = it.optString("id") == bookId,
                             )
@@ -679,7 +685,7 @@ internal fun MainActivity.ReaderHost() {
                             val readingView =
                                 snapshot.optJSONObject("reading") ?: open.optJSONObject("reading")
                             StorySettings(
-                                title = displayTitle(open.optString("name")),
+                                title = storyTitle(open.optString("name"), open.optString("title")),
                                 french = open.optString("language") == "fr",
                                 legacyWarning =
                                     VoiceRouting.legacyFrenchWarning(

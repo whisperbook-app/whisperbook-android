@@ -8,7 +8,8 @@ import org.json.JSONObject
 
 /** Private Android views. These objects are never written to the portable artifact store. */
 internal object ReadingViews {
-    private val readingFields = setOf("blocks", "chapters", "language", "coverage", "raw_book")
+    // "title" is the optional reading_book.title of the contract: the book's own title.
+    private val readingFields = setOf("blocks", "chapters", "language", "coverage", "raw_book", "title")
     private val blockFields = setOf("block_id", "role", "text", "source_ranges")
 
     fun reading(input: Reader): JSONObject = JsonReader(input).use { reading(it, verifyEnvelope = true) }
@@ -17,7 +18,7 @@ internal object ReadingViews {
         reader.beginObject()
         while (reader.hasNext()) {
             val key = reader.nextName()
-            if (key in setOf("id", "name", "language", "opened_at")) result.put(key, value(reader))
+            if (key in setOf("id", "name", "title", "language", "opened_at")) result.put(key, value(reader))
             else reader.skipValue()
         }
         reader.endObject()

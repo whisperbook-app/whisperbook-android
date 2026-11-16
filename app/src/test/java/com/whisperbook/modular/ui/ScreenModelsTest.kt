@@ -128,6 +128,44 @@ class ScreenModelsTest {
     }
 
     @Test
+    fun aBookIsCalledByItsOwnTitleWhenItsTextGivesOne() {
+        assertEquals("The Lamp Keeper", storyTitle("the-lamp-keeper.txt", "The Lamp Keeper"))
+        assertEquals("The Lamp Keeper", storyTitle("the-lamp-keeper.txt", "  The Lamp Keeper "))
+        // A title is shown as written, even when it looks like a file name.
+        assertEquals("Notes.txt", storyTitle("scan-0042.pdf", "Notes.txt"))
+    }
+
+    @Test
+    fun aBookWithoutATitleOfItsOwnIsCalledByItsFileName() {
+        assertEquals("the-lamp-keeper", storyTitle("the-lamp-keeper.txt", null))
+        assertEquals("the-lamp-keeper", storyTitle("the-lamp-keeper.txt", ""))
+        assertEquals("the-lamp-keeper", storyTitle("the-lamp-keeper.txt", "   "))
+    }
+
+    @Test
+    fun yourStoriesShowsEachBooksOwnTitle() {
+        val model =
+            Home.build(
+                hour = 21,
+                currentId = "lamp",
+                currentName = "the-lamp-keeper.txt",
+                currentTitle = "The Lamp Keeper",
+                started = false,
+                chapter = null,
+                ready = ReadyAudio.Minutes(12, false),
+                shelf =
+                    listOf(
+                        ShelfFact("winter", "winter-letters.txt", false, null, title = "Winter Letters"),
+                        ShelfFact("nine", "Nine Tales.epub", true, 1),
+                    ),
+                import = null,
+                opening = false,
+            )
+        assertEquals("The Lamp Keeper", model.current!!.title)
+        assertEquals(listOf("Winter Letters", "Nine Tales"), model.shelf.map { it.title })
+    }
+
+    @Test
     fun titlesDropTheFileExtensionOnly() {
         assertEquals("The Long Road", displayTitle("The Long Road.epub"))
         assertEquals("Notes v1.2", displayTitle("Notes v1.2"))
