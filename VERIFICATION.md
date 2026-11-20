@@ -1,5 +1,54 @@
 # Verification — 2026-11-20
 
+## 1.4.0 / code 22 — the English speaker ranker on the GPU, 2026-11-20
+
+**Owner:** "Yes, start it", for Cast's GPU path (whisperbook-cast 1.5.0, profile `en-speaker-ranker-v1-gpu`).
+
+**Added: a third ranker pack, "English speaker ranker · GPU"** (`cast-ranker-gpu`, 325 MB). It runs v3's encoder unquantised, in fp16, on the Adreno GPU through QAIRT 2.52's GPU backend.
+- **Catalog:** pinned in Cast 1.5.1's order: `heads.onnx`, the tokenizer and `encoder.dlc`.
+  - The heads and the tokenizer have the NPU pack's Hugging Face URLs.
+  - The DLC is not published (the owner's decision is pending), so the pack is imported from a ZIP.
+- **Phones:** the pack is offered on Qualcomm SoCs (`Build.SOC_MANUFACTURER` is `QTI`). Its GPU is measured on SM8735 only. On another Adreno, Cast refuses with a typed error if the GPU cannot load the model.
+- **Path choice (`CastRouting.module`):** English books use the first installed of the ranker packs that are on and run on the phone, in the order NPU, GPU, CPU.
+  - When none is installed, the import asks for the last one that is on.
+  - A pack that is on but missing falls back to the next one, as in 1.3.2.
+  - French books are unchanged.
+- **Runtime:**
+  - QAIRT 2.52's `libQnnGpu.so` ships in the APK, through `scripts/install-qairt.py`, which now installs five libraries. It is kept unstripped, like the other QAIRT files.
+  - The manifest declares the vendor's `libOpenCL.so` (`uses-native-library`, not required), which QNN's GPU backend opens.
+  - `ModelPacks` writes `profiles/en-speaker-ranker-v1-gpu.json`, naming `libQnnGpu.so` and the shared 2.52 `libQnnSystem.so`. Each QNN profile is written once per process.
+- **Settings panel:** the pack has its own row, with a note when the phone is not a Qualcomm one.
+- **`RankerAcceptanceTest`:** accepts `-e ranker_path gpu` and provisions `cast-ranker-gpu.zip`.
+
+**Native libraries in the tested APK** (none in git):
+- **Cast:** `2fb0422` (1.5.1) with `htp` and `gpu`, as 1.3.3, SHA-256 prefix `3dc8da93bfcb13d6`.
+- **QAIRT:** the five libraries, verified by `install-qairt.py`. The APK's `libQnnGpu.so` hashes to its pin.
+
+**Checked:**
+- **On the development machine, Gradle strictly offline:**
+  - `testDebugUnitTest`: **163 tests, 0 failures**. The 2 new tests cover the GPU place in the path order with its fallbacks, and the Qualcomm check. Extended tests cover the GPU profile's pack, its catalog pins and URLs, and its QAIRT pins.
+  - `lintDebug`: 0 errors, 8 warnings, as before.
+- **On the phone** (Nothing Phone (3), SM8735; 1.4.0 installed over 1.3.3, data kept):
+  - **Pack import:** the GPU pack imported from a stored ZIP of its 3 files (325,312,248 bytes) through `ModelPacks.import`. It is installed, and the runtime config names the APK's two libraries.
+  - **Library loading:** the app's processes load `libOpenCL.so` and `libcdsprpc.so` as declared.
+  - **English import, harness book, GPU path:**
+
+| | GPU (1.4.0) | NPU (1.3.3) | CPU (1.3.0) |
+|---|---|---|---|
+| Decisions equal to Cast's replay of the same path on this phone, by candidate label | **1,206 of 1,206** | 1,206 of 1,206 | 1,206 of 1,206 |
+| Spans that differ from this GPU run | — | 6 | 1 |
+| Import (all mentions, reconcile, chapter 1, in `:import`) | 16.6 s, which includes building and keeping the GPU kernels | 4.9 s | 6.7 s |
+| Chapters 2–12 (test process) | 20.6 s, of which 7.0 s is the first chapter, which loads the GPU | 11.0 s | 65.7 s |
+| Test process peak memory (VmHWM) | 1.58 GB | 553 MB | 1.30 GB |
+
+  - **Kernels:** kept in the store (`cache/en-speaker-ranker-v1-gpu/kernels/`, 319,408 bytes), so the test process's load used them.
+
+**Not run:**
+- the owner's manual test;
+- a second import, to time the import with the kept kernels;
+- energy and heat;
+- any phone other than SM8735.
+
 ## 1.3.3 / code 21 — one QNN System library, QAIRT 2.52's, 2026-11-20
 
 **Decided (owner, "Yes, use 2.52"):** the APK ships QAIRT 2.52.0.261104's `libQnnSystem.so` for both of Cast's QNN paths.

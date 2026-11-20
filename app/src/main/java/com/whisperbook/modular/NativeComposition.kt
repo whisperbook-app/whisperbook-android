@@ -524,9 +524,11 @@ class NativeComposition(val context: Context) {
             else if (target == null) profile(module, settings)
             else baselineProfile(module, settings)
         // The library folder can move when the app is updated: name it again before the first
-        // NPU call of this process.
-        if (executionProfile.optString("profile_id") == CastRouting.NPU_PROFILE)
-            ModelPacks(context).ensureCastRuntime()
+        // NPU or GPU call of this process.
+        executionProfile.optString("profile_id").let {
+            if (it == CastRouting.NPU_PROFILE || it == CastRouting.GPU_PROFILE)
+                ModelPacks(context).ensureCastRuntime(it)
+        }
         val granted =
             (inputs +
                     (executionProfile.getJSONArray("model_assets").let { array ->
@@ -855,6 +857,7 @@ class NativeComposition(val context: Context) {
                 packs::selected,
                 packs::installed,
                 CastRouting.npuDevice(CastRouting.deviceSoc()),
+                CastRouting.gpuDevice(CastRouting.deviceSocManufacturer()),
             )
         return if (module == null) baselineProfile("cast", JSONObject())
         else packs.profile(module, JSONObject())

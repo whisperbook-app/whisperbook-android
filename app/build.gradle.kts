@@ -10,8 +10,8 @@ android {
         applicationId = "com.whisperbook.modular"
         minSdk = 26
         targetSdk = 36
-        versionCode = 21
-        versionName = "1.3.3"
+        versionCode = 22
+        versionName = "1.4.0"
         ndk { abiFilters += "arm64-v8a" }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         externalNativeBuild { cmake { cppFlags += "-std=c++17" } }
@@ -24,7 +24,7 @@ android {
     ndkVersion = "27.1.12297006"
     // Preserve independently released processor and runtime artifact bytes inside the APK (the
     // QAIRT libraries are pinned by SHA-256 here and in Cast).
-    packaging { jniLibs { useLegacyPackaging = true; keepDebugSymbols += setOf("**/libwhisperbook_*.so", "**/libsherpa-onnx-c-api.so", "**/libsherpa-onnx-piper.so", "**/libonnxruntime.so", "**/libQnnHtp.so", "**/libQnnSystem.so", "**/libQnnHtpV73Stub.so", "**/libQnnHtpV73Skel.so") } }
+    packaging { jniLibs { useLegacyPackaging = true; keepDebugSymbols += setOf("**/libwhisperbook_*.so", "**/libsherpa-onnx-c-api.so", "**/libsherpa-onnx-piper.so", "**/libonnxruntime.so", "**/libQnnHtp.so", "**/libQnnSystem.so", "**/libQnnHtpV73Stub.so", "**/libQnnHtpV73Skel.so", "**/libQnnGpu.so") } }
 }
 dependencies {
     implementation(platform("androidx.compose:compose-bom:2026.06.00"))

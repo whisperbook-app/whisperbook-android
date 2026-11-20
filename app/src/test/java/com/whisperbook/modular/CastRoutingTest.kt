@@ -14,7 +14,8 @@ class CastRoutingTest {
         selected: (String) -> Boolean,
         npuDevice: Boolean,
         installed: (String) -> Boolean = all,
-    ) = CastRouting.module(language, selected, installed, npuDevice)
+        gpuDevice: Boolean = false,
+    ) = CastRouting.module(language, selected, installed, npuDevice, gpuDevice)
 
     @Test
     fun englishBooksPreferTheNpuRankerOnAMeasuredDevice() {
@@ -49,6 +50,43 @@ class CastRoutingTest {
     }
 
     @Test
+    fun theGpuRankerComesAfterTheNpuAndBeforeTheCpu() {
+        val all = on(CastRouting.RANKER, CastRouting.RANKER_NPU, CastRouting.RANKER_GPU)
+        assertEquals(CastRouting.RANKER_NPU, module("en", all, npuDevice = true, gpuDevice = true))
+        assertEquals(CastRouting.RANKER_GPU, module("en", all, npuDevice = false, gpuDevice = true))
+        assertEquals(CastRouting.RANKER, module("en", all, npuDevice = false, gpuDevice = false))
+        // A missing NPU pack falls back to the GPU pack, a missing GPU pack to the CPU one.
+        val gpuAndCpu = on(CastRouting.RANKER, CastRouting.RANKER_GPU)
+        assertEquals(
+            CastRouting.RANKER_GPU,
+            module("en", all, npuDevice = true, installed = gpuAndCpu, gpuDevice = true),
+        )
+        assertEquals(
+            CastRouting.RANKER,
+            module("en", all, npuDevice = true, installed = on(CastRouting.RANKER), gpuDevice = true),
+        )
+        // None installed: the last one on, the most widely usable, so the import asks for it.
+        assertEquals(
+            CastRouting.RANKER,
+            module("en", all, npuDevice = true, installed = on(), gpuDevice = true),
+        )
+        assertEquals(
+            CastRouting.RANKER_GPU,
+            module("en", on(CastRouting.RANKER_GPU), false, installed = on(), gpuDevice = true),
+        )
+        // Not a Qualcomm GPU: the GPU pack is skipped.
+        assertNull(module("en", on(CastRouting.RANKER_GPU), npuDevice = false, gpuDevice = false))
+        assertNull(module("fr", all, npuDevice = true, gpuDevice = true))
+    }
+
+    @Test
+    fun qualcommSocsCountAsGpuDevices() {
+        assertTrue(CastRouting.gpuDevice("QTI"))
+        assertFalse(CastRouting.gpuDevice("Mediatek"))
+        assertFalse(CastRouting.gpuDevice(null))
+    }
+
+    @Test
     fun frenchBooksNeverUseTheEnglishRanker() {
         val rankers = on(CastRouting.RANKER, CastRouting.RANKER_NPU)
         assertNull(module("fr", rankers, npuDevice = true))
@@ -78,6 +116,10 @@ class CastRoutingTest {
             CastRouting.RANKER_NPU,
             CastRouting.moduleForProfile("en-speaker-ranker-v1-htp"),
         )
+        assertEquals(
+            CastRouting.RANKER_GPU,
+            CastRouting.moduleForProfile("en-speaker-ranker-v1-gpu"),
+        )
         assertNull(CastRouting.moduleForProfile("default"))
     }
 
@@ -106,7 +148,7 @@ class CastRoutingTest {
 
     private fun shas(module: String) = field(module, "sha256")
 
-    /** Cast compares the profile's model assets with its pins in order: these are Cast 1.4.0's. */
+    /** Cast compares the profile's model assets with its pins in order: these are Cast 1.5.1's. */
     @Test
     fun rankerCatalogsCarryCastsPinsInItsOrder() {
         val tokenizer = "9fd55248d51d33976b324fc11592e28071da7d41e0e9401dfb7082e30574b7b1"
@@ -132,6 +174,15 @@ class CastRoutingTest {
             ),
             shas(CastRouting.RANKER_NPU),
         )
+        assertEquals(listOf(CastRouting.GPU_PROFILE), field(CastRouting.RANKER_GPU, "profile_id"))
+        assertEquals(
+            listOf(
+                "e2f5a8a104be6d653bba6e9c9cc629a8b9d6e5f39fccf8a629fe95ca85a0c3fd",
+                tokenizer,
+                "831cfb87821c831357028453aa6cfc8930a03a951f1c8e507252fab34500879c",
+            ),
+            shas(CastRouting.RANKER_GPU),
+        )
     }
 
     /** Download sources are pinned to one commit of the published model repo, never to a branch. */
@@ -148,6 +199,9 @@ class CastRoutingTest {
         val npu = field(CastRouting.RANKER_NPU, "url")
         assertEquals(5, npu.size)
         assertTrue(npu.all { pinned.containsMatchIn(it) && it.contains("/npu-htp-v73/") })
+        // The GPU pack's DLC is not published either: its heads and tokenizer are the NPU pack's.
+        val gpu = field(CastRouting.RANKER_GPU, "url")
+        assertEquals(npu.take(2), gpu)
         assertEquals(1, (cpu + npu).map { pinned.find(it)!!.value }.toSet().size)
     }
 
@@ -158,6 +212,12 @@ class CastRoutingTest {
             ModelPacks.QAIRT_LIBRARIES.keys,
         )
         assertEquals("2.44.0.260225", ModelPacks.QAIRT_VERSION)
+        assertEquals(setOf("libQnnGpu.so", "libQnnSystem.so"), ModelPacks.QAIRT_GPU_LIBRARIES.keys)
+        assertEquals("2.52.0.261104", ModelPacks.QAIRT_GPU_VERSION)
+        assertEquals(
+            "9fa4e72580d73f5c4a46d8f021f68b752d784524c335832edcece6439e22903c",
+            ModelPacks.QAIRT_GPU_LIBRARIES["libQnnGpu.so"],
+        )
         // One System library for both QNN paths: QAIRT 2.52's (Cast 1.5.1).
         assertEquals(
             "a727710c45e3c8d92e555475c2476a7d68c5470a06103a2a32971632c2b88dff",

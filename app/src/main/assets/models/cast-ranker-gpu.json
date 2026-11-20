@@ -1,0 +1,44 @@
+{
+  "pack_id": "en-speaker-ranker-v1-gpu-2026-11-20",
+  "profile_id": "en-speaker-ranker-v1-gpu",
+  "module": "cast-ranker-gpu",
+  "title": "English speaker ranker \u00b7 GPU",
+  "description": "The same ranker on the phone's Qualcomm Adreno GPU (QAIRT 2.52, fp16) \u00b7 English \u00b7 two to four times faster than on the CPU",
+  "license": "MIT (Ettin 150M); trained on PDNC labels, CC BY 4.0; converted with Qualcomm QAIRT",
+  "license_url": "https://huggingface.co/chakibmed/literary-speaker-attribution-ettin-150m",
+  "settings": {},
+  "files": [
+    {
+      "filename": "heads.onnx",
+      "url": "https://huggingface.co/chakibmed/literary-speaker-attribution-ettin-150m/resolve/12b88f90cf2f0d66618c09d291b0455181719b12/npu-htp-v73/heads.onnx",
+      "artifact": {
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "e2f5a8a104be6d653bba6e9c9cc629a8b9d6e5f39fccf8a629fe95ca85a0c3fd",
+        "media_type": "application/vnd.onnx",
+        "byte_length": 6589713
+      }
+    },
+    {
+      "filename": "tokenizer.json",
+      "url": "https://huggingface.co/chakibmed/literary-speaker-attribution-ettin-150m/resolve/12b88f90cf2f0d66618c09d291b0455181719b12/npu-htp-v73/tokenizer.json",
+      "artifact": {
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "9fd55248d51d33976b324fc11592e28071da7d41e0e9401dfb7082e30574b7b1",
+        "media_type": "application/json",
+        "byte_length": 2132967
+      }
+    },
+    {
+      "filename": "encoder.dlc",
+      "artifact": {
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "831cfb87821c831357028453aa6cfc8930a03a951f1c8e507252fab34500879c",
+        "media_type": "application/octet-stream",
+        "byte_length": 316589248
+      }
+    }
+  ]
+}

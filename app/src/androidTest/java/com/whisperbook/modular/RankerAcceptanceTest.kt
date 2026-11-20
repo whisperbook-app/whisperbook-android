@@ -17,7 +17,7 @@ import org.junit.runner.RunWith
 /**
  * Cast's English speaker ranker in the app, on a device with the packs provisioned in
  * `files/model-provision/<module>/` (exact catalog filenames) and an English book in
- * `files/model-provision/book.txt`. Opt-in: `-e ranker_path npu|cpu`.
+ * `files/model-provision/book.txt`. Opt-in: `-e ranker_path npu|gpu|cpu`.
  *
  * The import (every chapter's segmentation and mentions, reconcile, the first chapter's
  * attribution) runs in the real `:import` worker. The remaining chapters then run one by one in
@@ -38,7 +38,7 @@ class RankerAcceptanceTest {
     @Test
     fun provisionRankerPacks() {
         val packs = ModelPacks(context)
-        for (module in listOf(CastRouting.RANKER, CastRouting.RANKER_NPU)) {
+        for (module in listOf(CastRouting.RANKER, CastRouting.RANKER_NPU, CastRouting.RANKER_GPU)) {
             val directory = File(provision, module)
             if (directory.isDirectory) {
                 packs.provision(module, directory)
@@ -67,16 +67,26 @@ class RankerAcceptanceTest {
 
     @Test
     fun importAnEnglishBookUnderOnePath() {
-        assumeTrue("Run with -e ranker_path npu|cpu", path in listOf("npu", "cpu"))
+        assumeTrue("Run with -e ranker_path npu|gpu|cpu", path in listOf("npu", "gpu", "cpu"))
         val book = File(provision, "book.txt")
         assumeTrue("Provide files/model-provision/book.txt", book.isFile)
         val packs = ModelPacks(context)
-        val module = if (path == "npu") CastRouting.RANKER_NPU else CastRouting.RANKER
+        val module =
+            when (path) {
+                "npu" -> CastRouting.RANKER_NPU
+                "gpu" -> CastRouting.RANKER_GPU
+                else -> CastRouting.RANKER
+            }
         assertTrue("Provision $module first", packs.installed(module))
         if (path == "npu")
             assertTrue(
                 "This device's SoC (${CastRouting.deviceSoc()}) is not a measured NPU device",
                 CastRouting.npuDevice(CastRouting.deviceSoc()),
+            )
+        if (path == "gpu")
+            assertTrue(
+                "This device's SoC maker (${CastRouting.deviceSocManufacturer()}) is not Qualcomm",
+                CastRouting.gpuDevice(CastRouting.deviceSocManufacturer()),
             )
         val selection = File(context.filesDir, "library/models/selection.json")
         val original = if (selection.exists()) selection.readBytes() else null
@@ -91,7 +101,11 @@ class RankerAcceptanceTest {
             val bookId = imported.getString("id")
             val profile = host.current()!!.getJSONObject("cast_profile")
             assertEquals(
-                if (path == "npu") CastRouting.NPU_PROFILE else "en-speaker-ranker-v1",
+                when (path) {
+                    "npu" -> CastRouting.NPU_PROFILE
+                    "gpu" -> CastRouting.GPU_PROFILE
+                    else -> "en-speaker-ranker-v1"
+                },
                 profile.getString("profile_id"),
             )
             // The import worker set this for itself; the remaining chapters run in this process.

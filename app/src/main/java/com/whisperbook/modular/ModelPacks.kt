@@ -68,7 +68,7 @@ class ModelPacks(private val context: Context) {
             "This story needs ${catalog(module).getString("title")} first. You will find it in Settings, under Offline models."
         }
         if (module.startsWith("voice")) configureVoiceRuntime(module)
-        if (module == CastRouting.RANKER_NPU) configureCastRuntime()
+        configureCastRuntime(module)
         return pinnedProfile(module, settings)
     }
 
@@ -132,25 +132,39 @@ class ModelPacks(private val context: Context) {
     }
 
     /**
-     * The NPU ranker's runtime: QAIRT 2.44's four libraries, shipped in this app, checked against
-     * their pins and named in `profiles/en-speaker-ranker-v1-htp.json`, where Cast reads and checks
-     * them again. Written again whenever the app's library folder may have moved.
+     * The QNN ranker packs' runtimes, shipped in this app, checked against their pins and named in
+     * `profiles/<profile>.json`, where Cast reads and checks them again: for the NPU pack QAIRT
+     * 2.44's HTP libraries with 2.52's System library, for the GPU pack QAIRT 2.52's GPU and System
+     * libraries. Written again whenever the app's library folder may have moved. Other packs: none.
      */
-    fun configureCastRuntime() {
-        writeRuntime(
-            CastRouting.NPU_PROFILE,
-            QAIRT_VERSION,
-            "libQnnHtp.so",
-            QAIRT_LIBRARIES,
-            "The NPU runtime is missing or incompatible. Reinstall this app, or use the English speaker ranker.",
-        )
+    fun configureCastRuntime(module: String) {
+        when (module) {
+            CastRouting.RANKER_NPU ->
+                writeRuntime(
+                    CastRouting.NPU_PROFILE,
+                    QAIRT_VERSION,
+                    "libQnnHtp.so",
+                    QAIRT_LIBRARIES,
+                    "The NPU runtime is missing or incompatible. Reinstall this app, or use the English speaker ranker.",
+                )
+            CastRouting.RANKER_GPU ->
+                writeRuntime(
+                    CastRouting.GPU_PROFILE,
+                    QAIRT_GPU_VERSION,
+                    "libQnnGpu.so",
+                    QAIRT_GPU_LIBRARIES,
+                    "The GPU runtime is missing or incompatible. Reinstall this app, or use the English speaker ranker.",
+                )
+        }
     }
 
-    /** [configureCastRuntime] once per process. */
-    fun ensureCastRuntime() {
-        if (castRuntimeWritten) return
-        configureCastRuntime()
-        castRuntimeWritten = true
+    /** [configureCastRuntime] for the pack of [profileId], once per process and profile. */
+    fun ensureCastRuntime(profileId: String) {
+        val module = CastRouting.moduleForProfile(profileId) ?: return
+        if (!castRuntimeWritten.add(module)) return
+        runCatching { configureCastRuntime(module) }
+            .onFailure { castRuntimeWritten.remove(module) }
+            .getOrThrow()
     }
 
     private fun writeRuntime(
@@ -182,7 +196,7 @@ class ModelPacks(private val context: Context) {
 
     companion object {
         val MODULES = listOf("voice", "voice-fr") + CastRouting.MODULES
-        @Volatile private var castRuntimeWritten = false
+        private val castRuntimeWritten = java.util.Collections.synchronizedSet(mutableSetOf<String>())
         const val QAIRT_VERSION = "2.44.0.260225"
         /**
          * The same pins as whisperbook-cast's src/ranker/npu.rs and scripts/install-qairt.py: QAIRT
@@ -199,6 +213,18 @@ class ModelPacks(private val context: Context) {
                     "ef0d0cbbdd423a81c19fb0f60d1451b602bcd60c08b3564f1c82e632fb59f157",
                 "libQnnHtpV73Skel.so" to
                     "11c76e1d9bcc8a3168e47f73e48baba0da8e1ca03b7c429e4a5777eab5d20c5a",
+            )
+        const val QAIRT_GPU_VERSION = "2.52.0.261104"
+        /**
+         * The GPU ranker's runtime, the same pins as whisperbook-cast's src/ranker/gpu.rs and
+         * scripts/install-qairt.py: QAIRT [QAIRT_GPU_VERSION]'s GPU backend and the System library
+         * both paths share.
+         */
+        val QAIRT_GPU_LIBRARIES =
+            mapOf(
+                "libQnnGpu.so" to
+                    "9fa4e72580d73f5c4a46d8f021f68b752d784524c335832edcece6439e22903c",
+                "libQnnSystem.so" to QAIRT_LIBRARIES.getValue("libQnnSystem.so"),
             )
     }
 
@@ -248,7 +274,7 @@ class ModelPacks(private val context: Context) {
             }
         }
         if (module.startsWith("voice")) configureVoiceRuntime(module)
-        if (module == CastRouting.RANKER_NPU) configureCastRuntime()
+        configureCastRuntime(module)
         NativeComposition.atomic(
             File(home, "$module.installed"),
             NativeComposition.digest(NativeComposition.canonical(catalog(module)).toByteArray())

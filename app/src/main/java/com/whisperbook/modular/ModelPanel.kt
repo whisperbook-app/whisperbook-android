@@ -46,10 +46,18 @@ fun ModelPanel(
                 style = MaterialTheme.typography.bodyMedium,
             )
             val npuDevice = remember { CastRouting.npuDevice(CastRouting.deviceSoc()) }
+            val gpuDevice = remember {
+                CastRouting.gpuDevice(CastRouting.deviceSocManufacturer())
+            }
             ModelPacks.MODULES.forEach { module ->
                 val catalog = packs.catalog(module)
-                val ranker = module == CastRouting.RANKER || module == CastRouting.RANKER_NPU
-                val unavailable = module == CastRouting.RANKER_NPU && !npuDevice
+                val ranker =
+                    module == CastRouting.RANKER ||
+                        module == CastRouting.RANKER_NPU ||
+                        module == CastRouting.RANKER_GPU
+                val unavailable =
+                    (module == CastRouting.RANKER_NPU && !npuDevice) ||
+                        (module == CastRouting.RANKER_GPU && !gpuDevice)
                 val installed = remember(revision) { packs.installed(module) }
                 val selected = remember(revision) { packs.selected(module) }
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -67,8 +75,12 @@ fun ModelPanel(
                         )
                     if (ranker)
                         Text(
-                            if (unavailable)
+                            if (unavailable && module == CastRouting.RANKER_GPU)
+                                "Not available on this phone: this pack needs a Qualcomm Adreno GPU. Use the English speaker ranker."
+                            else if (unavailable)
                                 "Not available on this phone: its NPU has not been measured with this pack. Use the English speaker ranker."
+                            else if (module == CastRouting.RANKER_GPU)
+                                "Used for new English books when the NPU pack is not in use. Its answers match the English speaker ranker's on all but about one line in two thousand."
                             else if (module == CastRouting.RANKER_NPU)
                                 "Used first for new English books on this phone. Its answers can differ from the English speaker ranker's on about one line in a hundred."
                             else

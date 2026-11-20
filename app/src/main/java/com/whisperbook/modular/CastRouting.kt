@@ -13,9 +13,14 @@ internal object CastRouting {
      * The same ranker with its encoder on the Hexagon v73 NPU (profile en-speaker-ranker-v1-htp).
      */
     const val RANKER_NPU = "cast-ranker-npu"
-    val MODULES = listOf(QWEN, RANKER, RANKER_NPU)
+    /**
+     * The same ranker with its encoder in fp16 on the Adreno GPU (profile en-speaker-ranker-v1-gpu).
+     */
+    const val RANKER_GPU = "cast-ranker-gpu"
+    val MODULES = listOf(QWEN, RANKER, RANKER_NPU, RANKER_GPU)
 
     const val NPU_PROFILE = "en-speaker-ranker-v1-htp"
+    const val GPU_PROFILE = "en-speaker-ranker-v1-gpu"
 
     /**
      * SoCs whose NPU ran the NPU pack's context binaries, as measured: they are built for the v73
@@ -25,31 +30,47 @@ internal object CastRouting {
 
     fun npuDevice(socModel: String?): Boolean = socModel in NPU_SOCS
 
+    /**
+     * Qualcomm SoCs, whose Adreno GPU QNN's GPU backend drives with the GPU pack's one DLC, without
+     * a per-chip build. Measured on SM8735 only; Cast refuses with a typed error if the GPU cannot
+     * load it.
+     */
+    fun gpuDevice(socManufacturer: String?): Boolean = socManufacturer == "QTI"
+
     /** `Build.SOC_MODEL`, which exists from Android 12; null before. */
     fun deviceSoc(): String? =
         if (android.os.Build.VERSION.SDK_INT >= 31) android.os.Build.SOC_MODEL else null
 
+    /** `Build.SOC_MANUFACTURER` ("QTI" for Qualcomm), which exists from Android 12; null before. */
+    fun deviceSocManufacturer(): String? =
+        if (android.os.Build.VERSION.SDK_INT >= 31) android.os.Build.SOC_MANUFACTURER else null
+
     /**
-     * The module for a new book in [language], or null for Cast's rules. English books use the NPU
-     * ranker when it is on, installed and the device is measured; else the CPU ranker when it is on
-     * (an NPU pack that is on but missing falls back to it); then every book can use Qwen. A switch
-     * that is on with no alternative still names its pack, so the import asks for it.
+     * The module for a new book in [language], or null for Cast's rules. English books use the
+     * first installed of the ranker packs that are on and run on this device, in the order NPU,
+     * GPU, CPU; when none of them is installed, the last one that is on, so the import asks for the
+     * pack that runs most widely. A pack that is on but missing thus falls back to the next one that
+     * is on. Then every book can use Qwen.
      */
     fun module(
         language: String,
         selected: (String) -> Boolean,
         installed: (String) -> Boolean,
         npuDevice: Boolean,
-    ): String? =
-        when {
-            language == "en" &&
-                npuDevice &&
-                selected(RANKER_NPU) &&
-                (installed(RANKER_NPU) || !selected(RANKER)) -> RANKER_NPU
-            language == "en" && selected(RANKER) -> RANKER
-            selected(QWEN) -> QWEN
-            else -> null
+        gpuDevice: Boolean,
+    ): String? {
+        if (language == "en") {
+            val rankers =
+                listOfNotNull(
+                        RANKER_NPU.takeIf { npuDevice },
+                        RANKER_GPU.takeIf { gpuDevice },
+                        RANKER,
+                    )
+                    .filter(selected)
+            if (rankers.isNotEmpty()) return rankers.firstOrNull(installed) ?: rankers.last()
         }
+        return if (selected(QWEN)) QWEN else null
+    }
 
     /** The pack a book's pinned Cast profile needs, or null for the rules. */
     fun moduleForProfile(profileId: String): String? =
@@ -57,6 +78,7 @@ internal object CastRouting {
             "neural-qwen3-4b-instruct-q4-v3" -> QWEN
             "en-speaker-ranker-v1" -> RANKER
             NPU_PROFILE -> RANKER_NPU
+            GPU_PROFILE -> RANKER_GPU
             "default" -> null
             else -> error("This book’s character profile requires a newer app.")
         }
