@@ -853,6 +853,7 @@ class NativeComposition(val context: Context) {
             CastRouting.module(
                 language,
                 packs::selected,
+                packs::installed,
                 CastRouting.npuDevice(CastRouting.deviceSoc()),
             )
         return if (module == null) baselineProfile("cast", JSONObject())

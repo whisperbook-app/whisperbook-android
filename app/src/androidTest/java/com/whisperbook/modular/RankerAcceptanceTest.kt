@@ -30,6 +30,11 @@ class RankerAcceptanceTest {
     private val provision = File(context.filesDir, "model-provision")
     private val path = InstrumentationRegistry.getArguments().getString("ranker_path")
 
+    /**
+     * A folder of exact files (`model-provision/<module>/`) goes through [ModelPacks.provision]; a
+     * ZIP (`model-provision/<module>.zip`) through [ModelPacks.import], the code behind "Import
+     * pack", without the system picker.
+     */
     @Test
     fun provisionRankerPacks() {
         val packs = ModelPacks(context)
@@ -38,6 +43,15 @@ class RankerAcceptanceTest {
             if (directory.isDirectory) {
                 packs.provision(module, directory)
                 directory.deleteRecursively()
+            }
+            val zip = File(provision, "$module.zip")
+            if (zip.isFile) {
+                val started = System.nanoTime()
+                packs.import(module, android.net.Uri.fromFile(zip))
+                println(
+                    "RANKER_ZIP $module imported in ${"%.1f".format((System.nanoTime() - started) / 1e9)} s"
+                )
+                zip.delete()
             }
             println("RANKER_PACK $module installed=${packs.installed(module)}")
         }

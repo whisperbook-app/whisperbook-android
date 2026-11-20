@@ -1,5 +1,27 @@
 # Verification — 2026-11-20
 
+## 1.3.2 / code 20 — a missing NPU pack falls back to the CPU ranker, 2026-11-20
+
+**Found by the owner's manual test.** After clearing the app's storage, the owner installed the CPU pack. Its setup status reads "Installed and verified". With both ranker switches on, an English import then stopped with "This story needs English speaker ranker · NPU first". The NPU pack was on but not installed.
+
+**The design** (whisperbook-speaker-model `docs/phase-3.md`, step 5) uses the NPU pack only when it is on, installed, and the SoC is measured. 1.3.0 checked the switch alone.
+
+**Fixed (`CastRouting.module`):**
+- an NPU pack that is on but missing falls back to the CPU ranker when that one is on;
+- with no CPU ranker on, the NPU pack is still named, so the import asks for it, as before.
+- The book records the profile it actually used.
+
+**Also:** `RankerAcceptanceTest.provisionRankerPacks` imports `files/model-provision/<pack>.zip` through `ModelPacks.import`, the code behind "Import pack", skipping only the system picker.
+
+**Checked:**
+- `testDebugUnitTest`: **161 tests, 0 failures** (one new: the fallback, and the missing pack still named);
+- `lintDebug`: 0 errors, 8 warnings, as before.
+- **On the phone** (1.3.2 installed over 1.3.1, data kept):
+  - the NPU pack imported from a stored ZIP of its 11 files (589,122,219 bytes) in 1.6 s, and every file was verified;
+  - both packs are installed, and `profiles/en-speaker-ranker-v1-htp.json` is written.
+
+**Not run:** an English import on 1.3.2. It is left to the owner's manual test.
+
 ## 1.3.1 / code 19 — the CPU ranker downloads from Hugging Face, 2026-11-20
 
 The packs are published (owner, 2026-11-20: public, permissive licence, with the curated dataset):

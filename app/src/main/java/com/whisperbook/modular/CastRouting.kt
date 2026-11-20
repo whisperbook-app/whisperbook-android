@@ -30,12 +30,22 @@ internal object CastRouting {
         if (android.os.Build.VERSION.SDK_INT >= 31) android.os.Build.SOC_MODEL else null
 
     /**
-     * The module for a new book in [language], or null for Cast's rules. English books prefer the
-     * NPU ranker on a measured device, then the CPU ranker; every book can then use Qwen.
+     * The module for a new book in [language], or null for Cast's rules. English books use the NPU
+     * ranker when it is on, installed and the device is measured; else the CPU ranker when it is on
+     * (an NPU pack that is on but missing falls back to it); then every book can use Qwen. A switch
+     * that is on with no alternative still names its pack, so the import asks for it.
      */
-    fun module(language: String, selected: (String) -> Boolean, npuDevice: Boolean): String? =
+    fun module(
+        language: String,
+        selected: (String) -> Boolean,
+        installed: (String) -> Boolean,
+        npuDevice: Boolean,
+    ): String? =
         when {
-            language == "en" && npuDevice && selected(RANKER_NPU) -> RANKER_NPU
+            language == "en" &&
+                npuDevice &&
+                selected(RANKER_NPU) &&
+                (installed(RANKER_NPU) || !selected(RANKER)) -> RANKER_NPU
             language == "en" && selected(RANKER) -> RANKER
             selected(QWEN) -> QWEN
             else -> null

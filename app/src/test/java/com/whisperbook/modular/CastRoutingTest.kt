@@ -7,39 +7,57 @@ import org.junit.Test
 class CastRoutingTest {
     private fun on(vararg modules: String): (String) -> Boolean = { it in modules }
 
+    private val all: (String) -> Boolean = { true }
+
+    private fun module(
+        language: String,
+        selected: (String) -> Boolean,
+        npuDevice: Boolean,
+        installed: (String) -> Boolean = all,
+    ) = CastRouting.module(language, selected, installed, npuDevice)
+
     @Test
     fun englishBooksPreferTheNpuRankerOnAMeasuredDevice() {
         val all = on(CastRouting.QWEN, CastRouting.RANKER, CastRouting.RANKER_NPU)
-        assertEquals(CastRouting.RANKER_NPU, CastRouting.module("en", all, npuDevice = true))
-        assertEquals(CastRouting.RANKER, CastRouting.module("en", all, npuDevice = false))
+        assertEquals(CastRouting.RANKER_NPU, module("en", all, npuDevice = true))
+        assertEquals(CastRouting.RANKER, module("en", all, npuDevice = false))
         assertEquals(
             CastRouting.RANKER_NPU,
-            CastRouting.module("en", on(CastRouting.RANKER_NPU), npuDevice = true),
+            module("en", on(CastRouting.RANKER_NPU), npuDevice = true),
         )
     }
 
     @Test
     fun theNpuRankerAloneOnAnUnmeasuredDeviceLeavesTheRules() {
-        assertNull(CastRouting.module("en", on(CastRouting.RANKER_NPU), npuDevice = false))
+        assertNull(module("en", on(CastRouting.RANKER_NPU), npuDevice = false))
         assertEquals(
             CastRouting.QWEN,
-            CastRouting.module("en", on(CastRouting.RANKER_NPU, CastRouting.QWEN), false),
+            module("en", on(CastRouting.RANKER_NPU, CastRouting.QWEN), false),
+        )
+    }
+
+    @Test
+    fun aMissingNpuPackFallsBackToTheCpuRankerWhenItIsOn() {
+        val both = on(CastRouting.RANKER, CastRouting.RANKER_NPU)
+        val cpuOnly = on(CastRouting.RANKER)
+        assertEquals(CastRouting.RANKER, module("en", both, npuDevice = true, installed = cpuOnly))
+        // With no CPU ranker on, the NPU pack is still named, so the import asks for it.
+        assertEquals(
+            CastRouting.RANKER_NPU,
+            module("en", on(CastRouting.RANKER_NPU), npuDevice = true, installed = on()),
         )
     }
 
     @Test
     fun frenchBooksNeverUseTheEnglishRanker() {
         val rankers = on(CastRouting.RANKER, CastRouting.RANKER_NPU)
-        assertNull(CastRouting.module("fr", rankers, npuDevice = true))
-        assertEquals(
-            CastRouting.QWEN,
-            CastRouting.module("fr", on(CastRouting.QWEN, CastRouting.RANKER), true),
-        )
+        assertNull(module("fr", rankers, npuDevice = true))
+        assertEquals(CastRouting.QWEN, module("fr", on(CastRouting.QWEN, CastRouting.RANKER), true))
     }
 
     @Test
     fun nothingSelectedUsesTheRules() {
-        assertNull(CastRouting.module("en", on(), npuDevice = true))
+        assertNull(module("en", on(), npuDevice = true))
     }
 
     @Test
