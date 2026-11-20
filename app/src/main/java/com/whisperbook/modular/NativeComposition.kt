@@ -510,7 +510,7 @@ class NativeComposition(val context: Context) {
             if (
                 module == "cast" &&
                     (pinnedProfile?.optString("profile_id")?.let { it != "default" }
-                        ?: ModelPacks(context).selected("cast"))
+                        ?: ModelPacks(context).localCastSelected())
             )
                 null
             else offload
@@ -523,6 +523,10 @@ class NativeComposition(val context: Context) {
                 }
             else if (target == null) profile(module, settings)
             else baselineProfile(module, settings)
+        // The library folder can move when the app is updated: name it again before the first
+        // NPU call of this process.
+        if (executionProfile.optString("profile_id") == CastRouting.NPU_PROFILE)
+            ModelPacks(context).ensureCastRuntime()
         val granted =
             (inputs +
                     (executionProfile.getJSONArray("model_assets").let { array ->
@@ -842,6 +846,19 @@ class NativeComposition(val context: Context) {
             ModelPacks(context).profile(module, settings)
         else baselineProfile(module, settings)
 
+    /** The Cast profile for a new book in [language]: see [CastRouting.module]. */
+    fun castProfile(language: String): JSONObject {
+        val packs = ModelPacks(context)
+        val module =
+            CastRouting.module(
+                language,
+                packs::selected,
+                CastRouting.npuDevice(CastRouting.deviceSoc()),
+            )
+        return if (module == null) baselineProfile("cast", JSONObject())
+        else packs.profile(module, JSONObject())
+    }
+
     private fun baselineProfile(module: String, settings: JSONObject): JSONObject {
         val actualSettings = JSONObject(settings.toString())
         val profileId = if (module == "voice") "android-system-tts-v1" else "default"
@@ -896,7 +913,7 @@ class NativeComposition(val context: Context) {
                 .toByteArray(),
         )
         val all = mutableListOf<JSONObject>()
-        val castProfile = profile("cast", JSONObject())
+        val castProfile = castProfile(language)
         fun requireActiveImport() {
             if (importAttempt != null)
                 check(importAttemptActive(importAttempt)) { "This import request has ended." }
@@ -1297,7 +1314,8 @@ class NativeComposition(val context: Context) {
                 it.getString("chapter_id") == chapterId
             }
         val profile = book.getJSONObject("cast_profile")
-        check(ModelPacks(context).installed("cast")) {
+        val pack = CastRouting.moduleForProfile(profile.getString("profile_id"))
+        check(pack == null || ModelPacks(context).installed(pack)) {
             "Install this book’s pinned character-understanding pack in Models before continuing."
         }
         val grants = ReaderLibrary.objects(book.getJSONArray("grants")).toMutableList()

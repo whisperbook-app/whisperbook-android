@@ -22,7 +22,7 @@ class ModelPacks(private val context: Context) {
     val statusFile = File(home, "setup.json")
 
     fun catalog(module: String): JSONObject {
-        require(module in setOf("voice", "voice-fr", "cast"))
+        require(module in MODULES)
         return JSONObject(
             context.assets.open("models/$module.json").bufferedReader().use { it.readText() }
         )
@@ -68,7 +68,19 @@ class ModelPacks(private val context: Context) {
             "This story needs ${catalog(module).getString("title")} first. You will find it in Settings, under Offline models."
         }
         if (module.startsWith("voice")) configureVoiceRuntime(module)
+        if (module == CastRouting.RANKER_NPU) configureCastRuntime()
         return pinnedProfile(module, settings)
+    }
+
+    /** Whether any local Cast pack is switched on for new imports. */
+    fun localCastSelected() = CastRouting.MODULES.any { selected(it) }
+
+    /** Whether every file of the pack has a download source; until then it is imported. */
+    fun downloadable(module: String): Boolean {
+        val files = catalog(module).getJSONArray("files")
+        return (0 until files.length()).all {
+            files.getJSONObject(it).optString("url").isNotEmpty()
+        }
     }
 
     fun pinnedProfile(module: String, settings: JSONObject): JSONObject {
@@ -90,7 +102,9 @@ class ModelPacks(private val context: Context) {
             .put("profile_id", pack.getString("profile_id"))
             .put(
                 "adapter_id",
-                if (module.startsWith("voice")) "whisperbook-voice" else "whisperbook-$module",
+                if (module.startsWith("voice")) "whisperbook-voice"
+                else if (module in CastRouting.MODULES) "whisperbook-cast"
+                else "whisperbook-$module",
             )
             .put("adapter_version", VoiceRouting.defaultAdapterVersion(module))
             .put("model_assets", JSONArray(refs(module)))
@@ -108,26 +122,80 @@ class ModelPacks(private val context: Context) {
                 "libonnxruntime.so" to
                     "33847ad43bffe204699fd4a27f7f3603452a8cdaf2f9a44983a0bc31ffcf2da1",
             )
+        writeRuntime(
+            catalog(module).getString("profile_id"),
+            if (piper) "1.13.8" else "2.0.1",
+            library,
+            pins,
+            "The neural speech runtime is missing or incompatible. Reinstall this app.",
+        )
+    }
+
+    /**
+     * The NPU ranker's runtime: QAIRT 2.44's four libraries, shipped in this app, checked against
+     * their pins and named in `profiles/en-speaker-ranker-v1-htp.json`, where Cast reads and checks
+     * them again. Written again whenever the app's library folder may have moved.
+     */
+    fun configureCastRuntime() {
+        writeRuntime(
+            CastRouting.NPU_PROFILE,
+            QAIRT_VERSION,
+            "libQnnHtp.so",
+            QAIRT_LIBRARIES,
+            "The NPU runtime is missing or incompatible. Reinstall this app, or use the English speaker ranker.",
+        )
+    }
+
+    /** [configureCastRuntime] once per process. */
+    fun ensureCastRuntime() {
+        if (castRuntimeWritten) return
+        configureCastRuntime()
+        castRuntimeWritten = true
+    }
+
+    private fun writeRuntime(
+        profileId: String,
+        version: String,
+        library: String,
+        pins: Map<String, String>,
+        missing: String,
+    ) {
         val directory = File(context.applicationInfo.nativeLibraryDir)
         val files =
             JSONArray(
                 pins.map { (name, sha) ->
                     val file = File(directory, name)
-                    check(file.isFile && NativeComposition.digest(file) == sha) {
-                        "The neural speech runtime is missing or incompatible. Reinstall this app."
-                    }
+                    check(file.isFile && NativeComposition.digest(file) == sha) { missing }
                     JSONObject().put("path", file.absolutePath).put("sha256", sha)
                 }
             )
         NativeComposition.atomic(
-            File(host.store, "profiles/${catalog(module).getString("profile_id")}.json"),
+            File(host.store, "profiles/$profileId.json"),
             JSONObject()
-                .put("runtime_version", if (piper) "1.13.8" else "2.0.1")
+                .put("runtime_version", version)
                 .put("library", File(directory, library).absolutePath)
                 .put("runtime_files", files)
                 .toString()
                 .toByteArray(),
         )
+    }
+
+    companion object {
+        val MODULES = listOf("voice", "voice-fr") + CastRouting.MODULES
+        @Volatile private var castRuntimeWritten = false
+        const val QAIRT_VERSION = "2.44.0.260225"
+        /** The same pins as whisperbook-cast's src/ranker/npu.rs and scripts/install-qairt.py. */
+        val QAIRT_LIBRARIES =
+            mapOf(
+                "libQnnHtp.so" to
+                    "090e993822564851eab1405aff171643b21e644e3f696c95c96f2732aaed813a",
+                "libQnnSystem.so" to
+                    "7e69258e1278cc9b2bb62dbc6e2a52c227a100d6505a13fd6324a87993d0bba8",
+                "libQnnHtpV73Stub.so" to
+                    "ef0d0cbbdd423a81c19fb0f60d1451b602bcd60c08b3564f1c82e632fb59f157",
+                "libQnnHtpV73Skel.so" to
+                    "11c76e1d9bcc8a3168e47f73e48baba0da8e1ca03b7c429e4a5777eab5d20c5a",
+            )
     }
 
     fun setupRunning(): Boolean =
@@ -176,6 +244,7 @@ class ModelPacks(private val context: Context) {
             }
         }
         if (module.startsWith("voice")) configureVoiceRuntime(module)
+        if (module == CastRouting.RANKER_NPU) configureCastRuntime()
         NativeComposition.atomic(
             File(home, "$module.installed"),
             NativeComposition.digest(NativeComposition.canonical(catalog(module)).toByteArray())
@@ -230,7 +299,12 @@ class ModelPacks(private val context: Context) {
             }
             val start = part.length()
             host.requireStorage(size - start)
-            var url = URL(file.getString("url"))
+            var url =
+                URL(
+                    file.optString("url").ifEmpty {
+                        error("This pack is not published for download yet. Import it instead.")
+                    }
+                )
             var connection: HttpURLConnection? = null
             try {
                 for (redirect in 0..5) {
@@ -286,6 +360,32 @@ class ModelPacks(private val context: Context) {
             } finally {
                 connection?.disconnect()
             }
+        }
+        verifyAndActivate(module)
+    }
+
+    /**
+     * Host provisioning for tests: the exact catalog files in a folder under `model-provision`,
+     * moved into the store through the same verifier as an import.
+     */
+    fun provision(module: String, directory: File) {
+        check(
+            directory.canonicalPath.startsWith(
+                File(context.filesDir, "model-provision").canonicalPath + "/"
+            )
+        ) {
+            "Only the app's own model-provision folder can be provisioned."
+        }
+        refs(module).forEach { ref ->
+            if (valid(objectFile(ref), ref)) return@forEach
+            val name =
+                ReaderLibrary.objects(catalog(module).getJSONArray("files"))
+                    .first {
+                        it.getJSONObject("artifact").getString("sha256") == ref.getString("sha256")
+                    }
+                    .getString("filename")
+            val file = File(directory, name)
+            if (file.isFile) publish(file, ref)
         }
         verifyAndActivate(module)
     }
@@ -397,7 +497,7 @@ class ModelSetupService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (running) return START_NOT_STICKY
         val module = intent?.getStringExtra("module") ?: return START_NOT_STICKY
-        if (module !in listOf("voice", "voice-fr", "cast")) return START_NOT_STICKY
+        if (module !in ModelPacks.MODULES) return START_NOT_STICKY
         running = true
         getSystemService(NotificationManager::class.java)
             .createNotificationChannel(
@@ -442,7 +542,7 @@ class ModelSetupService : Service() {
         if (running) {
             val packs = ModelPacks(this)
             val module = packs.status().optString("module")
-            if (module in listOf("voice", "cast"))
+            if (module in ModelPacks.MODULES)
                 packs.report(
                     module,
                     "error",

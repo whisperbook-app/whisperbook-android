@@ -6,6 +6,8 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <queries><intent><action android:name="android.intent.action.TTS_SERVICE" /></intent></queries>
     <application android:label="Whisperbook · Modular" android:icon="@mipmap/app_icon" android:roundIcon="@mipmap/app_icon_round" android:dataExtractionRules="@xml/data_extraction_rules" android:theme="@style/AppTheme" android:allowBackup="false" android:supportsRtl="true">
+        <!-- Cast's NPU path: QNN reaches the Hexagon DSP through the vendor's FastRPC library. -->
+        <uses-native-library android:name="libcdsprpc.so" android:required="false" />
         <activity android:name=".MainActivity" android:exported="true"><intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter></activity>
         <service android:name=".ImportService" android:process=":import" android:exported="false" android:foregroundServiceType="dataSync" />
         <service android:name=".ModelSetupService" android:process=":modelsetup" android:exported="false" android:foregroundServiceType="dataSync" />

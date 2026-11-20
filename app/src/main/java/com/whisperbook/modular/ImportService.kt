@@ -223,6 +223,17 @@ class ImportService : Service() {
 
     override fun onBind(intent: Intent?) = null
 
+    override fun onCreate() {
+        super.onCreate()
+        // Cast's NPU path: the DSP loads libQnnHtpV73Skel.so through this path, which must be set
+        // before QNN first opens a session in this process.
+        android.system.Os.setenv(
+            "ADSP_LIBRARY_PATH",
+            CastRouting.adspLibraryPath(applicationInfo.nativeLibraryDir),
+            true,
+        )
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (directory != null) return START_NOT_STICKY
         val id = intent?.getStringExtra("id") ?: return START_NOT_STICKY

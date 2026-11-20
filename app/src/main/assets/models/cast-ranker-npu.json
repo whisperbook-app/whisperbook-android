@@ -1,0 +1,122 @@
+{
+  "pack_id": "en-speaker-ranker-v1-htp-2026-11-20",
+  "profile_id": "en-speaker-ranker-v1-htp",
+  "module": "cast-ranker-npu",
+  "title": "English speaker ranker \u00b7 NPU",
+  "description": "The same ranker on the phone's Qualcomm NPU (Hexagon v73, QAIRT 2.44) \u00b7 English \u00b7 about six times faster",
+  "license": "MIT (Ettin 150M); trained on PDNC labels, CC BY 4.0; compiled with Qualcomm QAIRT",
+  "license_url": "https://huggingface.co/jhu-clsp/ettin-encoder-150m",
+  "settings": {},
+  "files": [
+    {
+      "filename": "heads.onnx",
+      "artifact": {
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "e2f5a8a104be6d653bba6e9c9cc629a8b9d6e5f39fccf8a629fe95ca85a0c3fd",
+        "media_type": "application/vnd.onnx",
+        "byte_length": 6589713
+      }
+    },
+    {
+      "filename": "tokenizer.json",
+      "artifact": {
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "9fd55248d51d33976b324fc11592e28071da7d41e0e9401dfb7082e30574b7b1",
+        "media_type": "application/json",
+        "byte_length": 2132967
+      }
+    },
+    {
+      "filename": "manifest.txt",
+      "artifact": {
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "a727af52b1d3405d5c86bb9edbc6e25ec2e6c368f6908e6b3d71d13283e8c2e3",
+        "media_type": "text/plain",
+        "byte_length": 257
+      }
+    },
+    {
+      "filename": "emb.f32",
+      "artifact": {
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "2a3da5b03931c97120fe331c0d027f860a35a5a8538e3dc7b10d927931d96a20",
+        "media_type": "application/octet-stream",
+        "byte_length": 154730496
+      }
+    },
+    {
+      "filename": "norms.f32",
+      "artifact": {
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "41d04d22d3c57cc246caa50bacefcef85c5d6867757531b5b2a5e68dd1084704",
+        "media_type": "application/octet-stream",
+        "byte_length": 138240
+      }
+    },
+    {
+      "filename": "branches_T1024.bin",
+      "artifact": {
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "3bc9fbe80b7d90e6b2a93deb7104e0ae523042179617a7579c4cf5c0bf47d8f7",
+        "media_type": "application/octet-stream",
+        "byte_length": 127102976
+      }
+    },
+    {
+      "filename": "branches_T1536.bin",
+      "artifact": {
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "984a3b3016ed5df62ce36f879f87553b0086ec736e4a064884230ef4a699bcdc",
+        "media_type": "application/octet-stream",
+        "byte_length": 147107840
+      }
+    },
+    {
+      "filename": "branches_T2048_p0.bin",
+      "artifact": {
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "1bb56258f409f541e04cfe68cd8b266e2ec00ac081a3d180131255f6ca3fc5d4",
+        "media_type": "application/octet-stream",
+        "byte_length": 34373632
+      }
+    },
+    {
+      "filename": "branches_T2048_p1.bin",
+      "artifact": {
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "796af37f695cc4bdf80cbe260c5a92b8c80808b7989bc2c86bc5920f5e697de9",
+        "media_type": "application/octet-stream",
+        "byte_length": 41271296
+      }
+    },
+    {
+      "filename": "branches_T2048_p2.bin",
+      "artifact": {
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "f77f2fc2fca131b5b6fed1a17262e0df7ba00aa6e4eaa243d7c6e2a36773a7f9",
+        "media_type": "application/octet-stream",
+        "byte_length": 34476032
+      }
+    },
+    {
+      "filename": "branches_T2048_p3.bin",
+      "artifact": {
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "baafbff528126e7593ed35ecdcedacef98dfecb95808d9b48b5b292d1351489e",
+        "media_type": "application/octet-stream",
+        "byte_length": 41197568
+      }
+    }
+  ]
+}

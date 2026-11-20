@@ -1,5 +1,65 @@
 # Verification — 2026-11-20
 
+## 1.3.0 / code 18 — the English speaker ranker, on the CPU and on the NPU, 2026-11-20
+
+Branch `feature/en-speaker-ranker` (owner, 2026-11-20). Cast's English speaker ranker comes to the app as two packs, beside Qwen's:
+- **"English speaker ranker"** (`cast-ranker`): profile `en-speaker-ranker-v1`, 605 MB.
+- **"English speaker ranker · NPU"** (`cast-ranker-npu`): profile `en-speaker-ranker-v1-htp`, 589 MB. It runs on the Qualcomm NPU.
+
+**What changed:**
+- **Path choice (`CastRouting`):** a new English book uses the NPU pack when it is on and the phone's SoC is one measured (`SM8735`), else the CPU pack, else Qwen, else the rules. French books are unchanged. Cast never switches paths itself.
+- **Packs:** two catalogs pinned to Cast 1.4.0's asset order. **There is no download source yet** (Hugging Face is planned): the packs are imported from a ZIP, and Download is hidden until a catalog has URLs.
+- **The NPU runtime:**
+  - QAIRT 2.44's four libraries ship in the APK, through `scripts/install-qairt.py`, and are never committed;
+  - `keepDebugSymbols` keeps their bytes;
+  - the app checks them against pins written in Kotlin and names them in `store/profiles/en-speaker-ranker-v1-htp.json`, once per process and at activation;
+  - `ImportService` sets `ADSP_LIBRARY_PATH`;
+  - the manifest declares `libcdsprpc.so` (`uses-native-library`), which the import process needs to reach the DSP.
+- **Later chapters:** a book's later chapters check the pack its own profile needs. Before, they always required the Qwen pack.
+- **Settings → Offline models:** lists both packs. The NPU switch is disabled on unmeasured phones.
+
+**Native libraries in the tested APK** (none in git):
+- Cast built from `whisperbook-cast` `fe559c9` (1.4.0) with `htp`, against QAIRT 2.52's headers, using whisperbook-speaker-model's `bench/cast/build_android.sh`: the app's Rust 1.100.0 toolchain, NDK 27.1.12297006, `--offline --locked`, SHA-256 prefix `b168d09e5d2cf055`.
+- The QAIRT libraries, verified by `install-qairt.py`. The source was a local copy whose hashes Cast's own check had matched against the phone's 2.44 libraries.
+- The other libraries are those of the main checkout's `jniLibs`, unchanged.
+
+**On the development machine, Gradle strictly offline:**
+- `testDebugUnitTest`: **159 tests, 0 failures** (150 for 1.2.5). The 9 new ones are in `CastRoutingTest`: path choice, chip check, DSP path, profile-to-pack lookup, catalog pins, QAIRT pins.
+- `lintDebug`: **0 errors, 8 warnings.** The eighth, `ObsoleteSdkInt` on `mipmap-anydpi-v26`, comes with 1.2.6's icon.
+- Debug and instrumentation APKs build.
+- The APK carries the four QAIRT libraries with their pinned bytes.
+
+**On the phone** (Nothing Phone (3), SM8735, Android 17): the old debug app uninstalled (owner: the app may be wiped), then 1.3.0 installed. `RankerAcceptanceTest`:
+- **Provisioning:** both packs from `files/model-provision/`, through the import verifier. Both are installed, and the NPU runtime config names the APK's extracted libraries.
+- **The harness book** (`book_en_12.txt`, 12 chapters, 1,206 spans):
+  - the import runs in the real `:import` worker: every chapter's mentions, reconcile and chapter 1;
+  - the other 11 chapters run one by one in the test process.
+
+| | NPU pack | CPU pack |
+|---|---|---|
+| Import | 4.7 s | 6.7 s |
+| The other 11 chapters | **10.7 s** | 65.7 s |
+| Peak memory of the test process (VmHWM) | 553 MB | 1.30 GB |
+| Decisions equal to Cast's replay of the same book on this phone, by candidate label | **1,206 of 1,206** | **1,206 of 1,206** |
+
+- **NPU against CPU:** they differ on 7 of 1,206 spans, as in the replays.
+- **What this shows:**
+  - the NPU pack runs inside the app;
+  - in the `:import` worker, `libcdsprpc.so` loads (declared in the manifest);
+  - the DSP opens `libQnnHtpV73Skel.so` from the app's library folder through `ADSP_LIBRARY_PATH`.
+- **FastRPC errors logged at session start, which did not stop the run:**
+  - a permission error on a domain-control request;
+  - `fastrpc_enable_kernel_optimizations` failed;
+  - a `libdspqueue_rpc_skel` call returned `0x80000414`.
+
+**Not run:**
+- the import from a ZIP through the picker;
+- the full UI flow (Settings switches, a book prepared and played);
+- *The Age of Innocence*;
+- energy;
+- the `:import` worker's own memory;
+- a phone other than SM8735.
+
 ## 1.2.6 / code 17 — an adaptive launcher icon, 2026-11-20
 
 Work from 2026-11-17, left uncommitted on main and committed as found (owner, 2026-11-20).

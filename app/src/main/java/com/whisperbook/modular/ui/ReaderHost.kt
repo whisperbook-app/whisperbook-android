@@ -715,7 +715,7 @@ internal fun MainActivity.ReaderHost() {
                             OffloadNote(
                                 it.endpoint,
                                 it.remoteBookId,
-                                ModelPacks(this).selected("cast"),
+                                ModelPacks(this).localCastSelected(),
                             )
                         },
                     story =
@@ -1031,7 +1031,7 @@ internal fun MainActivity.ReaderHost() {
             busy = importing,
             offload =
                 nextImportOffload?.let {
-                    OffloadNote(it.endpoint, it.remoteBookId, ModelPacks(this).selected("cast"))
+                    OffloadNote(it.endpoint, it.remoteBookId, ModelPacks(this).localCastSelected())
                 },
             actions =
                 AddStoryActions(
@@ -1109,7 +1109,7 @@ internal fun MainActivity.ReaderHost() {
     if (companionPanel)
         CompanionPanel(
             CompanionClient(this),
-            localNeuralCast = ModelPacks(this).selected("cast"),
+            localNeuralCast = ModelPacks(this).localCastSelected(),
             onDismiss = { companionPanel = false },
             onSelect = { nextImportOffload = it },
         )
