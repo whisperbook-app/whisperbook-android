@@ -184,13 +184,17 @@ class ModelPacks(private val context: Context) {
         val MODULES = listOf("voice", "voice-fr") + CastRouting.MODULES
         @Volatile private var castRuntimeWritten = false
         const val QAIRT_VERSION = "2.44.0.260225"
-        /** The same pins as whisperbook-cast's src/ranker/npu.rs and scripts/install-qairt.py. */
+        /**
+         * The same pins as whisperbook-cast's src/ranker/npu.rs and scripts/install-qairt.py: QAIRT
+         * [QAIRT_VERSION]'s HTP libraries and 2.52.0.261104's libQnnSystem.so, which Cast's GPU path
+         * needs too (Cast 1.5.1 on).
+         */
         val QAIRT_LIBRARIES =
             mapOf(
                 "libQnnHtp.so" to
                     "090e993822564851eab1405aff171643b21e644e3f696c95c96f2732aaed813a",
                 "libQnnSystem.so" to
-                    "7e69258e1278cc9b2bb62dbc6e2a52c227a100d6505a13fd6324a87993d0bba8",
+                    "a727710c45e3c8d92e555475c2476a7d68c5470a06103a2a32971632c2b88dff",
                 "libQnnHtpV73Stub.so" to
                     "ef0d0cbbdd423a81c19fb0f60d1451b602bcd60c08b3564f1c82e632fb59f157",
                 "libQnnHtpV73Skel.so" to

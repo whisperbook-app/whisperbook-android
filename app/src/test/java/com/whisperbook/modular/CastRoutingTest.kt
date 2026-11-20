@@ -158,5 +158,10 @@ class CastRoutingTest {
             ModelPacks.QAIRT_LIBRARIES.keys,
         )
         assertEquals("2.44.0.260225", ModelPacks.QAIRT_VERSION)
+        // One System library for both QNN paths: QAIRT 2.52's (Cast 1.5.1).
+        assertEquals(
+            "a727710c45e3c8d92e555475c2476a7d68c5470a06103a2a32971632c2b88dff",
+            ModelPacks.QAIRT_LIBRARIES["libQnnSystem.so"],
+        )
     }
 }

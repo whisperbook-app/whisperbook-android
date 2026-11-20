@@ -1,5 +1,35 @@
 # Verification — 2026-11-20
 
+## 1.3.3 / code 21 — one QNN System library, QAIRT 2.52's, 2026-11-20
+
+**Decided (owner, "Yes, use 2.52"):** the APK ships QAIRT 2.52.0.261104's `libQnnSystem.so` for both of Cast's QNN paths.
+- **Why:** Cast's coming GPU path (Cast 1.5.0, `en-speaker-ranker-v1-gpu`) needs 2.52's System library, because 2.44's cannot read its DLC, and an APK can hold only one `libQnnSystem.so`.
+- **What stays at 2.44:** the HTP backend, stub and skel stay QAIRT 2.44.0.260225's, for which the NPU pack's context binaries were built.
+
+**Changed:**
+- **The System pin:** `ModelPacks.QAIRT_LIBRARIES` and `scripts/install-qairt.py` now pin `libQnnSystem.so` at 2.52's (`a727710c…`, 4,225,544 bytes), as Cast 1.5.1 does. `QAIRT_VERSION`, the NPU runtime config's version, stays 2.44.0.260225.
+- **`install-qairt.py --from DIR [DIR ...]`:** it takes each file from the first folder that holds its pinned bytes.
+- **The Cast library:** 1.5.1.
+- **README:** the requirement now reads Cast 1.5.1 and these four libraries, and the stated app version is corrected.
+
+**Native libraries in the tested APK** (none in git):
+- **Cast:** built from `whisperbook-cast` `2fb0422` (1.5.1) with `htp` and `gpu`, against QAIRT 2.52's headers, by whisperbook-speaker-model's `bench/cast/build_android.sh`. SHA-256 prefix `3dc8da93bfcb13d6`. The app does not use the GPU profile yet.
+- **QAIRT:** the four libraries, verified by `install-qairt.py`, from the previous APK's 2.44 files and the 2.52 SDK's `lib/aarch64-android`.
+- **The others:** unchanged.
+
+**Checked:**
+- **On the development machine, Gradle strictly offline:**
+  - `testDebugUnitTest`: **161 tests, 0 failures**. The QAIRT pin test also checks the System library's 2.52 pin.
+  - `lintDebug`: 0 errors, 8 warnings, as before.
+  - The APK carries 2.52's 4,225,544-byte `libQnnSystem.so` beside 2.44's HTP files.
+- **On the phone** (1.3.3 installed over 1.3.2, data kept; the packs the owner had installed stay installed), `RankerAcceptanceTest`, NPU path, harness book:
+  - **Decisions:** 1,206 of 1,206 equal the 1.3.0 run's, by candidate label.
+  - **Speed:** import 4.9 s; chapters 2–12 in 11.0 s (1.3.0: 10.75 s).
+  - **Memory:** the test process peaks at 553 MB, as before.
+- **Through Cast alone** (whisperbook-speaker-model, phase 3): the same 2.52 System library gives fix 1's answer on every line of both parity books.
+
+**Not run:** the CPU path (no QNN library involved), and the owner's manual test.
+
 ## 1.3.2 / code 20 — a missing NPU pack falls back to the CPU ranker, 2026-11-20
 
 **Found by the owner's manual test.** After clearing the app's storage, the owner installed the CPU pack. Its setup status reads "Installed and verified". With both ranker switches on, an English import then stopped with "This story needs English speaker ranker · NPU first". The NPU pack was on but not installed.
