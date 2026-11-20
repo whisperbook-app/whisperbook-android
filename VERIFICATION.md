@@ -1,4 +1,14 @@
-# Verification — 2026-11-16
+# Verification — 2026-11-20
+
+## 1.2.6 / code 17 — an adaptive launcher icon, 2026-11-20
+
+Work from 2026-11-17, left uncommitted on main and committed as found (owner, 2026-11-20).
+
+- **The icon, "the shelf":** an adaptive icon (`mipmap-anydpi-v26/app_icon.xml` and `app_icon_round.xml`) with a background, a foreground and a monochrome layer (`drawable/app_icon_*.xml`), in place of the single `drawable/app_icon.xml`. The manifest names `@mipmap/app_icon` and `@mipmap/app_icon_round`.
+- **`scripts/launcher_icon.py OUT_DIR`** generates the three layers, a preview sheet and the 512 px store image from one source. Its own check keeps every book inside the 66-unit safe circle.
+- Nothing in `app/src` still names the removed drawable.
+
+**Not run when committed:** no build, test or device check. The next version's build includes this change.
 
 ## 1.2.5 / code 16 — the greeting follows the hour, 2026-11-16
 
