@@ -1,5 +1,25 @@
 # Verification — 2026-11-20
 
+## 1.3.1 / code 19 — the CPU ranker downloads from Hugging Face, 2026-11-20
+
+The packs are published (owner, 2026-11-20: public, permissive licence, with the curated dataset):
+- **The model:** `chakibmed/literary-speaker-attribution-ettin-150m` (MIT), commit `12b88f90cf2f0d66618c09d291b0455181719b12`. It holds `cpu/`, with the graph and tokenizer, and `npu-htp-v73/`, with the heads, tokenizer and CPU weights.
+- **The dataset:** `chakibmed/literary-speaker-attribution-pdnc` (CC BY 4.0), commit `b6eec32a…`.
+- **Not published:** the NPU pack's six QNN context binaries. QAIRT's licence does not say whether outputs of its tools may be redistributed.
+
+**What changed:**
+- The CPU pack's two files carry download URLs pinned to that commit, so Settings → Offline models shows Download for it.
+- The NPU pack's five published files carry URLs too. Its six context binaries have none, so it stays import-only.
+- A new unit test checks that every URL names the same 40-hex commit of that repo.
+
+**Checked:**
+- `testDebugUnitTest`: **160 tests, 0 failures.**
+- `lintDebug`: 0 errors, 8 warnings, as in 1.3.0.
+- Each pinned URL answers a HEAD request with a redirect that stays on HTTPS, and with `X-Linked-Size` and `X-Linked-ETag` equal to the pinned length and SHA-256: the graph, the heads and `emb.f32` are checked this way. The tokenizer goes through the Hub's relative cache path.
+- Installed on the phone over 1.3.0. **That install stopped an import the owner was running by hand** (`killDueToPackageUpdate` at 16:13:20); importing again resumes it.
+
+**Not run:** a download inside the app. On the phone the CPU pack is already installed, so Download is not offered there.
+
 ## 1.3.0 / code 18 — the English speaker ranker, on the CPU and on the NPU, 2026-11-20
 
 Branch `feature/en-speaker-ranker` (owner, 2026-11-20). Cast's English speaker ranker comes to the app as two packs, beside Qwen's:

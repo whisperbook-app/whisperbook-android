@@ -5,11 +5,12 @@
   "title": "English speaker ranker",
   "description": "Ettin 150M fine-tuned on PDNC \u00b7 English \u00b7 rules first, then the ranker names the speakers it is sure of",
   "license": "MIT (Ettin 150M); trained on PDNC labels, CC BY 4.0",
-  "license_url": "https://huggingface.co/jhu-clsp/ettin-encoder-150m",
+  "license_url": "https://huggingface.co/chakibmed/literary-speaker-attribution-ettin-150m",
   "settings": {},
   "files": [
     {
       "filename": "ranker-fp32.onnx",
+      "url": "https://huggingface.co/chakibmed/literary-speaker-attribution-ettin-150m/resolve/12b88f90cf2f0d66618c09d291b0455181719b12/cpu/ranker-fp32.onnx",
       "artifact": {
         "schema_id": "whisperbook.model_asset",
         "schema_version": 1,
@@ -20,6 +21,7 @@
     },
     {
       "filename": "tokenizer.json",
+      "url": "https://huggingface.co/chakibmed/literary-speaker-attribution-ettin-150m/resolve/12b88f90cf2f0d66618c09d291b0455181719b12/cpu/tokenizer.json",
       "artifact": {
         "schema_id": "whisperbook.model_asset",
         "schema_version": 1,

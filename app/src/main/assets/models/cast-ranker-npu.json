@@ -5,11 +5,12 @@
   "title": "English speaker ranker \u00b7 NPU",
   "description": "The same ranker on the phone's Qualcomm NPU (Hexagon v73, QAIRT 2.44) \u00b7 English \u00b7 about six times faster",
   "license": "MIT (Ettin 150M); trained on PDNC labels, CC BY 4.0; compiled with Qualcomm QAIRT",
-  "license_url": "https://huggingface.co/jhu-clsp/ettin-encoder-150m",
+  "license_url": "https://huggingface.co/chakibmed/literary-speaker-attribution-ettin-150m",
   "settings": {},
   "files": [
     {
       "filename": "heads.onnx",
+      "url": "https://huggingface.co/chakibmed/literary-speaker-attribution-ettin-150m/resolve/12b88f90cf2f0d66618c09d291b0455181719b12/npu-htp-v73/heads.onnx",
       "artifact": {
         "schema_id": "whisperbook.model_asset",
         "schema_version": 1,
@@ -20,6 +21,7 @@
     },
     {
       "filename": "tokenizer.json",
+      "url": "https://huggingface.co/chakibmed/literary-speaker-attribution-ettin-150m/resolve/12b88f90cf2f0d66618c09d291b0455181719b12/npu-htp-v73/tokenizer.json",
       "artifact": {
         "schema_id": "whisperbook.model_asset",
         "schema_version": 1,
@@ -30,6 +32,7 @@
     },
     {
       "filename": "manifest.txt",
+      "url": "https://huggingface.co/chakibmed/literary-speaker-attribution-ettin-150m/resolve/12b88f90cf2f0d66618c09d291b0455181719b12/npu-htp-v73/manifest.txt",
       "artifact": {
         "schema_id": "whisperbook.model_asset",
         "schema_version": 1,
@@ -40,6 +43,7 @@
     },
     {
       "filename": "emb.f32",
+      "url": "https://huggingface.co/chakibmed/literary-speaker-attribution-ettin-150m/resolve/12b88f90cf2f0d66618c09d291b0455181719b12/npu-htp-v73/emb.f32",
       "artifact": {
         "schema_id": "whisperbook.model_asset",
         "schema_version": 1,
@@ -50,6 +54,7 @@
     },
     {
       "filename": "norms.f32",
+      "url": "https://huggingface.co/chakibmed/literary-speaker-attribution-ettin-150m/resolve/12b88f90cf2f0d66618c09d291b0455181719b12/npu-htp-v73/norms.f32",
       "artifact": {
         "schema_id": "whisperbook.model_asset",
         "schema_version": 1,

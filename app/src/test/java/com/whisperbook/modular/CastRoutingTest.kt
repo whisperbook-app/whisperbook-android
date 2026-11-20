@@ -116,6 +116,23 @@ class CastRoutingTest {
         )
     }
 
+    /** Download sources are pinned to one commit of the published model repo, never to a branch. */
+    @Test
+    fun rankerDownloadsArePinnedToOneHuggingFaceCommit() {
+        val pinned =
+            Regex(
+                "^https://huggingface\\.co/chakibmed/literary-speaker-attribution-ettin-150m/resolve/[0-9a-f]{40}/"
+            )
+        val cpu = field(CastRouting.RANKER, "url")
+        assertEquals(2, cpu.size)
+        assertTrue(cpu.all { pinned.containsMatchIn(it) && it.contains("/cpu/") })
+        // The NPU pack's six context binaries are not published, so that pack stays import-only.
+        val npu = field(CastRouting.RANKER_NPU, "url")
+        assertEquals(5, npu.size)
+        assertTrue(npu.all { pinned.containsMatchIn(it) && it.contains("/npu-htp-v73/") })
+        assertEquals(1, (cpu + npu).map { pinned.find(it)!!.value }.toSet().size)
+    }
+
     @Test
     fun theQairtPinsCoverTheFourLibraries() {
         assertEquals(
