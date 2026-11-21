@@ -1,5 +1,26 @@
 # Verification — 2026-11-21
 
+## 1.5.6 / code 30 — a passage with nothing to read is left out, not sent to Voice, 2026-11-21
+
+**Changed:** before asking Voice to prepare a passage, the preparation worker checks that its text has a letter or digit (Voice's own rule: Unicode Alphabetic, or a number of any kind). A passage without one, such as `?”` cut from its sentence by the sentence split, gets the same correction as the line menu's "Leave out" (`inclusion`, value `skip`). Playback steps over it and preparation goes on. If a reader chooses "Read this too" on such a passage, preparation leaves it out again; if that preparation run had already left it out once, it stops with "This passage has nothing to read, and it could not be left out." rather than loop. Both paths do this: whole-book scripts and long (windowed) books. If the same passage comes back after it was left out, preparation stops with a clear message instead of looping. Each passage left out is logged under the tag `WhisperbookPreparation`, by id, with no text. New: `UnspeakablePassages.kt`. Native libraries: the 1.5.4 set, unchanged.
+
+**Found:** on 1.5.1 and 1.5.2, preparing the owner's private 2,390-page omnibus PDF stopped at utterance 119 of chapter 2 with `limit_exceeded: Empty or oversized utterance`. That passage is `U+003F U+201D`. Voice refuses text with no letter or digit (since Voice `c17b95f`). The voice-timing session traced the piece to Cast's book-mode sentence split, which cuts after a terminator followed by whitespace even when only terminators and closers come next (for example a `?` after an ellipsis and a space).
+
+**Measured (emulator-5556, AVD `Pixel_10_API_37`):**
+- New device test `UnspeakablePassageAcceptanceTest`: a synthetic book with the line `“The lantern went out… ?”`, imported and prepared by the real worker with the Android system voice. One test is a short (whole-script) book, the other a long (windowed) one of 72 passages.
+  - On 1.5.5 both fail: preparation ends in `error`, `limit_exceeded: Empty or oversized utterance`, 0 passages ready.
+  - On 1.5.6 both pass (8.4 s): the split leaves exactly one punctuation-only passage, it is `skipped`, and the rest is prepared (the short book reaches `ready`; the long book prepares the passage after it).
+- The omnibus, neural English voice, Conductor 1.4.2, Cast 1.5.2, playing while preparing:
+  - "Try preparing again" at 17:30:30. The worker left out ordinal 119 (`U+003F U+201D`) at 17:33:25 and ordinal 136 (`U+201C U+0020 U+0021 U+201D`) at 17:37:46. Playback started at 17:33:56.
+  - 15 minutes watched, to 17:44:41: no preparation error. At the end the book had 266 passages planned: 220 ready, 20 skipped, 26 not yet prepared. Its only two `inclusion` corrections are the worker's two.
+  - Ordinal 128 (`U+201C U+0020 U+0021 U+201D U+0020`) was already skipped, with no correction; the cause was not checked. Ordinal 230 (`U+201C U+003F U+201D`) was not reached.
+  - 90 lost revision races were retried and won (the 1.5.5 fix): 87 in the main process (`record_playback` 83, `set_listening_position` 3, `set_playback` 1) and 3 in the worker (`accept_artifacts`). None needed more than 3 attempts.
+  - Listening caught up with preparation: the player showed "Getting ready" several times and had stopped at the end of the prepared audio at 17:44:45. The preparation rate was not measured.
+
+**Checked:** `testDebugUnitTest` 199 tests, 0 failures (196 + 3 new); `lintDebug` 0 errors, 8 warnings, as 1.5.5. Device tests on `emulator-5556`: `UnspeakablePassageAcceptanceTest`, `CommandRetryAcceptanceTest`, `ScriptWindowAcceptanceTest`, `WindowReaderAcceptanceTest`, `WindowPlaybackAcceptanceTest` and `ListeningSessionAcceptanceTest`, 25 tests, all pass.
+
+**Not run here:** the phone; a release build; the omnibus to the end of its session (ordinal 230 not reached).
+
 ## 1.5.5 / code 29 — a long book's bounded commands retry a revision conflict, 2026-11-21
 
 **First committed as** `70f5253` (1.5.2 / code 26 on `fix/bounded-command-retry`, cut from 1.5.1). Renumbered here, on top of 1.5.4, because 1.5.2–1.5.4 on `integrate/long-book-1.5.1` came first. The measurements below were made on that 1.5.2 build (Cast 1.5.1); they were not repeated on this build. Checked on this build (the 1.5.4 native set, Cast `cd2653ef`): `testDebugUnitTest` 196 tests, 0 failures; `lintDebug` 0 errors, 8 warnings; on `emulator-5556`, `CommandRetryAcceptanceTest`, `ScriptWindowAcceptanceTest` and `WindowReaderAcceptanceTest` pass (17 tests).

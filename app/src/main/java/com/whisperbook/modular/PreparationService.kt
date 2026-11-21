@@ -727,6 +727,7 @@ class PreparationService : Service() {
         composition.persist(book, activate = false)
         val sourceRates = JSONArray()
         val qualityRetried = mutableSetOf<String>()
+        val leftOut = mutableSetOf<String>()
         var metadataStamp = Long.MIN_VALUE
         preparation@ while (true) {
             currentCoroutineContext().ensureActive()
@@ -814,6 +815,11 @@ class PreparationService : Service() {
                     .first {
                         it.getString("utterance_id") == requested.getString("script_utterance_id")
                     }
+            if (!UnspeakablePassages.hasSomethingToSay(utterance.getString("text"))) {
+                check(leftOut.add(target.getString("logical_utterance_id"))) { UnspeakablePassages.NOT_LEFT_OUT }
+                UnspeakablePassages.leaveOut(composition, book, currentSnapshot, target)
+                continue@preparation
+            }
             val requestedSettings =
                 requested.getJSONObject("execution_profile").getJSONObject("settings")
             if (requestedSettings.has("seed")) settings.put("seed", requestedSettings.get("seed"))
@@ -1066,6 +1072,7 @@ class PreparationService : Service() {
         if (requestedVoice != null) composition.commandBounded(id, "set_voice",
             JSONObject().put("logical_character_id", "narrator").put("voice_id", voice))
         var retriedLogical: String? = null
+        val leftOut = mutableSetOf<String>()
 
         fun publish(knownHead: JSONObject): Pair<Int, Int> {
             val state = try { WindowReader(composition).read(knownHead) }
@@ -1222,6 +1229,16 @@ class PreparationService : Service() {
                     ?: error("The library did not identify this passage’s exact Script.")
                 val utterance = WindowPlanningInputs.scriptUtterance(composition.objectFile(scriptRef).bufferedReader(), work.getString("script_utterance_id"))
                     ?: error("This passage is missing from its exact Script.")
+                if (!UnspeakablePassages.hasSomethingToSay(utterance.getString("text"))) {
+                    val logicalId = work.getString("logical_utterance_id")
+                    val page = composition.windowPage(composition.windowHead(id), "utterances", maxItems = 1, anchorLogicalId = logicalId)
+                    if (page.optBoolean("reset_required")) continue@preparation
+                    val target = page.getJSONArray("items").getJSONObject(0).getJSONObject("utterance")
+                    check(target.getString("logical_utterance_id") == logicalId) { "This passage is missing from the book." }
+                    check(leftOut.add(logicalId)) { UnspeakablePassages.NOT_LEFT_OUT }
+                    UnspeakablePassages.leaveOut(composition, book, composition.observeForUi(id).getJSONObject("snapshot"), target)
+                    continue@preparation
+                }
                 val wantedSettings = work.getJSONObject("execution_profile").getJSONObject("settings")
                 if (wantedSettings.has("seed")) settings.put("seed", wantedSettings.get("seed"))
                 if (wantedSettings.has("variant_id")) settings.put("variant_id", wantedSettings.getString("variant_id")) else settings.remove("variant_id")
