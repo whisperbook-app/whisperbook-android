@@ -677,13 +677,12 @@ class NativeComposition(val context: Context) {
             if (receipt.optBoolean("accepted")) return receipt
             val error = receipt.optJSONObject("error")
             val revisionConflict =
-                error?.optString("code") == "revision_conflict" ||
-                    error?.optString("message")?.startsWith("revision_conflict:") == true
+                CommandRetry.isRevisionConflict(error?.optString("code"), error?.optString("message"))
             if (!revisionConflict || attempt == CommandRetry.ATTEMPTS - 1)
                 throw IllegalStateException(
                     error?.optString("message") ?: "The library rejected this change."
                 )
-            Thread.sleep(CommandRetry.pauseAfterConflict(attempt))
+            CommandRetry.pauseAfter(kind, attempt)
         }
         error("The library changed while this action was being applied. Try again.")
     }
@@ -796,9 +795,11 @@ class NativeComposition(val context: Context) {
             val receipt = sendBoundedCommand(command)
             if (receipt.optBoolean("accepted")) return receipt
             val rejection = receipt.optJSONObject("error")
-            if (rejection?.optString("code") != "revision_conflict" || attempt == CommandRetry.ATTEMPTS - 1)
+            val revisionConflict =
+                CommandRetry.isRevisionConflict(rejection?.optString("code"), rejection?.optString("message"))
+            if (!revisionConflict || attempt == CommandRetry.ATTEMPTS - 1)
                 error(rejection?.optString("message") ?: "The library rejected this change.")
-            Thread.sleep(CommandRetry.pauseAfterConflict(attempt))
+            CommandRetry.pauseAfter(kind, attempt)
         }
         error("The library changed while this action was being applied. Try again.")
     }
@@ -1219,7 +1220,7 @@ class NativeComposition(val context: Context) {
     }
 
     internal fun setWindowChapterIncluded(bookId: String, chapterId: String, included: Boolean) {
-        repeat(3) { attempt ->
+        repeat(CommandRetry.ATTEMPTS) { attempt ->
         try {
         val head = windowHead(bookId)
         var found = false
@@ -1238,9 +1239,11 @@ class NativeComposition(val context: Context) {
             .put("payload", JSONObject().put("chapter_ids", JSONArray(selected))))
         if (receipt.optBoolean("accepted")) return
         val rejection = receipt.optJSONObject("error")
-        if (rejection?.optString("code") != "revision_conflict" || attempt == 2)
+        val last = attempt == CommandRetry.ATTEMPTS - 1
+        if (!CommandRetry.isRevisionConflict(rejection?.optString("code"), rejection?.optString("message")) || last)
             error(rejection?.optString("message") ?: "The library rejected this chapter selection.")
-        } catch (changed: WindowReader.RevisionChanged) { if (attempt == 2) throw changed }
+        } catch (changed: WindowReader.RevisionChanged) { if (attempt == CommandRetry.ATTEMPTS - 1) throw changed }
+        CommandRetry.pauseAfter("set_chapter_selection", attempt)
         }
     }
 
@@ -1294,8 +1297,7 @@ class NativeComposition(val context: Context) {
             }
             val error = receipt.optJSONObject("error")
             val conflict =
-                error?.optString("code") == "revision_conflict" ||
-                    error?.optString("message")?.startsWith("revision_conflict:") == true
+                CommandRetry.isRevisionConflict(error?.optString("code"), error?.optString("message"))
             if (!conflict || attempt == 2)
                 throw IllegalStateException(
                     error?.optString("message") ?: "The library rejected this chapter request."

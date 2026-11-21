@@ -1,5 +1,24 @@
 # Verification — 2026-11-21
 
+## 1.5.5 / code 29 — a long book's bounded commands retry a revision conflict, 2026-11-21
+
+**First committed as** `70f5253` (1.5.2 / code 26 on `fix/bounded-command-retry`, cut from 1.5.1). Renumbered here, on top of 1.5.4, because 1.5.2–1.5.4 on `integrate/long-book-1.5.1` came first. The measurements below were made on that 1.5.2 build (Cast 1.5.1); they were not repeated on this build. Checked on this build (the 1.5.4 native set, Cast `cd2653ef`): `testDebugUnitTest` 196 tests, 0 failures; `lintDebug` 0 errors, 8 warnings; on `emulator-5556`, `CommandRetryAcceptanceTest`, `ScriptWindowAcceptanceTest` and `WindowReaderAcceptanceTest` pass (17 tests).
+
+**Changed:** the preparation worker and the chapter toggle now retry a lost revision race on a long book (bounded commands), as 1.5.0 made whole-book commands do. The Conductor reports a lost race as code `conflict` with the message `revision_conflict: current revision N`. `commandBounded` and `setWindowChapterIncluded` looked only for the code `revision_conflict`, so they never retried. One check, `CommandRetry.isRevisionConflict`, now serves all four retry loops. `setWindowChapterIncluded` gets the same 6 attempts and 50–800 ms pauses (it runs on `Dispatchers.IO`). Each retry is logged under the tag `WhisperbookCommandRetry`. Native libraries: the 1.5.1 set, unchanged (checked by sha256 in the installed APK).
+
+**Found:** `emulator-5556` (AVD `Pixel_10_API_37`, Android 17, headless), the owner's private 2,390-page omnibus PDF imported in the app's files (never in git). App 1.5.0 (Conductor 1.4.1, Voice 1.1.1), playing while preparing: preparation stopped after 14 s with `revision_conflict: current revision 255`. The worker sent one bounded command and failed with no second attempt. The main process wrote a command about every 0.5–1 s. The voice-timing session saw the same error on 1.4.1 with Voice 1.1.1.
+
+**Measured (emulator-5556):**
+- New device test `CommandRetryAcceptanceTest`: a competing write lands between a bounded command's head read and its send. With the old check it fails with `revision_conflict: current revision 3`. With the fix it passes: the command is accepted on its second attempt, and logcat shows `set_playback lost a revision race; attempt 2 of 6 in 50 ms`.
+- `ScriptWindowAcceptanceTest` and `WindowReaderAcceptanceTest`: 16 tests pass on that build.
+- 1.5.1 on the same emulator and book, playing with preparation beside it for 9 minutes: no conflict. The main process wrote 50–80 commands a minute, the worker 10–14. Conductor 1.4.2 makes a command 7–11 ms instead of 430–600 ms (its session's numbers), so the race is rarer; the bug was still there.
+
+**Found, not fixed (stops the omnibus here):** preparing the omnibus stops at utterance 119 of chapter 2 with `limit_exceeded: Empty or oversized utterance`, in 1.5.1 and that build alike. That utterance is 4 bytes, `U+003F U+201D`: a question mark and a closing quotation mark, split from its sentence. Voice refuses text with no letter or digit (a rule since Voice `c17b95f`). It is 1 of the 138 utterances planned so far.
+
+**Checked:** `testDebugUnitTest` 191 tests, 0 failures (190 + 1); `lintDebug` 0 errors, 8 warnings, as 1.5.1.
+
+**Not run here:** the phone; playing the omnibus while preparing with the fix (blocked by the utterance above); a release build.
+
 ## 1.5.4 / code 28 — the app stops re-reading a book's files on every operation, 2026-11-21
 
 **Owner:** "Yes, fix the app".
