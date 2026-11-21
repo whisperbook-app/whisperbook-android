@@ -1,5 +1,36 @@
 # Verification — 2026-11-21
 
+## 1.5.3 / code 27 — how fast a long book's passages get ready, measured, 2026-11-21
+
+**Owner:** "Yes, measure it".
+
+**Changed:** test only. `ImportAcceptanceTest#measurePreparationRateOfExplicitLargeBook` (opt-in, `-e run_private_large_pdf true -e prep_minutes N`) prepares the measured large book for N minutes with nothing playing, the way the reader's Listen does. It records each change of the worker's status and, at the end, the passages ready to play from the first one and their audio length, in `verification/preparation-rate.json`.
+
+**Measured (the phone, Nothing Phone (3), SM8735, app 1.5.2 libraries, NPU ranker, the owner's private omnibus imported with 1.5.2; lock screen, woken every 15 s, battery 48%, not charging; 15 minutes):**
+- **Ready:** 31 passages, 102.5 s of audio, from the first.
+  - The first passage was ready at 48 s.
+  - After that, a passage took **about 27 s** to prepare for about 3.3 s of audio, about 8 times slower than listening.
+- **Chapter 1** (8 passages, 4.2 min) ran in whole-script mode. Each passage made about 7 Conductor `observe` calls, at 2.1 s each.
+- **Before chapter 2:** chapter 2 was attributed in `:import` (12.3 s on the NPU), then preparation restarted.
+- **Chapter 2** (23 passages, 10.4 min, windowed). Where the `:preparation` worker's time went (native timing log):
+
+| | Calls | Total | Each | Share |
+|---|---|---|---|---|
+| App `grants`: `operationGrants`, the payload's reference closure | 71 | 213 s | 3.0 s | 34% |
+| App `closure`: an accepted root's reference closure | 47 | 142 s | 3.0 s | 23% |
+| `voice.synthesize` | 23 | 112 s | 4.9 s | 18% |
+| `voice.prepare` | 24 | 78 s | 3.3 s | 12% |
+| Conductor `command_bounded` | 48 | 62 s | 1.3 s | 10% |
+| `voice.timing` | 23 | 23 s | 1.0 s | 4% |
+
+- **Why the app's share is so high** (code: `NativeComposition.objectFile`, `GrantDiscovery.discover`): resolving each reference in a closure re-hashes the whole file. The child references are cached, but the digests are not. So every operation's grants re-hash the book's large files: the 25 MB reading book, the 14.6 MB raw book, the 10 MB source and the 15 MB candidates.
+- **Synthesis alone is slower than real time here:** 4.9 s for about 3.3 s of audio.
+- **Errors:** no `revision_conflict`, `unsupported_timing` or crash.
+
+**Proposed, not measured:**
+- Keep a verified file's digest for the life of the process, keyed by the file's identity (inode, length, mtime, ctime), as Cast 1.5.2 does. That would remove most of the 57% spent on grants and closures.
+- The phone sat at the lock screen and dozed between wakes; dozing roughly halved import speed in an earlier run. A run with the screen on would give the phone's best rate.
+
 ## 1.5.2 / code 26 — Cast verifies a book's inputs once per process, 2026-11-21
 
 **Owner:** "Yes, fix Cast".

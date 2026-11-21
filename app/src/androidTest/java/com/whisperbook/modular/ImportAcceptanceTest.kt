@@ -273,6 +273,57 @@ class ImportAcceptanceTest {
         assertEquals("Diagnostic preparation must target the explicitly opened fresh book", expectedId, host.currentBookId())
     }
 
+    /**
+     * Opt-in measurement: prepares the measured large book for `prep_minutes` (default 10) with
+     * nothing playing, as the reader's Listen does, and records each change of the worker's
+     * status and, at the end, the passages ready to play from the first one and their audio
+     * length. Writes `verification/preparation-rate.json`; the per-stage costs are in the
+     * native timing log.
+     */
+    @Test
+    fun measurePreparationRateOfExplicitLargeBook() = runBlocking {
+        assumeTrue("Private measurement requires explicit opt-in", InstrumentationRegistry.getArguments().getString("run_private_large_pdf") == "true")
+        val minutes = InstrumentationRegistry.getArguments().getString("prep_minutes", "10").toLong()
+        withTimeout(minutes * 60_000 + 120_000) {
+            val host = NativeComposition(context)
+            val reference = File(context.filesDir, "verification/large-import-result.json")
+            assertTrue("A successful explicit large-book import is required first", reference.isFile)
+            val id = JSONObject(reference.readText()).getString("book_id")
+            if (host.currentBookId() != id) host.openBook(id)
+            foreground()
+            File(host.home, "preparation.json").delete()
+            val started = android.os.SystemClock.elapsedRealtime()
+            val changes = JSONArray()
+            var last = ""
+            androidx.core.content.ContextCompat.startForegroundService(context,
+                Intent(context, PreparationService::class.java).putExtra("book_id", id))
+            try {
+                while (android.os.SystemClock.elapsedRealtime() - started < minutes * 60_000) {
+                    val status = runCatching { JSONObject(File(host.home, "preparation.json").readText()) }.getOrDefault(JSONObject())
+                    val key = listOf("state", "phase", "ready", "total", "message").joinToString("|") { status.opt(it)?.toString() ?: "" }
+                    if (key != last) {
+                        last = key
+                        changes.put(JSONObject().put("ms", android.os.SystemClock.elapsedRealtime() - started).put("state", status.optString("state"))
+                            .put("ready", status.optInt("ready")).put("total", status.optInt("total")).put("message", status.optString("message")))
+                    }
+                    assertNotEquals("Preparation must not fail: ${status.optString("message")}", "error", status.optString("state"))
+                    delay(250)
+                }
+            } finally {
+                context.stopService(Intent(context, PreparationService::class.java))
+                ChapterPipeline.awaitExit(context, "preparation")
+            }
+            val snapshot = host.observeForUi(id).getJSONObject("snapshot")
+            val first = ReaderLibrary.objects(snapshot.getJSONArray("utterances")).firstOrNull { it.optJSONObject("adopted_take") != null }
+            val entries = first?.let { ReaderLibrary.objects(ReaderLibrary.playlist(id, snapshot, it.getString("logical_utterance_id"))) } ?: emptyList()
+            val seconds = entries.sumOf { it.getLong("sample_frames").toDouble() / it.getInt("sample_rate") }
+            val result = JSONObject().put("book_id", id).put("minutes", minutes).put("playlist_passages", entries.size)
+                .put("playlist_audio_s", seconds).put("changes", changes)
+            NativeComposition.atomic(File(context.filesDir, "verification/preparation-rate.json"), result.toString().toByteArray())
+            println("LARGE_PDF_PREPARATION book_id=$id minutes=$minutes passages=${entries.size} audio_s=$seconds")
+        }
+    }
+
     @Test
     fun prepareAndPlayFirstTakeOfExplicitLargeBook() = runBlocking {
         assumeTrue("Private measurement requires explicit opt-in", InstrumentationRegistry.getArguments().getString("run_private_large_pdf") == "true")
