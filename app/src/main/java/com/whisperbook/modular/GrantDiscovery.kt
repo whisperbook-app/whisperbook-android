@@ -5,7 +5,11 @@ import java.util.LinkedHashMap
 import org.json.JSONObject
 
 /** Union traversal of immutable artifact dependencies. No accepted authority state is cached. */
-internal class GrantDiscovery(private val resolve: (JSONObject) -> File) {
+internal class GrantDiscovery(
+    private val resolve: (JSONObject) -> File,
+    private val maxEntries: Int = MAX_CACHED_ENTRIES,
+    private val maxChildren: Int = MAX_CACHED_CHILDREN,
+) {
     private data class Reference(
         val sha256: String,
         val byteLength: Long,
@@ -79,7 +83,7 @@ internal class GrantDiscovery(private val resolve: (JSONObject) -> File) {
                 val next = Reference.from(child)
                 // Deduplicate before charging the cache budget: 129k occurrences of the
                 // same 36 refs occupy only 36 immutable child keys.
-                if (cacheable && children.add(next) && children.size > MAX_CACHED_CHILDREN) {
+                if (cacheable && children.add(next) && children.size > maxChildren) {
                     cacheable = false
                     children.clear()
                 }
@@ -110,8 +114,8 @@ internal class GrantDiscovery(private val resolve: (JSONObject) -> File) {
         adjacency.remove(reference)?.let { cachedChildren -= it.size }
         while (
             adjacency.isNotEmpty() &&
-                (adjacency.size >= MAX_CACHED_ENTRIES ||
-                    cachedChildren + children.size > MAX_CACHED_CHILDREN)
+                (adjacency.size >= maxEntries ||
+                    cachedChildren + children.size > maxChildren)
         ) {
             val iterator = adjacency.entries.iterator()
             cachedChildren -= iterator.next().value.size
@@ -124,7 +128,9 @@ internal class GrantDiscovery(private val resolve: (JSONObject) -> File) {
     private companion object {
         val FIELDS = setOf("sha256", "byte_length", "media_type", "schema_id", "schema_version")
         const val MAX_SAFE_INTEGER = 9_007_199_254_740_991L
-        const val MAX_CACHED_ENTRIES = 256
-        const val MAX_CACHED_CHILDREN = 4096
+        // A 201-chapter book's closure is about 400 files and 800 child references; at 256
+        // entries every call evicted and re-scanned most of it (2.3 s a call on a phone).
+        const val MAX_CACHED_ENTRIES = 4096
+        const val MAX_CACHED_CHILDREN = 16_384
     }
 }

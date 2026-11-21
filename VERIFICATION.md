@@ -1,5 +1,38 @@
 # Verification — 2026-11-21
 
+## 1.5.4 / code 28 — the app stops re-reading a book's files on every operation, 2026-11-21
+
+**Owner:** "Yes, fix the app".
+
+**Changed:**
+- **`VerifiedObjects` (new), used by `NativeComposition.objectFile`:**
+  - A store object this process hashed and found to match its reference is taken as verified while it is still the same file: device, inode, length and modification and change times, from one `Os.stat`.
+  - A missing file, another length, or a changed or replaced file is hashed in full again.
+  - A file that changes while it is being hashed is not remembered.
+  - Up to 65,536 objects.
+- **`GrantDiscovery`:** the adjacency cache holds 4,096 artifacts and 16,384 child references, up from 256 and 4,096.
+  - A 201-chapter book's candidates reach about 400 JSON files: 201 mention sets, 201 segmentations and the book.
+  - At 256 entries, every call evicted and re-scanned most of them.
+  - Every reached reference is still resolved, and so verified, on every call. The bounds are constructor parameters, so the eviction test keeps the old ones.
+
+**Measured (phone, the owner's omnibus, NPU ranker, 15 minutes at the lock screen, `measurePreparationRateOfExplicitLargeBook`), with the hash cache alone (before the adjacency bound changed):**
+
+| `:preparation`, windowed chapter 2 | 1.5.3 | 1.5.4, hash cache only |
+|---|---|---|
+| Recordings saved | 23 in 10.4 min (27 s each) | 41 in 15 min (**22 s** each) |
+| App `grants`, per call | 3.0 s | 2.3 s |
+| App `closure`, per call | 3.0 s | 2.3 s |
+| `voice.synthesize` / `voice.prepare` / `voice.timing` | 4.9 / 3.3 / 1.0 s | 4.2 / 2.9 / 0.9 s |
+
+- The hash was about a quarter of each grant walk. The rest was re-scanning the evicted JSON files, which the adjacency bound now addresses.
+- The adjacency bound was checked by tests only, not yet on the phone.
+- **What blocked the run:** contiguous ready passages stopped at 37. The 38th is a punctuation-only utterance (`?` and a closing quote) that Voice refuses, as `app-listening-sessions` and `voice-timing` found. Preparation went on past it, but playback cannot.
+
+**Checked:**
+- `testDebugUnitTest`: 195 tests, 0 failures, including `VerifiedObjectsTest` (5). It was seen failing before the cache existed.
+- `GrantDiscoveryAcceptanceTest` on `emulator-5554`: 9 tests pass. The new `aLongBooksClosureStaysCachedBetweenCalls` fails with the old bounds (256 remembered, 404 needed).
+- `lintDebug`: 0 errors, 8 warnings, as before.
+
 ## 1.5.3 / code 27 — how fast a long book's passages get ready, measured, 2026-11-21
 
 **Owner:** "Yes, measure it".

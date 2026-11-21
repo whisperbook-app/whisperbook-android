@@ -461,7 +461,7 @@ class NativeComposition(val context: Context) {
         val sha = ref.getString("sha256")
         require(sha.matches(Regex("[a-f0-9]{64}")))
         val file = File(store, "objects/$sha")
-        require(file.length() == ref.getLong("byte_length") && digest(file) == sha) {
+        require(VerifiedObjects.process.verified(file, sha, ref.getLong("byte_length"))) {
             "Artifact integrity check failed"
         }
         return file

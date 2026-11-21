@@ -228,11 +228,29 @@ class GrantDiscoveryAcceptanceTest {
     }
 
     @Test
+    fun aLongBooksClosureStaysCachedBetweenCalls() {
+        // A 201-chapter book's candidates reach 201 mention sets, 201 segmentations and the
+        // book: about 400 JSON files, each scanned again on every call once they no longer fit.
+        val fixture = Fixture(directory)
+        val book = fixture.node("book")
+        val segmentations = (0 until 201).map { fixture.node("segmentation-$it", book) }
+        val mentions = segmentations.mapIndexed { i, s -> fixture.node("mentions-$i", book, s) }
+        val candidates = fixture.node("candidates", *mentions.toTypedArray())
+        val discovery = GrantDiscovery(fixture::resolve)
+        val first = discovery.discover(listOf(candidates)).map(::key)
+        assertEquals(404, first.size)
+        assertEquals(404, discovery.cacheUsage().first)
+        fixture.resolutions.clear()
+        assertEquals(first, discovery.discover(listOf(candidates)).map(::key))
+        assertTrue(fixture.resolutions.values.all { it == 1 })
+    }
+
+    @Test
     fun boundedAdjacencyEvictionPreservesTheCompleteUnion() {
         val fixture = Fixture(directory)
         val children = (0 until 300).map { fixture.node("child-$it") }
         val root = fixture.node("root", *children.toTypedArray())
-        val discovery = GrantDiscovery(fixture::resolve)
+        val discovery = GrantDiscovery(fixture::resolve, maxEntries = 256, maxChildren = 4096)
         val expected = (listOf(root) + children).map(::key)
         assertEquals(expected, discovery.discover(listOf(root)).map(::key))
         assertTrue(discovery.cacheUsage().first <= 256)
