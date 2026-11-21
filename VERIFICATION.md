@@ -1,5 +1,32 @@
 # Verification — 2026-11-21
 
+## 1.5.7 / code 31 — Conductor 1.4.3: a correction on a long book takes seconds, 2026-11-21
+
+**Owner:** "Yes, fix it".
+
+**Changed:**
+- **The Conductor library** (not in git) is 1.4.3, `1438d37` (branch `fix/place-indexed`), rebuilt here with the app's toolchain: sha256 `2ed3c28bcdb11c98…`, with the same exports as 1.4.2.
+  - Its `place` used to scan the reading's whole source map, and the raw blocks, for every reading block (quadratic). It now indexes both once per call.
+  - Placements and errors match 1.4.2's, checked against a frozen copy.
+- **README:** names Conductor 1.4.3.
+- **New opt-in test:** `ImportAcceptanceTest#measureLeaveOutCorrectionOfExplicitLargeBook` leaves one passage of the measured book out and reads it again, through the reader's path (`correct`, kind `inclusion`). It records each command's time and placement in `verification/correction-timing.json`.
+
+**Measured (the phone, Nothing Phone (3), the owner's private omnibus imported with 1.5.2, windowed, unlocked, battery about 55%):**
+
+| | Conductor 1.4.2 (1.5.6) | Conductor 1.4.3 (1.5.7) |
+|---|---|---|
+| "Leave out" correction | 381 s, 424 s, 420 s (three letterless passages, during preparation) | **3.0 s** (`lu-0dbffc5c…`, `attached`) |
+| "Read it too" correction | — | **1.8 s** (`attached`) |
+
+- **Not the same passages:** the 1.4.2 times were on other passages of the same book. `place` scans every block whatever the passage, so the passage should not matter much (proposed, not measured on one passage with both).
+- **Preparation, 15 minutes with 1.5.7:**
+  - 94 recordings, about 9.4 s each;
+  - no error and no crash;
+  - no letterless passage was reached (chapter 2's had been left out before), so preparation made no correction in that run.
+- **Conductor host tests:** 296 pass (3 ignored). On a 3,000-block synthetic book `place` took 2.37 s with 1.4.2 and 72 ms with 1.4.3 (debug build).
+
+**Checked:** `testDebugUnitTest` 199 tests, 0 failures. `lintDebug`: 0 errors, 8 warnings, as before.
+
 ## 1.5.6 / code 30 — a passage with nothing to read is left out, not sent to Voice, 2026-11-21
 
 **Changed:** before asking Voice to prepare a passage, the preparation worker checks that its text has a letter or digit (Voice's own rule: Unicode Alphabetic, or a number of any kind). A passage without one, such as `?”` cut from its sentence by the sentence split, gets the same correction as the line menu's "Leave out" (`inclusion`, value `skip`). Playback steps over it and preparation goes on. If a reader chooses "Read this too" on such a passage, preparation leaves it out again; if that preparation run had already left it out once, it stops with "This passage has nothing to read, and it could not be left out." rather than loop. Both paths do this: whole-book scripts and long (windowed) books. If the same passage comes back after it was left out, preparation stops with a clear message instead of looping. Each passage left out is logged under the tag `WhisperbookPreparation`, by id, with no text. New: `UnspeakablePassages.kt`. Native libraries: the 1.5.4 set, unchanged.

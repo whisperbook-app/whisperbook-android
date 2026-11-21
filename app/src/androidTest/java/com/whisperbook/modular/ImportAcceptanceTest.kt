@@ -324,6 +324,42 @@ class ImportAcceptanceTest {
         }
     }
 
+    /**
+     * Opt-in measurement: leaves one passage of the measured large book out and reads it again,
+     * as the reader's line menu does ("correct", kind `inclusion`), and records how long each
+     * Conductor command took and where it placed the correction. Writes
+     * `verification/correction-timing.json`. The book ends as it began: the passage is read.
+     */
+    @Test
+    fun measureLeaveOutCorrectionOfExplicitLargeBook() = runBlocking {
+        assumeTrue("Private measurement requires explicit opt-in", InstrumentationRegistry.getArguments().getString("run_private_large_pdf") == "true")
+        val host = NativeComposition(context)
+        val reference = File(context.filesDir, "verification/large-import-result.json")
+        assertTrue("A successful explicit large-book import is required first", reference.isFile)
+        val id = JSONObject(reference.readText()).getString("book_id")
+        if (host.currentBookId() != id) host.openBook(id)
+        val book = host.current() ?: error("Import the staged large PDF first")
+        val page = host.windowPage(host.windowHead(id), "utterances", maxItems = 8)
+        val passage = ReaderLibrary.objects(page.getJSONArray("items")).last().getJSONObject("utterance")
+        val result = JSONObject().put("book_id", id).put("logical_utterance_id", passage.getString("logical_utterance_id"))
+        for (value in listOf("false", "true")) {
+            val snapshot = host.observeForUi(id, boundedBeforeScript = true).getJSONObject("snapshot")
+            val correctionId = UUID.randomUUID().toString()
+            val correction = JSONObject().put("correction_id", correctionId)
+                .put("logical_target_id", passage.getString("logical_utterance_id"))
+                .put("kind", "inclusion").put("value", value).put("made_at", java.time.Instant.now().toString())
+                .put("anchor", ReaderLibrary.anchor(host, book, snapshot, passage))
+            val started = android.os.SystemClock.elapsedRealtime()
+            host.commandForUi(id, "correct", JSONObject().put("correction", correction))
+            val elapsed = android.os.SystemClock.elapsedRealtime() - started
+            val placement = host.windowCorrection(id, correctionId)?.optJSONObject("placement")?.optString("status")
+            result.put(if (value == "false") "leave_out" else "read_again", JSONObject().put("ms", elapsed).put("placement", placement))
+            println("LARGE_PDF_CORRECTION value=$value ms=$elapsed placement=$placement")
+            assertEquals("The correction must be placed", "attached", placement)
+        }
+        NativeComposition.atomic(File(context.filesDir, "verification/correction-timing.json"), result.toString().toByteArray())
+    }
+
     @Test
     fun prepareAndPlayFirstTakeOfExplicitLargeBook() = runBlocking {
         assumeTrue("Private measurement requires explicit opt-in", InstrumentationRegistry.getArguments().getString("run_private_large_pdf") == "true")
