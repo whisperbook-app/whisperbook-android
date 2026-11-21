@@ -1,5 +1,43 @@
 # Verification — 2026-11-21
 
+## 1.5.9 / code 33 — the Conductor verifies an unchanged artifact once per worker process, 2026-11-21
+
+**Owner:** "plan the next phase and start implementing it". This is step 2 of phase 4 in `whisperbook-speaker-model` (`docs/phase-4.md`).
+
+**Changed:** no app code.
+- **The Conductor library** (not in git) is built from `f57c7d2` (branch `fix/verify-once-per-process`, cut from 1.4.3 `1438d37`, still version 1.4.3) with the app's toolchain: sha256 `d9f9b796d1dec4ac…`. It has the same two exports, the same NEEDED libraries and the same 16 KB alignment as the library it replaces (`2ed3c28bcdb11c98…`).
+  - Every command used to read and hash its whole closure again: the book's JSON and the render's seven model files, about 230 MB on the owner's omnibus.
+  - A worker process now takes a reference it verified, with its whole closure, as verified while each file is the same file and the command grants every member. A changed file is read and verified in full.
+  - It records a file only once its last change is two seconds old, so a rewrite inside the filesystem's clock tick cannot pass as the same file.
+- **The Voice library** is 1.5.8's (`baba17a868c293b1…`).
+- **README:** says which Conductor build a long book needs.
+- **1.5.8's section, corrected:** its audio per second of preparation is 1.66 s, counted from the takes written during the run. It said 1.68 s, from the playlist's average passage.
+
+**Measured (`emulator-5554`, AVD `Wisper_API_36`, the same book and test as 1.5.8, 5 minutes of preparation with nothing playing):**
+
+| | 1.5.7 | 1.5.8 (Voice) | 1.5.9 (Voice and Conductor) |
+|---|---|---|---|
+| Recordings in 5 minutes | 38 | 149 | **317** |
+| One recording | 7.79 s | 2.01 s | **0.94 s** |
+| Audio per second of preparation | 0.43 s | 1.66 s | **3.67 s** |
+| Conductor `command_bounded`, two per recording | 1.05 s | 0.62 s | **0.069 s** |
+| `voice.synthesize` | 2.97 s | 0.49 s | 0.52 s |
+| `voice.prepare` | 2.14 s | 0.042 s | 0.039 s |
+| `voice.timing` | 0.86 s | 0.027 s | 0.029 s |
+| `:preparation` peak | 1.39 GB | 1.40 GB | 1.55 GB |
+
+- **No error:** no crash, no `revision_conflict` and no failed call. Three passages with nothing to read were left out.
+- **Speech synthesis is now 55% of a recording.** The app's own work between native calls is 12%.
+- **The run went on into chapter 3** in the same worker process. This emulator has no ranker pack, so no chapter went to the import worker.
+- **The higher peak** was not looked into. This run prepared twice as many passages.
+
+**Checked:**
+- Conductor host tests: 308 pass, 4 ignored (296 and 3 before). Two books, one of which forgets what the process verified before every call, give the same receipts, stored rows and bounded reads.
+- `testDebugUnitTest`: 199 tests, 0 failures. `lintDebug`: 0 errors, 8 warnings, as before.
+- The installed APK's Conductor and Voice libraries, by sha256.
+
+**Not run here:** the phone, where the speech model is slower than on this emulator; a release build.
+
 ## 1.5.8 / code 32 — Voice checks a book's files once per worker process, 2026-11-21
 
 **Owner:** "plan the next phase and start implementing it". This is step 1 of phase 4 in `whisperbook-speaker-model` (`docs/phase-4.md`): passages ready faster than they are heard.
@@ -17,7 +55,7 @@
 |---|---|---|
 | Recordings in 5 minutes | 38 | **149** |
 | One recording | 7.79 s | **2.01 s** |
-| Audio per second of preparation | 0.43 s | **1.68 s** |
+| Audio per second of preparation | 0.43 s | **1.66 s** |
 | `voice.prepare` | 2.14 s | **0.042 s** |
 | `voice.synthesize` | 2.97 s | **0.49 s** |
 | `voice.timing` | 0.86 s | **0.027 s** |
