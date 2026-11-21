@@ -1,5 +1,30 @@
 # Verification — 2026-11-21
 
+## 1.5.2 / code 26 — Cast verifies a book's inputs once per process, 2026-11-21
+
+**Owner:** "Yes, fix Cast".
+
+**Changed:** no app code; the Cast library (not in git) is 1.5.2, `a08621c` (branch `fix/cast-input-cache`), built with the NPU and GPU paths by the same script as the 1.5.1 library it replaces: sha256 `cd2653ef26ad4c83…`, the same exports and NEEDED libraries. The README names Cast 1.5.2. The import calls `cast.segment` and `cast.mentions` once per chapter, each naming the whole reading book; Cast 1.5.1 re-read and re-verified the book's whole closure on every call (97% of a call's time on the phone, by `simpleperf`). 1.5.2 takes an artifact this process verified, with its closure, as verified while each file is unchanged (device, inode, length, mtime, ctime) and granted, and keeps the validated, indexed book for the process.
+
+**Measured (emulator `emulator-5554`, Wisper_API_36, the owner's private 2,390-page omnibus PDF, Cast off):**
+
+| | 1.5.1 | 1.5.2 |
+|---|---|---|
+| Import, `measureExplicitlyStagedLargePdf` | 303 s | **33 s** |
+| `cast.segment`, 201 calls | 0.69 s each (138 s) | **0.014 s** each (2.8 s; the first 1.20 s) |
+| `cast.mentions`, 201 calls | 0.69 s each (138 s) | **0.011 s** each (2.2 s) |
+| `cast.attribute`, 4 chosen chapters | 2.0 s each | 0.96 s each |
+| `:import` peak VmHWM | 1.14 GB | **1.71 GB**, at the attribution step (cause not measured) |
+| First take ready | 17.7 s | 20.9 s, heard to its end |
+| `:preparation` peak VmHWM | 1.17 GB | 1.19 GB, 3,618 mappings |
+
+- **Same outputs:** the two imports name their sources differently, so artifact digests and the ids derived from them differ. Mapped through each book's own mention sets, the 201 segmentations, 130,307 mentions, 25,410 candidates and 1,218 attribution decisions of chapters 1–4 are identical between 1.5.1 and 1.5.2.
+- No `revision_conflict` and no crash in logcat.
+
+**Checked:** Cast's host tests, 106 pass (1 ignored), including three new ones: 36 chapter calls read the book once; a reused book still needs every grant and an unchanged file; the per-process bound. The installed APK's Cast library was checked by sha256.
+
+**Not run here:** the phone (next), the GPU and CPU ranker paths, a release build.
+
 ## 1.5.1 / code 25 — the long-book fixes together, 2026-11-21
 
 **Changed:** no app behaviour beyond 1.5.0. New imports pin Document 1.5.0 (`VoiceRouting`); the README names the library versions a long book needs. The native libraries (not in git) are the 1.4.1 set with three replaced, each rebuilt here from its commit with the app's toolchain (`--offline --locked --release`, 16 KB pages):
