@@ -1,5 +1,41 @@
 # Verification — 2026-11-21
 
+## 1.5.8 / code 32 — Voice checks a book's files once per worker process, 2026-11-21
+
+**Owner:** "plan the next phase and start implementing it". This is step 1 of phase 4 in `whisperbook-speaker-model` (`docs/phase-4.md`): passages ready faster than they are heard.
+
+**Changed:** no app code.
+- **The Voice library** (not in git) is built from `2098948` (branch `fix/verify-once-per-process`, still version 1.1.1) with the app's toolchain: sha256 `baba17a868c293b1…`. It has the same three exports and the same NEEDED libraries as the library it replaces (`af7425b88083d65d…`, Voice `cbfbb7f`).
+  - Every Voice call used to read, hash and scan the script's whole closure again. `voice.prepare` decoded the whole reading book to read one block, and `voice.synthesize` ran `prepare` a second time.
+  - A worker process now takes an artifact it verified, with its whole closure, as verified while each file is the same file (device, inode, length, mtime, ctime). Every member must still be granted to the call. A changed file is read and checked in full.
+  - It keeps the reading book's block texts instead of decoding the book for each passage.
+- **README:** says which Voice build a long book needs.
+
+**Measured (`emulator-5554`, AVD `Wisper_API_36`, the owner's private omnibus imported with 1.5.2, windowed, 5 minutes of preparation with nothing playing, 1.5.7 then 1.5.8 on the same book):**
+
+| | 1.5.7 (Voice `cbfbb7f`) | 1.5.8 (Voice `2098948`) |
+|---|---|---|
+| Recordings in 5 minutes | 38 | **149** |
+| One recording | 7.79 s | **2.01 s** |
+| Audio per second of preparation | 0.43 s | **1.68 s** |
+| `voice.prepare` | 2.14 s | **0.042 s** |
+| `voice.synthesize` | 2.97 s | **0.49 s** |
+| `voice.timing` | 0.86 s | **0.027 s** |
+| Conductor `command_bounded`, two per recording | 1.05 s | 0.62 s |
+| `:preparation` peak | 1.39 GB | 1.40 GB |
+
+- **No error:** no crash, no `revision_conflict` and no failed call in either run.
+- **Now the Conductor is most of a recording:** its two commands take 63% of the time with 1.5.8.
+- **Why the Conductor's commands got faster too** was not looked into. Voice no longer hashes beside them.
+- **How it was run:** `whisperbook-speaker-model` `bench/android/prep_rate.sh`, which runs `ImportAcceptanceTest#measurePreparationRateOfExplicitLargeBook` and reads the native timing lines. Raw files: that repository's `work/phase4/prep-rate-emu-1.5.{7,8}/`.
+
+**Checked:**
+- Voice host tests: 35 unit (12 new), 1 memory and 24 integration tests pass, 5 ignored. On a 67 MB synthetic closure, the render request, realized text map and audio of six passages have the same digests as Voice `cbfbb7f` makes.
+- `testDebugUnitTest`: 199 tests, 0 failures. `lintDebug`: 0 errors, 8 warnings, as before.
+- The installed APK's Voice library, by sha256.
+
+**Not run here:** the phone; the same passage synthesized by both libraries on a device; a release build.
+
 ## 1.5.7 / code 31 — Conductor 1.4.3: a correction on a long book takes seconds, 2026-11-21
 
 **Owner:** "Yes, fix it".
