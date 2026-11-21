@@ -16,6 +16,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
+import androidx.core.content.edit
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.session.MediaController
@@ -82,6 +83,7 @@ class MainActivity : ComponentActivity() {
             if (uri != null)
                 activityScope.launch {
                     importing = true
+                    askForNotices()
                     val offload = nextImportOffload
                     message = null
                     stopService(Intent(this@MainActivity, PreparationService::class.java))
@@ -145,6 +147,7 @@ class MainActivity : ComponentActivity() {
     /** Imports the page behind an HTTPS link, as the earlier link dialog did. */
     internal fun importFromLink(address: String, onDone: () -> Unit) {
         importing = true
+        askForNotices()
         val offload = nextImportOffload
         message = null
         stopService(Intent(this@MainActivity, PreparationService::class.java))
@@ -219,11 +222,33 @@ class MainActivity : ComponentActivity() {
             ContextCompat.getMainExecutor(this),
         )
         setContent { WhisperbookTheme { ReaderHost() } }
+        openFromNotice(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        openFromNotice(intent)
+    }
+
+    /** A tap on an import or preparation notice opens the book it names. */
+    private fun openFromNotice(intent: Intent?) {
+        val id = intent?.getStringExtra(EXTRA_BOOK_ID)?.takeIf { it.matches(Regex("[A-Za-z0-9_-]+")) } ?: return
+        intent.removeExtra(EXTRA_BOOK_ID)
+        if (book?.optString("id") == id) storyOpened++ else openLibraryBook(id)
+    }
+
+    /**
+     * Imports and preparation say how far they are in a notice. From Android 13 that needs the
+     * listener's permission; asked when the work starts, and never again once answered for good.
+     */
+    internal fun askForNotices() {
+        if (android.os.Build.VERSION.SDK_INT >= 33 && !WorkNotification.allowed(this))
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 12)
     }
 
     internal fun prepare(voice: String? = null) {
-        if (android.os.Build.VERSION.SDK_INT >= 33)
-            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 12)
+        askForNotices()
         ContextCompat.startForegroundService(
             this,
             Intent(this, PreparationService::class.java).apply {
@@ -432,6 +457,33 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** "Prepare" on a long book's prompt: adds the offered chapters to the selection, then prepares. */
+    internal fun prepareNextSession(offer: ListeningSession.Offer) {
+        val currentBook = book ?: return
+        activityScope.launch {
+            runCatching { withContext(Dispatchers.IO) { SessionPlanner.include(composition, currentBook, offer) } }
+                .onSuccess {
+                    refreshAfterChange(currentBook.getString("id"))
+                    prepare()
+                }
+                .onFailure { message = it.message }
+        }
+    }
+
+    private val sessionPrompts
+        get() = getSharedPreferences("listening_sessions", MODE_PRIVATE)
+
+    /** Prompts answered "Not now", by book, set and boundary. */
+    internal fun dismissedSessionPrompts(): Set<String> =
+        sessionPrompts.getStringSet("dismissed", emptySet()).orEmpty().toSet()
+
+    internal fun dismissSessionPrompt(key: String): Set<String> {
+        // Only the latest answers matter; a long history is not kept.
+        val kept = (dismissedSessionPrompts().toList().takeLast(63) + key).toSet()
+        sessionPrompts.edit { putStringSet("dismissed", kept) }
+        return kept
+    }
+
     /** Undoes one correction through the Conductor's own undo. */
     internal fun undoCorrection(correctionId: String, onDone: () -> Unit = {}) {
         val currentBook = book ?: return
@@ -623,6 +675,8 @@ class MainActivity : ComponentActivity() {
     }
 
     companion object {
+        /** A worker's notice names the book it works on; tapping it opens that book. */
+        const val EXTRA_BOOK_ID = "book_id"
         const val SAMPLE_EN =
             "Chapter 1\n\nThe window stood open to the garden. Morning light moved across the table.\n\nAlice set down her cup. ‘Shall we walk to the sea?’ she asked.\n\nChapter 2\n\nThe path was quiet, and the day had only just begun."
         const val SAMPLE_FR =

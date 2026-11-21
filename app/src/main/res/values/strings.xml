@@ -249,4 +249,17 @@
     <string name="part_narration">Current narration</string>
     <string name="part_text">Reading text</string>
     <string name="part_next">Next part</string>
+    <string name="session_title">Prepare the next listening session?</string>
+    <string name="session_ready">The chapters you chose are ready to hear.</string>
+    <string name="session_near_end">The chapters you chose end soon.</string>
+    <plurals name="session_next_one">
+        <item quantity="one">Next: %1$s, about %2$d minute.</item>
+        <item quantity="other">Next: %1$s, about %2$d minutes.</item>
+    </plurals>
+    <plurals name="session_next_many">
+        <item quantity="one">Next: %1$s to %2$s, %3$d chapters, about %4$d minute.</item>
+        <item quantity="other">Next: %1$s to %2$s, %3$d chapters, about %4$d minutes.</item>
+    </plurals>
+    <string name="session_prepare">Prepare</string>
+    <string name="session_not_now">Not now</string>
 </resources>

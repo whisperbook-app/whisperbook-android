@@ -192,6 +192,18 @@ internal object StateReader {
                     ?.let { text(it, "chapter_id") }
             }
 
+    /**
+     * Minutes of prepared audio ahead of the listener, for the prompt of a long book: null when
+     * more is ready beyond what the view measures, or while nothing is ready but work runs.
+     */
+    fun minutesAhead(ready: ReadyAudio): Double? =
+        when (ready) {
+            is ReadyAudio.Minutes -> if (ready.atLeast) null else ready.minutes.toDouble()
+            ReadyAudio.UnderAMinute -> 0.5
+            ReadyAudio.None -> 0.0
+            ReadyAudio.Preparing -> null
+        }
+
     /** The place saved in the book, or null when the story was never started. */
     fun savedLineId(snapshot: JSONObject): String? =
         text(snapshot.optJSONObject("playback"), "logical_utterance_id")

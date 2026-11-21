@@ -5,7 +5,6 @@ import android.content.Intent
 import android.os.*
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
-import androidx.core.app.NotificationCompat
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -30,6 +29,24 @@ class PreparationService : Service() {
     private var nextVoice: String? = null
     private var restartBookId: String? = null
     private var handedOff = false
+    private val notice by lazy {
+        WorkNotification(this, 10, "preparation", android.R.drawable.ic_media_play, "Preparing your book")
+    }
+    /** The chapter being prepared, among the chosen ones: the notice counts in it. */
+    @Volatile private var noticePlace: Pair<Int, Int>? = null
+    /** The share of that chapter already planned, for a long chapter planned part by part. */
+    @Volatile private var noticeWithin: Double? = null
+    private var placeSelection: SessionPlanner.Selection? = null
+
+    /** Where [chapterId] stands among the chosen chapters; the selection is read once a run. */
+    private fun placeOf(book: JSONObject, chapterId: String?): Pair<Int, Int>? {
+        if (chapterId.isNullOrEmpty()) return null
+        return runCatching {
+                val selection = placeSelection ?: SessionPlanner.selection(composition, book.getString("id")).also { placeSelection = it }
+                ListeningSession.place(SessionPlanner.order(book), selection.selected, chapterId)
+            }
+            .getOrNull()
+    }
 
     override fun onBind(intent: Intent?) = null
 
@@ -47,15 +64,10 @@ class PreparationService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        startForeground(
-            10,
-            NotificationCompat.Builder(this, "preparation")
-                .setSmallIcon(android.R.drawable.ic_media_play)
-                .setContentTitle("Preparing your book")
-                .setContentText("You can keep reading while audio is prepared.")
-                .setOngoing(true)
-                .build(),
-        )
+        val first = WorkProgress.step("You can keep reading while audio is prepared.")
+        notice.bookId = intent?.getStringExtra("book_id") ?: composition.currentBookId()
+        startForeground(10, notice.build(first))
+        notice.started(first)
         val waitForImport = intent?.getIntExtra("wait_for_import_pid", 0) ?: 0
         val chapterAttempt = intent?.getStringExtra("chapter_attempt")
         val expectedBook = intent?.getStringExtra("book_id")
@@ -88,7 +100,11 @@ class PreparationService : Service() {
 
     private fun begin(voice: String?, waitForImport: Int = 0, chapterAttempt: String? = null, expectedBook: String? = null) {
         handedOff = false
+        noticePlace = null
+        noticeWithin = null
+        placeSelection = null
         preparingBookId = expectedBook ?: composition.currentBookId()
+        notice.bookId = preparingBookId
         job =
             scope.launch {
                 try {
@@ -117,6 +133,7 @@ class PreparationService : Service() {
                     tts = null
                     pending.clear()
                     withContext(NonCancellable + Dispatchers.Main) {
+                        if (!(restartRequested && !handedOff)) notice.stop()
                         if (restartRequested && !handedOff) {
                             restartRequested = false
                             val expectedRestart = restartBookId
@@ -158,6 +175,8 @@ class PreparationService : Service() {
                 .toString()
                 .toByteArray(),
         )
+        if (state == "preparing")
+            notice.update(noticePlace?.let { WorkProgress.chapter(it.first, it.second, message, noticeWithin) } ?: WorkProgress.step(message))
     }
 
     private fun nextPreparationChapter(book: JSONObject, snapshot: JSONObject): String? {
@@ -239,6 +258,15 @@ class PreparationService : Service() {
         val packs = ModelPacks(this)
         val book = composition.current() ?: error("Import a book first.")
         check(book.getString("id") == preparingBookId) { "A different book is now open." }
+        SessionPlanner.clearOffer(composition, preparingBookId!!)
+        // A long book imported before listening sessions gets its default once, from the listener's place.
+        if (!book.has("listening_session")) {
+            status("preparing", "Choosing about an hour of chapters to prepare")
+            // Without it the whole book stays chosen, as before; it is tried again next time.
+            runCatching { SessionPlanner.applyDefault(composition, book) }
+            if (book.has("listening_session")) composition.persist(book, activate = false)
+            placeSelection = null
+        }
         val boundedHead = composition.windowHeadOrNull(preparingBookId!!)
         val windowPath = boundedHead?.optString("script_mode") == "windowed" ||
             ReaderLibrary.objects(book.getJSONArray("chapter_plans")).any {
@@ -496,6 +524,7 @@ class PreparationService : Service() {
         val planChapter = candidateChapter?.takeIf { !hasPreparedRequest && (!acceptedMissingAudio || it == book.optString("requested_chapter_id")) }
         val newPlans = ReaderLibrary.objects(chapterPlans).filter { it.getString("chapter_id") == planChapter }
         val chapterIndex = planChapter?.let { readingOrder.indexOf(it) + 1 }
+        placeOf(book, planChapter)?.let { noticePlace = it }
         fun planningStatus(message: String, operation: String) = status("preparing", message,
             operation = operation, chapterIndex = chapterIndex, chapterCount = readingOrder.size)
         if (newPlans.isNotEmpty()) {
@@ -965,7 +994,7 @@ class PreparationService : Service() {
             val available = publishPlaylist()
             status(
                 "preparing",
-                "${available.length()} passages ready",
+                WorkProgress.passagesReady(available.length()),
                 available.length(),
                 utterances.length(),
             )
@@ -983,7 +1012,15 @@ class PreparationService : Service() {
         } else if (ChapterPipeline.startNext(composition, book.getString("id"))) {
             handedOff = true
             restartRequested = false
-        } else status("ready", "Ready to listen", ready, utterances.length())
+        } else {
+            offerNextSession(freshBook)
+            status("ready", "Ready to listen", ready, utterances.length())
+        }
+    }
+
+    /** The chosen chapters are ready: the reader may offer the next set of a long book. */
+    private fun offerNextSession(book: JSONObject) {
+        runCatching { SessionPlanner.writeOffer(composition, book) }
     }
 
     /** Window mode keeps only one Script and one work item live, including after process restart. */
@@ -1069,6 +1106,7 @@ class PreparationService : Service() {
                 val playbackLocator = head.optJSONObject("playback_locator")
                 val planningLocator = head.optJSONObject("planning_locator")
                 val currentChapter = (planningLocator ?: playbackLocator)?.optString("chapter_id")
+                if (noticePlace == null) placeOf(fresh, currentChapter)?.let { noticePlace = it }
                 fun nextGap(row: JSONObject, from: Long?): WindowGapOrder.Gap? {
                     val coverage = row.getJSONObject("coverage")
                     val total = coverage.opt("total_utterances").let { (it as? Number)?.toLong() }
@@ -1106,6 +1144,10 @@ class PreparationService : Service() {
                         return
                     }
                     val index = order.indexOf(chapterId) + 1
+                    placeOf(fresh, chapterId)?.let { noticePlace = it }
+                    val coverage = nextChapter.getJSONObject("coverage")
+                    noticeWithin = coverage.optLong("total_utterances").takeIf { it > 0 }
+                        ?.let { coverage.optLong("accepted_through").toDouble() / it }
                     status("preparing", "Keeping character choices", operation = "host.window_cast", chapterIndex = index, chapterCount = order.size)
                     val used = WindowPlanningInputs.usedCandidateIds(composition.objectFile(chapter.getJSONObject("attribution")).bufferedReader())
                     if (head.getLong("cast_revision") == 0L) {
@@ -1171,6 +1213,7 @@ class PreparationService : Service() {
                 }
                 if (work == null) {
                     val (ready, total) = publish(head)
+                    offerNextSession(fresh)
                     status("ready", "Ready to listen", ready, total)
                     return
                 }
@@ -1263,7 +1306,7 @@ class PreparationService : Service() {
                         .put("reason", if (neural) "Actual offline ${if (voiceModule == "voice-fr") "Piper French" else "Supertonic 3"} neural speech; app speech quality not reviewed"
                             else "Actual offline Android system voice; speech quality not reviewed")))
                 val (ready, total) = publish(composition.windowHead(id))
-                status("preparing", "$ready passages ready", ready, total)
+                status("preparing", WorkProgress.passagesReady(ready), ready, total)
             } catch (_: WindowReader.RevisionChanged) {
                 // Discard the current page and restart from an authoritative head; no merged revisions.
             }

@@ -20,11 +20,13 @@ import com.whisperbook.modular.BuildConfig
 import com.whisperbook.modular.ChapterPipeline
 import com.whisperbook.modular.CompanionClient
 import com.whisperbook.modular.CompanionPanel
+import com.whisperbook.modular.ListeningSession
 import com.whisperbook.modular.MainActivity
 import com.whisperbook.modular.ModelPacks
 import com.whisperbook.modular.ModelPanel
 import com.whisperbook.modular.R
 import com.whisperbook.modular.ReaderLibrary
+import com.whisperbook.modular.SessionPlanner
 import com.whisperbook.modular.UiReaderPolling
 import com.whisperbook.modular.VoiceRouting
 import com.whisperbook.modular.WindowReader
@@ -119,6 +121,10 @@ internal fun MainActivity.ReaderHost() {
     var revealCharacters by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf<Notice?>(null) }
     var closedProblemAt by remember { mutableLongStateOf(-1) }
+    // A long book's next set of chapters, offered once its chosen chapters are prepared.
+    var sessionOffer by remember(bookId) { mutableStateOf<ListeningSession.Offer?>(null) }
+    val sessionPolicy = remember(bookId) { SessionPlanner.policy(composition) }
+    var dismissedPrompts by remember { mutableStateOf(dismissedSessionPrompts()) }
 
     val windowCollection = if (textChosen || textWhileUnplanned) "reading_blocks" else "utterances"
     val wantsPeople =
@@ -167,6 +173,7 @@ internal fun MainActivity.ReaderHost() {
                 status =
                     runCatching { JSONObject(File(composition.home, "preparation.json").readText()) }
                         .getOrDefault(JSONObject())
+                sessionOffer = book?.optString("id")?.let { SessionPlanner.readOffer(composition, it) }
                 if (
                     status.optString("state") == "preparing" &&
                         System.currentTimeMillis() - status.optLong("updated_at") > 4000
@@ -313,6 +320,22 @@ internal fun MainActivity.ReaderHost() {
     val currentChapterId =
         remember(lines, lineId, snapshot.optLong("revision")) {
             StateReader.currentChapterId(snapshot, lines, lineId)
+        }
+    val sessionPrompt =
+        bookId?.let { id ->
+            ListeningSession.visible(
+                id,
+                sessionOffer,
+                ListeningSession.boundary(
+                    sessionOffer,
+                    ready = status.optString("state") == "ready" && status.optString("book_id") == id,
+                    preparing = preparing,
+                    currentChapterId = currentChapterId,
+                    minutesAhead = StateReader.minutesAhead(ready),
+                    policy = sessionPolicy,
+                ),
+                dismissedPrompts,
+            )
         }
     // Read from the plumbing's own state, so a finished story still says so after the app restarts.
     val finished =
@@ -1069,6 +1092,24 @@ internal fun MainActivity.ReaderHost() {
             singleLine = true,
             onConfirm = { importFromLink(address) { linkDialog = false } },
             onDismiss = { if (!importing) linkDialog = false },
+        )
+
+    val offered = sessionOffer
+    if (
+        sessionPrompt != null && offered != null && currentBook != null && nav.current == Screen.Reading &&
+            pickedLineId == null && toolsLineId == null
+    )
+        SessionPrompt(
+            currentBook,
+            offered,
+            sessionPrompt,
+            onPrepare = {
+                sessionOffer = null
+                prepareNextSession(offered)
+            },
+            onNotNow = {
+                dismissedPrompts = dismissSessionPrompt(ListeningSession.key(currentBook.getString("id"), offered, sessionPrompt))
+            },
         )
 
     if (revealCharacters)

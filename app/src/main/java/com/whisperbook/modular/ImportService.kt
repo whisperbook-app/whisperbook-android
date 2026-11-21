@@ -3,7 +3,6 @@ package com.whisperbook.modular
 import android.app.*
 import android.content.Intent
 import android.os.Process
-import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import java.io.File
 import java.util.UUID
@@ -218,6 +217,7 @@ private suspend fun NativeComposition.importOnWorkerLocked(
 
 class ImportService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var notice: WorkNotification? = null
     private var directory: File? = null
     private var completed = false
 
@@ -249,15 +249,24 @@ class ImportService : Service() {
             .createNotificationChannel(
                 NotificationChannel("import", "Book import", NotificationManager.IMPORTANCE_LOW)
             )
-        startForeground(
-            12,
-            NotificationCompat.Builder(this, "import")
-                .setSmallIcon(android.R.drawable.stat_notify_sync)
-                .setContentTitle("Understanding your book")
-                .setContentText("Text and character preparation runs in its own worker.")
-                .setOngoing(true)
-                .build(),
-        )
+        val notice = WorkNotification(this, 12, "import", android.R.drawable.stat_notify_sync, "Understanding your book")
+        val first = WorkProgress.step("Text and character preparation runs in its own worker.")
+        startForeground(12, notice.build(first))
+        notice.started(first)
+        this.notice = notice
+        // Each step the import writes is said in the notice too, with its count when it has one.
+        host.onImportStatus = { status ->
+            val message = status.optString("message")
+            val done = status.optLong("count_done")
+            val total = status.optLong("count_total")
+            notice.update(
+                when (status.optString("count_unit")) {
+                    "page" -> WorkProgress.pages(done, total, message)
+                    "chapter" -> WorkProgress.chapter(done.toInt(), total.toInt(), message)
+                    else -> WorkProgress.step(message)
+                }
+            )
+        }
         scope.launch {
             try {
                 check(host.importAttemptActive(id)) { "This import request has ended." }
@@ -267,6 +276,13 @@ class ImportService : Service() {
                 ChapterPipeline.awaitExit(this@ImportService, "preparation")
                 if (request.optString("mode") == "chapter") {
                     val bookId = request.getString("book_id")
+                    notice.bookId = bookId
+                    val understanding = "Understanding who speaks in the next chosen chapter"
+                    notice.update(
+                        runCatching { ChapterPipeline.place(host, bookId, request.getString("chapter_id")) }.getOrNull()
+                            ?.let { WorkProgress.chapter(it.first, it.second, understanding) }
+                            ?: WorkProgress.step(understanding)
+                    )
                     ChapterPipeline.report(
                         host,
                         bookId,
@@ -324,6 +340,7 @@ class ImportService : Service() {
                         }
                         .getOrDefault(false)
                 if (ready) File(directory, "source").delete()
+                this@ImportService.notice?.stop()
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
             }

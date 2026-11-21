@@ -58,6 +58,16 @@ internal object ChapterPipeline {
         )
     }
 
+    /**
+     * Where [chapterId] stands for the notices: among the chosen chapters of a book with a
+     * selection, else in the whole book. One pass over a long book's chapter rows.
+     */
+    fun place(host: NativeComposition, bookId: String, chapterId: String): Pair<Int, Int>? {
+        val book = host.current()?.takeIf { it.optString("id") == bookId } ?: return null
+        val selection = SessionPlanner.selection(host, bookId)
+        return ListeningSession.place(SessionPlanner.order(book), selection.selected, chapterId)
+    }
+
     fun startNext(host: NativeComposition, bookId: String): Boolean {
         val book = host.current()?.takeIf { it.optString("id") == bookId } ?: return false
         val chapter =

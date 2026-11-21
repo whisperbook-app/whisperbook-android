@@ -209,7 +209,11 @@ class NativeComposition(val context: Context) {
             }
             .getOrNull()
 
-    fun reportDocumentImport(id: String, operation: String, event: JSONObject? = null) =
+    /**
+     * Writes what the import is doing. [chapter] is the chapter being worked on, from one, and how
+     * many the step goes through, for the steps that go through the book chapter by chapter.
+     */
+    fun reportDocumentImport(id: String, operation: String, event: JSONObject? = null, chapter: Pair<Int, Int>? = null) =
         withLibraryLock {
             if (!importAttemptActive(id)) return@withLibraryLock
             val request = JSONObject(File(home, "imports/$id/request.json").readText())
@@ -239,8 +243,18 @@ class NativeComposition(val context: Context) {
                 status.put("done", event.optLong("done")).put("total", event.getLong("total"))
                     .put("pages_done", event.optLong("done"))
                     .put("pages_total", event.getLong("total"))
+            when {
+                operation == "document.extract" && event != null && event.has("total") ->
+                    status.put("count_unit", "page").put("count_done", event.optLong("done")).put("count_total", event.getLong("total"))
+                chapter != null ->
+                    status.put("count_unit", "chapter").put("count_done", chapter.first.toLong()).put("count_total", chapter.second.toLong())
+            }
             atomic(File(home, "imports/$id/status.json"), status.toString().toByteArray())
+            onImportStatus?.invoke(status)
         }
+
+    /** Told each step the import writes; the import worker turns it into its notice. */
+    @Volatile var onImportStatus: ((JSONObject) -> Unit)? = null
 
     fun cancelDocumentImport(id: String): Boolean = withLibraryLock {
         val request =
@@ -642,7 +656,7 @@ class NativeComposition(val context: Context) {
             "set_chapter_selection" -> requireFeature("conductor.chapter_selection.v1")
             "undo_correction" -> requireFeature("conductor.undo_correction.v1")
         }
-        repeat(3) { attempt ->
+        repeat(CommandRetry.ATTEMPTS) { attempt ->
             val revision =
                 if (kind == "open_book") 0
                 else observeForUi(bookId).getJSONObject("snapshot").getLong("revision")
@@ -665,10 +679,11 @@ class NativeComposition(val context: Context) {
             val revisionConflict =
                 error?.optString("code") == "revision_conflict" ||
                     error?.optString("message")?.startsWith("revision_conflict:") == true
-            if (!revisionConflict || attempt == 2)
+            if (!revisionConflict || attempt == CommandRetry.ATTEMPTS - 1)
                 throw IllegalStateException(
                     error?.optString("message") ?: "The library rejected this change."
                 )
+            Thread.sleep(CommandRetry.pauseAfterConflict(attempt))
         }
         error("The library changed while this action was being applied. Try again.")
     }
@@ -774,15 +789,16 @@ class NativeComposition(val context: Context) {
     }
 
     internal fun commandBounded(bookId: String, kind: String, payload: JSONObject = JSONObject()): JSONObject {
-        repeat(3) { attempt ->
+        repeat(CommandRetry.ATTEMPTS) { attempt ->
             val command = JSONObject().put("command_id", UUID.randomUUID().toString())
                 .put("book_id", bookId).put("expected_revision", windowHead(bookId).getLong("revision"))
                 .put("type", kind).put("payload", payload)
             val receipt = sendBoundedCommand(command)
             if (receipt.optBoolean("accepted")) return receipt
             val rejection = receipt.optJSONObject("error")
-            if (rejection?.optString("code") != "revision_conflict" || attempt == 2)
+            if (rejection?.optString("code") != "revision_conflict" || attempt == CommandRetry.ATTEMPTS - 1)
                 error(rejection?.optString("message") ?: "The library rejected this change.")
+            Thread.sleep(CommandRetry.pauseAfterConflict(attempt))
         }
         error("The library changed while this action was being applied. Try again.")
     }
@@ -922,9 +938,9 @@ class NativeComposition(val context: Context) {
             if (importAttempt != null)
                 check(importAttemptActive(importAttempt)) { "This import request has ended." }
         }
-        fun run(module: String, operation: String, payload: JSONObject): JSONObject {
+        fun run(module: String, operation: String, payload: JSONObject, chapter: Pair<Int, Int>? = null): JSONObject {
             requireActiveImport()
-            importAttempt?.let { reportDocumentImport(it, operation) }
+            importAttempt?.let { reportDocumentImport(it, operation, chapter = chapter) }
             val outputs =
                 invoke(
                     module,
@@ -995,15 +1011,23 @@ class NativeComposition(val context: Context) {
             )
         val readingData = verifiedReadingView(reading) ?: error("Reading artifact reference is incompatible")
         val chapters = readingData.getJSONArray("chapters")
+        // A long book selects about one listening session of chapters from its start; only those
+        // are prepared until the listener asks for the next set.
+        val session =
+            if (supportsFeature(SessionPlanner.FEATURE))
+                ListeningSession.defaultSelection(SessionPlanner.chapterLengths(readingData), null, SessionPlanner.policy(this))
+            else null
         val segments = mutableListOf<JSONObject>()
         val mentionSets = mutableListOf<JSONObject>()
         for (i in 0 until chapters.length()) {
             val chapter = chapters.getJSONObject(i).getString("chapter_id")
+            val place = (i + 1) to chapters.length()
             val segmentation =
                 run(
                     "cast",
                     "cast.segment",
                     JSONObject().put("reading_book", reading).put("chapter_id", chapter),
+                    place,
                 )
             segments.add(segmentation)
             mentionSets.add(
@@ -1011,6 +1035,7 @@ class NativeComposition(val context: Context) {
                     "cast",
                     "cast.mentions",
                     JSONObject().put("reading_book", reading).put("segmentation", segmentation),
+                    place,
                 )
             )
         }
@@ -1024,12 +1049,23 @@ class NativeComposition(val context: Context) {
                         .put("segmentation", ref)
                 }
             )
-        val progressive = castProfile.getString("profile_id") != "default" && segments.size > 1
+        val chapterIds = (0 until chapters.length()).map { chapters.getJSONObject(it).getString("chapter_id") }
+        // A ranker attributes only the first chapter here; the rules path, every chapter of a book
+        // that is not long, and the chosen session of a long one. The rest wait for their turn.
+        val rankerProgressive = castProfile.getString("profile_id") != "default" && segments.size > 1
+        val sessionProgressive = !rankerProgressive && session != null && session.size < segments.size
+        val progressive = rankerProgressive || sessionProgressive
+        val attributedIds =
+            when {
+                rankerProgressive -> chapterIds.take(1).toSet()
+                sessionProgressive -> session!!.toSet()
+                else -> chapterIds.toSet()
+            }
+        val attributed = chapterIds.indices.filter { chapterIds[it] in attributedIds }
         val chapterPlans =
             JSONArray(
-                segments.take(if (progressive) 1 else segments.size).mapIndexed {
-                    index,
-                    segmentation ->
+                attributed.mapIndexed { place, index ->
+                    val segmentation = segments[index]
                     val attribution =
                         run(
                             "cast",
@@ -1038,9 +1074,10 @@ class NativeComposition(val context: Context) {
                                 .put("reading_book", reading)
                                 .put("segmentation", segmentation)
                                 .put("cast_candidates", candidates),
+                            if (attributed.size > 1) (place + 1) to attributed.size else null,
                         )
                     JSONObject()
-                        .put("chapter_id", chapters.getJSONObject(index).getString("chapter_id"))
+                        .put("chapter_id", chapterIds[index])
                         .put("segmentation", segmentation)
                         .put("attribution", attribution)
                 }
@@ -1071,6 +1108,10 @@ class NativeComposition(val context: Context) {
                 .put("artifacts", JSONArray().put(reading))
                 .put("input_artifacts", JSONArray(all)),
         )
+        if (session != null) {
+            requireActiveImport()
+            SessionPlanner.select(this, bookId, session)
+        }
         val book =
             JSONObject()
                 .put("id", bookId)
@@ -1085,15 +1126,10 @@ class NativeComposition(val context: Context) {
                 .put("chapter_segments", chapterSegments)
                 .put(
                     "pending_chapters",
-                    JSONArray(
-                        if (progressive)
-                            ReaderLibrary.objects(chapterSegments).drop(1).map {
-                                it.getString("chapter_id")
-                            }
-                        else emptyList<String>()
-                    ),
+                    JSONArray(if (progressive) chapterIds.filter { it !in attributedIds } else emptyList<String>()),
                 )
                 .put("progressive_analysis", progressive)
+                .put("listening_session", SessionPlanner.record(session))
                 .put("candidates", candidates)
                 .put("cast_profile", castProfile)
                 .put("grants", JSONArray(all))
