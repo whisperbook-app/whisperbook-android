@@ -1,5 +1,36 @@
 # Verification — 2026-11-21
 
+## 1.5.1 / code 25 — the long-book fixes together, 2026-11-21
+
+**Changed:** no app behaviour beyond 1.5.0. New imports pin Document 1.5.0 (`VoiceRouting`); the README names the library versions a long book needs. The native libraries (not in git) are the 1.4.1 set with three replaced, each rebuilt here from its commit with the app's toolchain (`--offline --locked --release`, 16 KB pages):
+
+| Library | Version, commit | sha256 |
+|---|---|---|
+| Conductor | 1.4.2, `9e6c826` (branch `fix/book-state-lazy-reading`): a book's stored state no longer holds its reading | `b020e71d9ba91943…` |
+| Document | 1.5.0, `71a0c46` (branch `fix/short-lines-not-furniture`): a short line coming back far apart is not a running header | `e4e7c41c658139f0…` |
+| Voice | 1.1.1, `cbfbb7f` (branch `fix/timing-and-verify-memory`): times a sentence with a period inside a word; verifies without decoding whole trees | `af7425b88083d65d…` |
+
+Document and Voice rebuild to the bytes their sessions measured. Conductor differs from its session's build (`30f8c285…`) only by the toolchain path compiled into it: rebuilt from the same commit with that session's toolchain path, it gives `30f8c285…` exactly. Cast, the QNN libraries, ONNX Runtime and sherpa-onnx are unchanged. Existing books keep their pinned profiles; a book that Conductor 1.4.2 has written to cannot be read by Conductor 1.4.1 again.
+
+**Setup:** emulator `emulator-5554` (AVD `Wisper_API_36`, Android 16, 8 GB, headless), the same AVD as the 1.4.1 numbers. The owner's private 2,390-page omnibus PDF, staged in the app's files, never in git. Cast off (rules path), Supertonic English voice.
+
+**Measured (emulator):**
+
+| | 1.4.1 (`81f9262`) | 1.5.1 |
+|---|---|---|
+| Import, `measureExplicitlyStagedLargePdf` | 735–840 s, 201 chapters attributed | **303 s**, 201 chapters, chapters 1–4 chosen and attributed (default listening session) |
+| `:import` peak VmHWM | 1.11 GB | 1.14 GB |
+| First take ready, `prepareAndPlayFirstTakeOfExplicitLargeBook` | 28.3 s | **17.7 s**, played to its end, heard proof recorded |
+| `:preparation` peak VmHWM, first take | 2.28 GB | **1.17 GB** (3,614 mappings at most, 248 Scudo secondary) |
+| Past the web-address passage (2) | stopped, `unsupported_timing` | passes |
+
+- **Listening in the reader, 12 minutes** (Listen tapped on the new book, preparation running beside playback): 77 passages prepared (about 9.7 s each), playback moved from the front matter into the first chapter's story and then waited for the next line, since preparation is slower than playback on this emulator. No `revision_conflict`, no `unsupported_timing`, no crash, no ANR in logcat. `:preparation` peak VmHWM 1.43 GB.
+- The test harness stops the app at the end of each instrumentation run, so the reader showed "Preparation was interrupted" with **Try again**; Try again resumed it.
+
+**Checked:** `testDebugUnitTest` 190 tests, 0 failures; `lintDebug` 0 errors, 8 warnings, as 1.5.0. The installed APK's three libraries were checked by sha256.
+
+**Not run here:** the phone (next), the NPU and GPU ranker paths, the prompt and notices on the omnibus (checked on synthetic books in 1.5.0), a release build.
+
 ## 1.5.0 / code 24 — long books, one listening session at a time; progress in the notices, 2026-11-21
 
 **Owner:** "for long books maybe we can by default select only few chapters - something enough for the user to listen in one session and we keep an pop up to prepare for the next session that they can dismiss, and add the status bar / progress bar to the notification Android bar".
