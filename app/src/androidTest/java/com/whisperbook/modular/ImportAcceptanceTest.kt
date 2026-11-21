@@ -168,7 +168,8 @@ class ImportAcceptanceTest {
     fun measureExplicitlyStagedLargePdf() = runBlocking {
         val args = InstrumentationRegistry.getArguments()
         assumeTrue("Private measurement requires explicit opt-in", args.getString("run_private_large_pdf") == "true")
-        withTimeout(600_000) {
+        // A book of many chapters on a slower device (an emulator, Cast off) may pass a longer limit.
+        withTimeout(args.getString("import_timeout_ms", "600000").toLong()) {
             foreground()
             val host = NativeComposition(context)
             val input = File(context.filesDir, "verification/large-import.pdf")
@@ -275,7 +276,10 @@ class ImportAcceptanceTest {
     @Test
     fun prepareAndPlayFirstTakeOfExplicitLargeBook() = runBlocking {
         assumeTrue("Private measurement requires explicit opt-in", InstrumentationRegistry.getArguments().getString("run_private_large_pdf") == "true")
-        withTimeout(180_000) {
+        // A slower device (an emulator) may pass a longer wait for the first take.
+        val firstTakeMs = InstrumentationRegistry.getArguments().getString("first_take_timeout_ms", "150000").toLong()
+        val heardMs = InstrumentationRegistry.getArguments().getString("heard_timeout_ms", "10000").toLong()
+        withTimeout(firstTakeMs + heardMs + 20_000) {
             val host = NativeComposition(context)
             val fresh = InstrumentationRegistry.getArguments().getString("fresh_large_authority") == "true"
             val reference = File(context.filesDir, if (fresh) "verification/large-first-take-book.json" else "verification/large-import-result.json")
@@ -296,7 +300,7 @@ class ImportAcceptanceTest {
             androidx.core.content.ContextCompat.startForegroundService(context,
                 Intent(context, PreparationService::class.java).putExtra("book_id", id))
             try {
-                withTimeout(150_000) {
+                withTimeout(firstTakeMs) {
                     while (true) {
                         val status = runCatching { JSONObject(File(host.home, "preparation.json").readText()) }.getOrDefault(JSONObject())
                         assertNotEquals("First-take preparation must succeed", "error", status.optString("state"))
@@ -342,7 +346,7 @@ class ImportAcceptanceTest {
                         if (!ended) delay(50)
                     }
                 }
-                withTimeout(10_000) {
+                withTimeout(heardMs) {
                     var revision = snapshot.getLong("revision")
                     val windowed = WindowReader.isWindowView(snapshot)
                     val offset = if (windowed) snapshot.getLong("window_offset") + ReaderLibrary.objects(snapshot.getJSONArray("window_rows"))

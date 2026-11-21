@@ -1,4 +1,55 @@
-# Verification — 2026-11-20
+# Verification — 2026-11-21
+
+## 1.4.1 / code 23 — a 2,390-page omnibus PDF gets its chapters and its first take, 2026-11-21
+
+**Owner:** "Spawn an agent to do this and test it on an emulator", for the two causes found on the phone with 1.4.0: preparation running out of memory in the Conductor's artifact verification, and chapter detection putting 79% of the omnibus into one chapter.
+
+**Changed:**
+- **Conductor 1.4.1** (`whisperbook-conductor`, branch `fix/verify-without-dom`, `885c4d7`): a referenced JSON artifact is verified from its bytes (grant, length, SHA-256, canonical bytes, envelope) without being decoded into a DOM; only the references it names stay alive.
+- **Document 1.4.0** (`whisperbook-document`, branch `fix/standalone-chapter-headings`, `102b0e2`): in a paginated source, a chapter heading that comes back at page edges is a running header only when it comes back within two pages. An omnibus restarts its numbering in each book, and 1.3.0 took 165 of this PDF's 200 headings for running headers.
+- **New imports pin Document 1.4.0** (`VoiceRouting.defaultAdapterVersion`); the README names Document 1.4.0 and Conductor 1.4.1 as the libraries to bundle. Books imported before keep their chapters.
+- **`ImportAcceptanceTest`, private large-PDF tests:** opt-in arguments `import_timeout_ms` (default 600000), `first_take_timeout_ms` (150000) and `heard_timeout_ms` (10000), for slower devices. Defaults unchanged.
+
+**Native libraries in the tested APK** (none in git; built on this machine with the `.toolchain` Rust 1.100.0 and its Android target, NDK 27.1.12297006, `--offline --locked`, output outside every checkout):
+- **Conductor:** 1.4.1, SHA-256 prefix `64782fd1abc797d3` (replaces `330df313c3159503`).
+- **Document:** 1.4.0, SHA-256 prefix `e228827db8c7ccab` (replaces `031ddf396dbc0881`). Built from `4b47e28`, which differs from `102b0e2` only in its README.
+- Both export the same symbols, need the same three system libraries and keep 16 KB LOAD alignment as the libraries they replace. Cast (`3dc8da93bfcb13d6`), Voice (`a6f140a3ce28b2b2`) and the QAIRT libraries are unchanged.
+
+**Setup (emulator, not the phone):**
+- AVD `Wisper_API_36`: Android 16, arm64, 4 KB pages, booted with `-memory 8192` (its config says 2 GB, unchanged). `max_map_count` 65,530, read as root.
+- English Supertonic pack provisioned with `scripts/provision-models.py` from a local copy of the pinned files (the French pack was absent). Cast off (the rules path): the emulator has no NPU.
+- The owner's PDF staged as `files/verification/large-import.pdf` (10,073,341 bytes, SHA-256 `49e10eb2…`). Not in git.
+- Watched with whisperbook-speaker-model's `bench/android/watch_import.sh` and `prep_maps_sampler.sh`.
+- **Timing caveat:** the Mac's display turned off at 00:08 and the windowed emulator dropped to background priority (a shell loop took 1.41 s instead of 0.33 s). Runs between 00:08 and 00:35 are marked *throttled*; memory and mapping counts are not affected. The emulator was then restarted headless; later times are at full speed.
+
+**Measured, same emulator:**
+
+| | 1.4.0 (code 22) | 1.4.1 (code 23) |
+|---|---|---|
+| Import, `:import` start to the last stage | 140 s | 735 s |
+| Chapters | 36; the first, "Document", holds 30,815 of 39,923 blocks | 201; the first, "Document", is the 214-character front matter |
+| `:import` peak (VmHWM) | 1.28 GB | 1.11 GB |
+| Preparation | **SIGABRT 3.8 s after `:preparation` starts**, `malloc(632) failed` on two threads | **first take ready 28.3 s** after the service starts, played to its end, heard proof recorded (238,845 frames) |
+| `:preparation` peak (VmHWM) | 3.60 GB | 2.28 GB |
+| Mappings at the peak | 66,020 (31,388 Scudo secondary) | 3,621 (253 secondary) |
+| Scudo 256 MB size-class regions at their cap | 17 | 4 |
+
+- **The two aborting threads in 1.4.0 were two libraries** (tombstone): the Conductor (`accept_artifacts` of the cast candidates → `VerificationSession` → `decode_verified_json`) and Voice (`voice.suggest` → `Store::verify_tree` → `read_json`). The app runs these two in parallel (`PreparationService`, "Checking character inputs and choosing voices").
+- **The Conductor alone, on the 1.4.0 book** (36 chapters, 1.4.1 installed over the data; *throttled*): no abort, first take ready in 92.8 s and played to its end; peak 2.69 GB, 3,626 mappings, 5 regions at their cap. The heard proof did not arrive within the test's fixed 10 s: on this book every Conductor read took 1–5 s.
+- **Import time grows with the chapter count.** Document is as fast as before (extract 4.3 s, prepare 6.4 s). Each Cast call costs about the same whatever the chapter's size: segmentation 0.69 s, mentions 0.69 s, attribution 2.21 s (rules path). With Cast off every chapter is attributed during the import, so 201 chapters take 735 s. With a ranker pack only the first chapter is attributed during the import; not measured here.
+- **Where 1.4.1's peaks are:** 0.8 → 1.9 GB while `accept_artifacts` (1.5 s) and `voice.suggest` (2.5 s) run together, and 0.6 → 2.2 GB at `voice.timing` after synthesis. Both line up with Voice calls (inference from timing, not measured per library). This Voice library still decodes the whole reference closure on every call (`verify_tree`); Voice `main` (`5ae2cd0`) verifies only the references an operation reads.
+
+**Checked:**
+- **Development machine, Gradle strictly offline:** `testDebugUnitTest`, **163 tests, 0 failures** (`VoiceRoutingTest` expects Document 1.4.0); `lintDebug`, 0 errors, 8 warnings, as before.
+- **Emulator:** `ImportAcceptanceTest#measureExplicitlyStagedLargePdf` (`expected_chapters` 201, `import_timeout_ms` 1800000) **passes**; `#prepareAndPlayFirstTakeOfExplicitLargeBook` (`first_take_timeout_ms` 900000, `heard_timeout_ms` 120000) **passes**. On 1.4.0 the import test passes with 36 chapters and the preparation test fails: the process aborts and the test times out.
+- **The app's screens** (screenshots, kept off git): the new book's Contents lists "Document", "Chapter 1", "Chapter 2", …; the old book shows its error card with **Try again**.
+
+**Found, not changed:**
+- **Preparation stops at this PDF's second passage, on both books.** Continuing past the first take (the new book from the reader's **Get the story ready to hear**, the old one from the test), `voice.timing` refuses passage 2 within seconds: `unsupported_timing: Only explicit single-sentence utterance boundary timing is available; no forced alignment`. The passage is a 12-character front-matter line, a web address; Voice's `single_sentence` takes the period inside it for a sentence end (it excepts only a few abbreviations and decimals). The reader shows the message in an error card with **Try again**. Same Voice library as 1.4.0, which never reached this point. So the book still cannot be heard past its first passage.
+- **674 short lines of this PDF are furniture**, so they are not read aloud: one-word replies and short narration lines that recur at page edges are taken for running headers by the rule Document 1.4.0 narrowed for headings only.
+- **Every Conductor command loads and stores the book's state with its reading book**: 47 MB of heap per command on a 3.3 MB synthetic reading book (Conductor's `tests/verification_memory.rs`), and 1–5 s per read on this book on the emulator.
+
+**Not run:** the phone (the owner was using it); the NPU or CPU ranker path; a whole book played; energy and heat.
 
 ## 1.4.0 / code 22 — the English speaker ranker on the GPU, 2026-11-20
 

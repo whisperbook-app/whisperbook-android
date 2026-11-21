@@ -5,9 +5,11 @@ internal object VoiceRouting {
     fun defaultAdapterVersion(module: String): String =
         when (module) {
             // 1.3.0 is the first Document that gives a text file's own title and keeps that
-            // title line out of the chapters. A request pinned lower gets neither, whatever
-            // library is installed, so the bundled library must be 1.3.0 or later.
-            "document" -> "1.3.0"
+            // title line out of the chapters; 1.4.0 the first that keeps a chapter heading
+            // coming back once per book of an omnibus PDF (not a running header). A request
+            // pinned lower gets neither, whatever library is installed, so the bundled
+            // library must be 1.4.0 or later.
+            "document" -> "1.4.0"
             "voice", "voice-fr" -> "1.1.0"
             else -> "1.0.0"
         }
