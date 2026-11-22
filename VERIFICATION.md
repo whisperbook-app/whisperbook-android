@@ -1,5 +1,82 @@
 # Verification — 2026-11-22
 
+## 1.5.12 / code 36 — the next passage is voiced while the last one's commands run, 2026-11-22
+
+**Owner:** "Yes, start step 3". This is step 3 of phase 4 in `whisperbook-speaker-model` (`docs/phase-4.md`).
+
+**Why:** on the phone, a long book's passages were prepared one call at a time, for 88–90% of the wall time. A recording was about 1.4 s of Voice work (`voice.prepare`, `voice.synthesize`, `voice.timing`), then about 1.2 s of Conductor work and the app's own (two commands, five heads, pages, the playlist).
+
+**Changed (windowed preparation only):**
+- **A voice lane:** one long-lived thread runs a passage's Voice work: its render request, its take and the take's checks, then its timing.
+- **Voicing ahead:** the loop now reads two work items. Once passage N's Voice work is done, the lane starts N+1's while the loop runs N's `accept_artifacts`, `adopt_take` and playlist.
+- **`Lookahead`:**
+  - It holds that one piece of work ahead.
+  - It is used only for the very same work item, compared as canonical JSON. Anything else, such as a correction, drops it, and the item is voiced again.
+  - A failure ahead, such as an audio-quality rejection, reaches the loop when it takes that item, and goes through the same retry as before.
+  - The loop returns only once work ahead has stopped, so no native call outlives it.
+  - The check before `adopt_take` is unchanged.
+- **`PassageWork`:** each item gets its own copy of the Voice settings, with the same seed and variant rules as before. A dropped item's changes to the loop's settings are undone.
+- **Two smaller changes:**
+  - `voice.timing` now runs on the lane after the take, not beside `accept_artifacts`.
+  - `run` and `prepareVoice` take the call's Voice settings.
+- **Logging:** a dropped piece of work is logged under `WhisperbookPreparation`.
+
+**Checked:**
+- **`LookaheadTest`**, 9 new unit tests:
+  - the lane thread, use once, drop on another key, drop on a new start, and overlap with the caller;
+  - a failure reaches only the taker, and a dropped failure is silent;
+  - the scope waits for a blocking call already running, even when the caller fails.
+  - They failed to compile before `Lookahead` existed. The two waiting tests first failed because they did not wait for the work to start; they were fixed to wait for it.
+- **`PassageWorkAcceptanceTest`**, 6 new device tests: settings per item, the seed and variant rules, restore, and keys. They were written alongside `PassageWork`, not before it.
+- **Totals:** `testDebugUnitTest` 214 tests, 0 failures. `lintDebug` 0 errors, 8 warnings, as before.
+- **On `emulator-5554`:** `PassageWorkAcceptanceTest`, `KeepAwakeAcceptanceTest` and `WindowPlanningInputsAcceptanceTest` pass, 18 tests.
+
+**Measured (`emulator-5554`, the omnibus, 3 minutes of preparation, both runs started from the same emulator snapshot):**
+
+| | 1.5.11, serial | 1.5.12, voiced ahead |
+|---|---|---|
+| The same 174 passages took | 175.4 s | **119.2 s** |
+| Audio per second over those passages | 3.37 s | **4.96 s** |
+| Recordings in 3 minutes | 174 | 236 |
+| Two native calls in flight | 2.7% of the time | **46%** |
+| No native call in flight (the app's own code) | 9.9% | 2.6% |
+| `:preparation` peak | 1.29 GB | 1.29 GB |
+
+- **The same audio:**
+  - Every one of the 174 passages the serial run made was made again by 1.5.12, from the same render request, with byte-identical audio (sha256 and frame count).
+  - No passage has a second take, and no work ahead was dropped.
+  - The test's playlist is the same: 37 passages, 125.09 s.
+- **Raw files:** `whisperbook-speaker-model` `work/phase4/prep-rate-emu-1.5.11-serial/` and `prep-rate-emu-1.5.12-ahead/`.
+- **The emulator keeps a snapshot, `pre-step3`,** of the state both runs started from.
+
+**Measured on the phone** (the owner's "Yes, run it"; the Nothing Phone (3), 15 minutes, screen on with the app in front, not charging, 2026-11-22 14:28–14:43):
+- **The book:** the next listening session was chosen first in the app (chapter id `chapter-5`, about 79 minutes). The import worker held `whisperbook:import` while it attributed that chapter, about 20 s.
+
+| Screen on, not charging | 1.5.10 (chapters 3–4) | 1.5.12 (chapter 5) |
+|---|---|---|
+| Audio per second of preparation | 1.20–1.23 s | **1.36 s** |
+| One recording | 2.73–3.83 s | 2.59 s |
+| Two native calls in flight | about 3% of the time | **59.5%** |
+| `voice.synthesize` | 1.32–1.86 s | 1.47 s |
+| Conductor `command_bounded`, two per recording | 0.222–0.313 s | **0.518 s** |
+| Conductor `head`, five per recording | 0.033–0.050 s | 0.084 s |
+| `:preparation` peak | 1.65–1.67 GB | 1.74 GB |
+
+- **Better, but not the 1.5 the check asks for.** No work ahead was dropped. There was no error, and one passage with nothing to read was left out.
+- **The Conductor is now the slower lane, for two measured reasons:**
+  - **Contention:** a command took 0.541 s while a synthesis ran beside it, and 0.408 s alone.
+  - **Growth with the book:** even alone, a command now takes about 0.41 s, against 0.22–0.30 s in the earlier runs, which had less of the book prepared.
+- **Heat:** synthesis took 1.24 s for the first 6 minutes and 1.45–1.69 s after. By then the phone was at thermal status 1, with its prime core capped at 2.52 GHz instead of 3.21. The battery reached 40 °C.
+- **Battery:** 64% to 55% in 15 minutes, with the screen on.
+- **Not measured:** 1.5.11 on the same chapter. The phone has no snapshot, so this run's gain over the serial loop at the same point in the book is unknown.
+- **Raw files:** `whisperbook-speaker-model` `work/phase4/prep-rate-phone-1.5.12-screen-on/`.
+
+**Not run here:**
+- The phone with the screen off.
+- A run that drops work ahead: a correction, or a change of chapter, during preparation.
+- The system-voice path, which goes through the same lane.
+- A release build.
+
 ## 1.5.11 / code 35 — preparation and import keep the CPU running with the screen off, 2026-11-22
 
 **Owner:** "Yes, start 2b". This is step 2b of phase 4 in `whisperbook-speaker-model` (`docs/phase-4.md`).

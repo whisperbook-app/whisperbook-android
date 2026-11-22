@@ -474,7 +474,7 @@ class PreparationService : Service() {
         val libraryRef = composition.putJson(library)
         all.add(libraryRef)
         if (neural) all.addAll(ReaderLibrary.objects(pinned.getJSONArray("model_assets")))
-        fun run(module: String, operation: String, payload: JSONObject): List<JSONObject> {
+        fun run(module: String, operation: String, payload: JSONObject, voiceSettings: JSONObject = settings): List<JSONObject> {
             val message = when (operation) {
                 "voice.prepare" -> "Preparing the next passage"
                 "voice.synthesize" -> "Creating the next recording"
@@ -502,7 +502,7 @@ class PreparationService : Service() {
                     operation,
                     payload,
                     inputs,
-                    if (module == "voice") settings else JSONObject(),
+                    if (module == "voice") voiceSettings else JSONObject(),
                     pinnedProfile = if (module == "voice") executionProfile else null,
                     requiredFeatures = features,
                     onNativeStart = if (windowPath) ({ grantCount -> operationStatus(message ?: "Preparing the next part", "native.$operation", grantCount) }) else null,
@@ -510,8 +510,8 @@ class PreparationService : Service() {
             if (!windowPath) all.addAll(output)
             return output
         }
-        fun prepareVoice(operation: String, payload: JSONObject): () -> List<JSONObject> =
-            composition.preparedInvocation("voice", operation, payload, composition.operationGrants(payload), settings, executionProfile)
+        fun prepareVoice(operation: String, payload: JSONObject, voiceSettings: JSONObject = settings): () -> List<JSONObject> =
+            composition.preparedInvocation("voice", operation, payload, composition.operationGrants(payload), voiceSettings, executionProfile)
         if (windowPath) {
             book.put("voices", JSONArray(voices.map {
                 JSONObject().put("name", it.name).put("language", it.language).put("label", it.label)
@@ -1037,8 +1037,8 @@ class PreparationService : Service() {
     private suspend fun prepareWindows(
         book: JSONObject, libraryRef: JSONObject, voice: String, requestedVoice: String?,
         settings: JSONObject, neural: Boolean, engine: TextToSpeech?,
-        voiceModule: String?, run: (String, String, JSONObject) -> List<JSONObject>,
-        prepareVoice: (String, JSONObject) -> (() -> List<JSONObject>),
+        voiceModule: String?, run: (String, String, JSONObject, JSONObject) -> List<JSONObject>,
+        prepareVoice: (String, JSONObject, JSONObject) -> (() -> List<JSONObject>),
     ) {
         val id = book.getString("id")
         val order = ReaderLibrary.objects(book.getJSONObject("reading").getJSONArray("chapters")).map { it.getString("chapter_id") }
@@ -1047,7 +1047,7 @@ class PreparationService : Service() {
         val assignment = book.optJSONObject("voice_assignment") ?: run {
             status("preparing", "Checking character inputs and choosing voices", operation = "host.parallel.voice_suggest_and_candidates")
             val suggest = prepareVoice("voice.suggest", JSONObject().put("cast_candidates", book.getJSONObject("candidates"))
-                .put("voice_library", libraryRef))
+                .put("voice_library", libraryRef), settings)
             val head = composition.windowHead(id)
             val outputs = if (head.getLong("cast_revision") == 0L) {
                 val registration = JSONObject().put("artifacts", JSONArray().put(book.getJSONObject("candidates")))
@@ -1086,253 +1086,295 @@ class PreparationService : Service() {
             return entries.length() to state.getJSONObject("window_head").getJSONObject("counts").getInt("utterances")
         }
 
-        preparation@ while (true) {
-            currentCoroutineContext().ensureActive()
-            check(composition.currentBookId() == preparingBookId) { "A different book is now open." }
-            composition.requireStorage(8L * 1024 * 1024)
-            val fresh = composition.current()?.takeIf { it.optString("id") == id } ?: error("A different book is now open.")
-            val head = composition.windowHead(id)
-            try {
-                val requestedChapter = fresh.optString("requested_chapter_id").takeIf { it.isNotEmpty() }
-                var requestedStartCovered = false
-                if (requestedChapter != null) {
-                    val through = composition.windowItems(head, "chapters").firstOrNull { it.getString("chapter_id") == requestedChapter }
-                        ?.getJSONObject("coverage")?.getLong("accepted_through") ?: 0L
-                    val first = composition.windowItems(head, "utterances", requestedChapter)
-                        .firstOrNull { it.getJSONObject("utterance").optBoolean("included", true) }
-                    requestedStartCovered = first != null && first.getLong("ordinal") < through
-                    if (requestedStartCovered) {
-                        composition.consumeChapterRequest(id, requestedChapter,
-                            fresh.optString("requested_chapter_token").takeIf { it.isNotEmpty() && it != "null" },
-                            first!!.getJSONObject("utterance").getString("logical_utterance_id"))
-                        // Success consumed it; failure means the token/book changed. In both cases
-                        // refresh authority and metadata before choosing any further work.
-                        continue@preparation
-                    }
-                }
-                val workPage = composition.windowPage(head, "work", maxItems = 1)
-                if (workPage.optBoolean("reset_required")) continue@preparation
-                check(workPage.optBoolean("runnable")) { "Preparation is paused by your device’s background or temperature conditions." }
-                val work = workPage.getJSONArray("items").optJSONObject(0)
-                val playbackLocator = head.optJSONObject("playback_locator")
-                val planningLocator = head.optJSONObject("planning_locator")
-                val currentChapter = (planningLocator ?: playbackLocator)?.optString("chapter_id")
-                if (noticePlace == null) placeOf(fresh, currentChapter)?.let { noticePlace = it }
-                fun nextGap(row: JSONObject, from: Long?): WindowGapOrder.Gap? {
-                    val coverage = row.getJSONObject("coverage")
-                    val total = coverage.opt("total_utterances").let { (it as? Number)?.toLong() }
-                    val ranges = composition.windowItems(head, "fragments", row.getString("chapter_id")).map {
-                        val manifest = composition.artifact(it)
-                        WindowGapOrder.Range(manifest.getLong("start_ordinal"), manifest.getLong("end_ordinal"))
-                    }
-                    return WindowGapOrder.nextGap(coverage.getLong("accepted_through"), total, from, ranges)
-                }
-                var forwardExhausted = false
-                if (work == null && requestedChapter == null && planningLocator == null && playbackLocator != null) {
-                    val current = composition.windowItems(head, "chapters").firstOrNull { it.getString("chapter_id") == currentChapter }
-                    if (current != null) forwardExhausted = nextGap(current, playbackLocator.getLong("ordinal")) == null
-                }
-                val rank = WindowGapOrder.chapterOrder(order, currentChapter, forwardExhausted)
-                var nextChapter: JSONObject? = null
-                if (WindowGapOrder.planBeforeWork(work != null, requestedChapter != null, planningLocator != null)) {
-                    for (chapter in composition.windowItems(head, "chapters")) {
-                        if (!chapter.getBoolean("selected") || chapter.getJSONObject("coverage").getBoolean("complete")) continue
-                        val old = nextChapter
-                        if (chapter.getString("chapter_id") == requestedChapter || old == null ||
-                            (old.getString("chapter_id") != requestedChapter && rank.indexOf(chapter.getString("chapter_id")) < rank.indexOf(old.getString("chapter_id"))))
-                            nextChapter = chapter
-                    }
-                }
-                val needsRequested = !requestedStartCovered && requestedChapter != null && nextChapter?.getString("chapter_id") == requestedChapter
-                val waitingGap = planningLocator != null && nextChapter?.getString("chapter_id") == planningLocator.getString("chapter_id")
-                if (nextChapter != null && WindowGapOrder.planBeforeWork(work != null, needsRequested, waitingGap)) {
-                    val chapterId = nextChapter.getString("chapter_id")
-                    val chapter = ReaderLibrary.objects(fresh.getJSONArray("chapter_plans")).firstOrNull { it.getString("chapter_id") == chapterId }
-                    if (chapter == null) {
-                        handedOff = ChapterPipeline.startNext(composition, id)
-                        check(handedOff) { "This chapter’s character analysis is not available. Retry preparation." }
-                        restartRequested = false
-                        return
-                    }
-                    val index = order.indexOf(chapterId) + 1
-                    placeOf(fresh, chapterId)?.let { noticePlace = it }
-                    val coverage = nextChapter.getJSONObject("coverage")
-                    noticeWithin = coverage.optLong("total_utterances").takeIf { it > 0 }
-                        ?.let { coverage.optLong("accepted_through").toDouble() / it }
-                    status("preparing", "Keeping character choices", operation = "host.window_cast", chapterIndex = index, chapterCount = order.size)
-                    val used = WindowPlanningInputs.usedCandidateIds(composition.objectFile(chapter.getJSONObject("attribution")).bufferedReader())
-                    if (head.getLong("cast_revision") == 0L) {
-                        if (!completedCandidateRegistration) {
-                            composition.commandBounded(id, "accept_artifacts", JSONObject().put("artifacts", JSONArray().put(book.getJSONObject("candidates")))
-                                .put("input_artifacts", JSONArray(composition.closure(book.getJSONObject("candidates")))))
-                            completedCandidateRegistration = true
-                        }
-                        val labels = WindowPlanningInputs.candidateLabels(composition.objectFile(book.getJSONObject("candidates")).bufferedReader(), used)
-                        status("preparing", "Saving character choices", operation = "conductor.accept_cast", chapterIndex = index, chapterCount = order.size)
-                        composition.commandBounded(id, "accept_cast", JSONObject().put("proposal", book.getJSONObject("candidates"))
-                            .put("base_revision", composition.windowHead(id).getLong("revision"))
-                            .put("characters", JSONArray(labels.map { candidate -> JSONObject().put("candidate_id", candidate.candidateId)
-                                .put("logical_character_id", "character-${candidate.candidateId}").put("aliases", JSONArray(candidate.labels)) })))
-                        continue@preparation
-                    }
-                    val unbound = used.toMutableSet()
-                    for (binding in composition.windowItems(head, "candidate_bindings"))
-                        unbound.remove(binding.getString("candidate_id"))
-                    if (unbound.isNotEmpty()) {
-                        unbound.forEach { candidate ->
-                            currentCoroutineContext().ensureActive()
-                            composition.acceptCharacterProposal(id, candidate)
-                        }
-                        continue@preparation
-                    }
-                    val inputs = JSONObject().put("reading_book", book.getJSONObject("reading_ref"))
-                        .put("segmentation", chapter.getJSONObject("segmentation")).put("attribution", chapter.getJSONObject("attribution"))
-                        .put("voice_assignment", assignment)
-                    val from = when {
-                        chapterId == requestedChapter -> null
-                        planningLocator?.optString("chapter_id") == chapterId -> planningLocator.getLong("ordinal")
-                        !forwardExhausted && playbackLocator?.optString("chapter_id") == chapterId -> playbackLocator.getLong("ordinal")
-                        else -> null
-                    }
-                    val gap = nextGap(nextChapter, from) ?: continue@preparation
-                    status("preparing", "Preparing the next part of chapter $index", operation = "conductor.plan_window", chapterIndex = index, chapterCount = order.size)
-                    val outputs = run("conductor", "conductor.plan_window", JSONObject(inputs.toString())
-                        .put("start_ordinal", gap.start).put("max_utterances", gap.maximumUtterances).put("max_script_bytes", WindowReader.MAX_BYTES))
-                    val fragment = outputs.single { it.getString("schema_id") == "whisperbook.script_fragment" }
-                    val manifest = composition.artifact(fragment)
-                    val scriptRef = manifest.getJSONObject("script")
-                    check(scriptRef.getLong("byte_length") <= WindowReader.MAX_BYTES)
-                    check(composition.artifact(scriptRef).getJSONArray("utterances").length() <= 64)
-                    status("preparing", "Checking the next part’s saved inputs", operation = "host.grants.fragment", chapterIndex = index, chapterCount = order.size)
-                    val grants = composition.closure(fragment)
-                    val registrationHead = composition.windowHead(id)
-                    val registrationPage = composition.windowPage(registrationHead, "chapters", chapter = chapterId, maxItems = 1)
-                    if (registrationPage.optBoolean("reset_required")) continue@preparation
-                    val registeredChapter = registrationPage.getJSONArray("items").optJSONObject(0)
-                        ?: error("This chapter is no longer available.")
-                    val roots = WindowInputRegistration.requiredRoots(registrationHead, registeredChapter, manifest, inputs)
-                    if (roots.isNotEmpty()) {
-                        status("preparing", "Saving the chapter’s inputs", operation = "native.accept_window_inputs", chapterIndex = index, chapterCount = order.size, grantsCount = grants.size)
-                        composition.commandBounded(id, "accept_artifacts", JSONObject().put("artifacts", JSONArray(roots))
-                            .put("input_artifacts", JSONArray(grants)))
-                    }
-                    currentCoroutineContext().ensureActive()
-                    check(composition.currentBookId() == id) { "A different book is now open." }
-                    status("preparing", "Saving the next part of chapter $index", operation = "conductor.adopt_script_fragment", chapterIndex = index, chapterCount = order.size)
-                    composition.commandBounded(id, "adopt_script_fragment", JSONObject().put("fragment", fragment).put("input_artifacts", JSONArray(grants)))
-                    continue@preparation
-                }
-                if (work == null) {
-                    val (ready, total) = publish(head)
-                    offerNextSession(fresh)
-                    status("ready", "Ready to listen", ready, total)
-                    return
-                }
-                val scriptRef = work.getJSONObject("payload").optJSONObject("script")
-                    ?: work.getJSONObject("payload").optJSONObject("render_request")?.let { composition.artifact(it).getJSONObject("script") }
-                    ?: error("The library did not identify this passage’s exact Script.")
-                val utterance = WindowPlanningInputs.scriptUtterance(composition.objectFile(scriptRef).bufferedReader(), work.getString("script_utterance_id"))
-                    ?: error("This passage is missing from its exact Script.")
-                if (!UnspeakablePassages.hasSomethingToSay(utterance.getString("text"))) {
-                    val logicalId = work.getString("logical_utterance_id")
-                    val page = composition.windowPage(composition.windowHead(id), "utterances", maxItems = 1, anchorLogicalId = logicalId)
-                    if (page.optBoolean("reset_required")) continue@preparation
-                    val target = page.getJSONArray("items").getJSONObject(0).getJSONObject("utterance")
-                    check(target.getString("logical_utterance_id") == logicalId) { "This passage is missing from the book." }
-                    check(leftOut.add(logicalId)) { UnspeakablePassages.NOT_LEFT_OUT }
-                    UnspeakablePassages.leaveOut(composition, book, composition.observeForUi(id).getJSONObject("snapshot"), target)
-                    continue@preparation
-                }
-                val wantedSettings = work.getJSONObject("execution_profile").getJSONObject("settings")
-                if (wantedSettings.has("seed")) settings.put("seed", wantedSettings.get("seed"))
-                if (wantedSettings.has("variant_id")) settings.put("variant_id", wantedSettings.getString("variant_id")) else settings.remove("variant_id")
-                val priorReady = runCatching { JSONObject(File(composition.home, "preparation.json").readText()).optInt("ready") }.getOrDefault(0)
-                status("preparing", "Preparing the next passage", priorReady, head.getJSONObject("counts").getInt("utterances"), operation = "voice.prepare")
-                val renderRef = if (work.getString("operation_id") == "voice.synthesize") work.getJSONObject("payload").getJSONObject("render_request")
-                    else run("voice", "voice.prepare", JSONObject().put("script", scriptRef).put("utterance_id", utterance.getString("utterance_id")))
-                        .first { it.getString("schema_id") == "whisperbook.render_request" }
-                val render = composition.artifact(renderRef)
-                val takeRef: JSONObject
+        /** One passage's Voice work: its render request, its take and the take's checks, then its timing. */
+        suspend fun voiceWork(work: JSONObject, scriptRef: JSONObject, utterance: JSONObject, itemSettings: JSONObject): Voiced {
+            val renderRef = if (work.getString("operation_id") == "voice.synthesize") work.getJSONObject("payload").getJSONObject("render_request")
+                else run("voice", "voice.prepare", JSONObject().put("script", scriptRef).put("utterance_id", utterance.getString("utterance_id")), itemSettings)
+                    .first { it.getString("schema_id") == "whisperbook.render_request" }
+            val render = composition.artifact(renderRef)
+            val takeRef = if (neural) {
+                val take = run("voice", "voice.synthesize", JSONObject().put("render_request", renderRef), itemSettings)
+                    .first { it.getString("schema_id") == "whisperbook.take" }
+                val audio = composition.objectFile(composition.artifact(take).getJSONObject("audio")).readBytes()
+                val info = WavInfo.parse(audio)
+                check(info.sampleRate == itemSettings.getInt("sample_rate") && info.frames > 0) { "Neural speech returned an incompatible WAV." }
+                AudioScreening.requireAcceptable(audio, render.getString("engine_text"), AudioScreening.speedFactor(render.optJSONObject("settings")))
+                take
+            } else {
+                val wav = File(composition.cacheDir(), "${UUID.randomUUID()}.wav")
                 try {
-                    takeRef = if (neural) {
-                        val take = run("voice", "voice.synthesize", JSONObject().put("render_request", renderRef))
-                            .first { it.getString("schema_id") == "whisperbook.take" }
-                        val audio = composition.objectFile(composition.artifact(take).getJSONObject("audio")).readBytes()
-                        val info = WavInfo.parse(audio)
-                        check(info.sampleRate == settings.getInt("sample_rate") && info.frames > 0) { "Neural speech returned an incompatible WAV." }
-                        AudioScreening.requireAcceptable(audio, render.getString("engine_text"), AudioScreening.speedFactor(render.optJSONObject("settings")))
-                        take
-                    } else {
-                        val wav = File(composition.cacheDir(), "${UUID.randomUUID()}.wav")
-                        try {
-                            val systemVoice = engine!!.voices.firstOrNull { it.name == render.getString("preset_id") }
-                                ?: error("The voice assigned to this passage is no longer installed.")
-                            check(engine.setVoice(systemVoice) == TextToSpeech.SUCCESS) { "The assigned offline voice is unavailable." }
-                            withTimeout(90_000) { synthesize(engine, render.getString("engine_text"), wav) }
-                            val synthesisJob = currentCoroutineContext()[Job]
-                            val bytes = PlatformAudio.normalizeWav(wav.readBytes(), settings.getInt("sample_rate")) { synthesisJob?.isActive == false }
-                            val info = WavInfo.parse(bytes)
-                            AudioScreening.requireAcceptable(bytes, render.getString("engine_text"), null, AudioScreening.DurationRule.SYSTEM_SPEECH)
-                            currentCoroutineContext().ensureActive()
-                            val audio = composition.put(bytes, "whisperbook.audio_bytes", "audio/wav")
-                            composition.putJson(NativeComposition.envelope("take").put("render_request", renderRef).put("audio", audio)
-                                .put("take_id", UUID.randomUUID().toString()).put("sample_rate", info.sampleRate).put("channels", info.channels)
-                                .put("sample_frames", info.frames).put("encoding", "wav").put("variant_id", render.getString("variant_id")))
-                        } finally { wav.delete() }
-                    }
-                } catch (failure: IllegalStateException) {
-                    if (failure.message?.contains("audio_quality:") != true) throw failure
-                    val logicalId = work.getString("logical_utterance_id")
-                    check(retriedLogical != logicalId) { "Audio screening flagged this passage twice. Review it before retrying." }
-                    retriedLogical = logicalId
-                    val view = composition.observeForUi(id).getJSONObject("snapshot")
-                    val target = composition.windowItems(composition.windowHead(id), "utterances").first {
-                        it.getJSONObject("utterance").getString("logical_utterance_id") == logicalId }.getJSONObject("utterance")
-                    composition.commandBounded(id, "correct", JSONObject().put("correction", JSONObject()
-                        .put("correction_id", UUID.randomUUID().toString()).put("logical_target_id", logicalId).put("kind", "regenerate")
-                        .put("value", "quality-retry-${UUID.randomUUID()}").put("made_at", java.time.Instant.now().toString())
-                        .put("anchor", ReaderLibrary.anchor(composition, book, view, target))))
-                    continue@preparation
-                }
-                currentCoroutineContext().ensureActive()
-                val registration = JSONObject().put("artifacts", JSONArray().put(renderRef))
-                    .put("input_artifacts", JSONArray(composition.closure(renderRef))).toString()
-                val makeTiming = prepareVoice("voice.timing", JSONObject().put("take", takeRef).put("render_request", renderRef))
-                currentCoroutineContext().ensureActive()
-                check(composition.currentBookId() == id) { "A different book is now open." }
-                status("preparing", "Checking and finishing the next recording", priorReady,
-                    head.getJSONObject("counts").getInt("utterances"), operation = "host.parallel.render_and_timing")
-                val (_, timingOutputs) = PreparationBarrier.joinScoped({
-                    check(composition.currentBookId() == id) { "A different book is now open." }
-                }, {
-                    check(composition.currentBookId() == id) { "A different book is now open." }
-                    composition.commandBounded(id, "accept_artifacts", JSONObject(registration))
-                }, makeTiming)
-                currentCoroutineContext().ensureActive()
-                check(composition.currentBookId() == id) { "A different book is now open." }
-                val timing = timingOutputs.first()
-                val currentWork = composition.windowPage(composition.windowHead(id), "work", maxItems = 1)
-                if (currentWork.optBoolean("reset_required")) continue@preparation
-                val target = currentWork.getJSONArray("items").optJSONObject(0) ?: continue@preparation
-                // Accepting a RenderRequest realizes its key. Compare the stable semantic key,
-                // then adopt the fresh wanted key; unrelated replacement work must win instead.
-                if (target.getString("logical_utterance_id") != work.getString("logical_utterance_id") ||
-                    target.getString("semantic_key") != work.getString("semantic_key")) continue@preparation
-                check(composition.currentBookId() == id) { "A different book is now open." }
-                status("preparing", "Saving the next recording", operation = "conductor.adopt_take")
-                composition.commandBounded(id, "adopt_take", JSONObject().put("logical_utterance_id", target.getString("logical_utterance_id"))
-                    .put("take", takeRef).put("derivation_key", target.getString("wanted_key"))
-                    .put("input_artifacts", JSONArray(composition.closure(listOf(takeRef, timing))))
-                    .put("timing", timing).put("quality", JSONObject().put("accepted", true).put("diagnostic", false)
-                        .put("reason", if (neural) "Actual offline ${if (voiceModule == "voice-fr") "Piper French" else "Supertonic 3"} neural speech; app speech quality not reviewed"
-                            else "Actual offline Android system voice; speech quality not reviewed")))
-                val (ready, total) = publish(composition.windowHead(id))
-                status("preparing", WorkProgress.passagesReady(ready), ready, total)
-            } catch (_: WindowReader.RevisionChanged) {
-                // Discard the current page and restart from an authoritative head; no merged revisions.
+                    val systemVoice = engine!!.voices.firstOrNull { it.name == render.getString("preset_id") }
+                        ?: error("The voice assigned to this passage is no longer installed.")
+                    check(engine.setVoice(systemVoice) == TextToSpeech.SUCCESS) { "The assigned offline voice is unavailable." }
+                    withTimeout(90_000) { synthesize(engine, render.getString("engine_text"), wav) }
+                    val synthesisJob = currentCoroutineContext()[Job]
+                    val bytes = PlatformAudio.normalizeWav(wav.readBytes(), itemSettings.getInt("sample_rate")) { synthesisJob?.isActive == false }
+                    val info = WavInfo.parse(bytes)
+                    AudioScreening.requireAcceptable(bytes, render.getString("engine_text"), null, AudioScreening.DurationRule.SYSTEM_SPEECH)
+                    currentCoroutineContext().ensureActive()
+                    val audio = composition.put(bytes, "whisperbook.audio_bytes", "audio/wav")
+                    composition.putJson(NativeComposition.envelope("take").put("render_request", renderRef).put("audio", audio)
+                        .put("take_id", UUID.randomUUID().toString()).put("sample_rate", info.sampleRate).put("channels", info.channels)
+                        .put("sample_frames", info.frames).put("encoding", "wav").put("variant_id", render.getString("variant_id")))
+                } finally { wav.delete() }
             }
+            currentCoroutineContext().ensureActive()
+            val timing = prepareVoice("voice.timing", JSONObject().put("take", takeRef).put("render_request", renderRef), itemSettings)().first()
+            return Voiced(renderRef, takeRef, timing)
+        }
+
+        // One long-lived thread for the Voice work, so that the next passage is voiced while this one's
+        // Conductor commands run on the loop's (whisperbook-speaker-model, phase 4, step 3).
+        val laneThreads = java.util.concurrent.Executors.newSingleThreadExecutor { Thread(it, "whisperbook-voice-lane") }
+        val lane = laneThreads.asCoroutineDispatcher()
+        var aheadKey: String? = null
+        var settingsBeforeAhead: JSONObject? = null
+        var counted: Lookahead<Voiced>? = null
+        try {
+            Lookahead.scoped<Voiced>(lane) lanes@{ lookahead ->
+                counted = lookahead
+                preparation@ while (true) {
+                    currentCoroutineContext().ensureActive()
+                    check(composition.currentBookId() == preparingBookId) { "A different book is now open." }
+                    composition.requireStorage(8L * 1024 * 1024)
+                    val fresh = composition.current()?.takeIf { it.optString("id") == id } ?: error("A different book is now open.")
+                    val head = composition.windowHead(id)
+                    try {
+                        val requestedChapter = fresh.optString("requested_chapter_id").takeIf { it.isNotEmpty() }
+                        var requestedStartCovered = false
+                        if (requestedChapter != null) {
+                            val through = composition.windowItems(head, "chapters").firstOrNull { it.getString("chapter_id") == requestedChapter }
+                                ?.getJSONObject("coverage")?.getLong("accepted_through") ?: 0L
+                            val first = composition.windowItems(head, "utterances", requestedChapter)
+                                .firstOrNull { it.getJSONObject("utterance").optBoolean("included", true) }
+                            requestedStartCovered = first != null && first.getLong("ordinal") < through
+                            if (requestedStartCovered) {
+                                composition.consumeChapterRequest(id, requestedChapter,
+                                    fresh.optString("requested_chapter_token").takeIf { it.isNotEmpty() && it != "null" },
+                                    first!!.getJSONObject("utterance").getString("logical_utterance_id"))
+                                // Success consumed it; failure means the token/book changed. In both cases
+                                // refresh authority and metadata before choosing any further work.
+                                continue@preparation
+                            }
+                        }
+                        // The second item, if any, is voiced while the first one's commands run.
+                        val workPage = composition.windowPage(head, "work", maxItems = 2)
+                        if (workPage.optBoolean("reset_required")) continue@preparation
+                        check(workPage.optBoolean("runnable")) { "Preparation is paused by your device’s background or temperature conditions." }
+                        val work = workPage.getJSONArray("items").optJSONObject(0)
+                        val playbackLocator = head.optJSONObject("playback_locator")
+                        val planningLocator = head.optJSONObject("planning_locator")
+                        val currentChapter = (planningLocator ?: playbackLocator)?.optString("chapter_id")
+                        if (noticePlace == null) placeOf(fresh, currentChapter)?.let { noticePlace = it }
+                        fun nextGap(row: JSONObject, from: Long?): WindowGapOrder.Gap? {
+                            val coverage = row.getJSONObject("coverage")
+                            val total = coverage.opt("total_utterances").let { (it as? Number)?.toLong() }
+                            val ranges = composition.windowItems(head, "fragments", row.getString("chapter_id")).map {
+                                val manifest = composition.artifact(it)
+                                WindowGapOrder.Range(manifest.getLong("start_ordinal"), manifest.getLong("end_ordinal"))
+                            }
+                            return WindowGapOrder.nextGap(coverage.getLong("accepted_through"), total, from, ranges)
+                        }
+                        var forwardExhausted = false
+                        if (work == null && requestedChapter == null && planningLocator == null && playbackLocator != null) {
+                            val current = composition.windowItems(head, "chapters").firstOrNull { it.getString("chapter_id") == currentChapter }
+                            if (current != null) forwardExhausted = nextGap(current, playbackLocator.getLong("ordinal")) == null
+                        }
+                        val rank = WindowGapOrder.chapterOrder(order, currentChapter, forwardExhausted)
+                        var nextChapter: JSONObject? = null
+                        if (WindowGapOrder.planBeforeWork(work != null, requestedChapter != null, planningLocator != null)) {
+                            for (chapter in composition.windowItems(head, "chapters")) {
+                                if (!chapter.getBoolean("selected") || chapter.getJSONObject("coverage").getBoolean("complete")) continue
+                                val old = nextChapter
+                                if (chapter.getString("chapter_id") == requestedChapter || old == null ||
+                                    (old.getString("chapter_id") != requestedChapter && rank.indexOf(chapter.getString("chapter_id")) < rank.indexOf(old.getString("chapter_id"))))
+                                    nextChapter = chapter
+                            }
+                        }
+                        val needsRequested = !requestedStartCovered && requestedChapter != null && nextChapter?.getString("chapter_id") == requestedChapter
+                        val waitingGap = planningLocator != null && nextChapter?.getString("chapter_id") == planningLocator.getString("chapter_id")
+                        if (nextChapter != null && WindowGapOrder.planBeforeWork(work != null, needsRequested, waitingGap)) {
+                            val chapterId = nextChapter.getString("chapter_id")
+                            val chapter = ReaderLibrary.objects(fresh.getJSONArray("chapter_plans")).firstOrNull { it.getString("chapter_id") == chapterId }
+                            if (chapter == null) {
+                                handedOff = ChapterPipeline.startNext(composition, id)
+                                check(handedOff) { "This chapter’s character analysis is not available. Retry preparation." }
+                                restartRequested = false
+                                return@lanes
+                            }
+                            val index = order.indexOf(chapterId) + 1
+                            placeOf(fresh, chapterId)?.let { noticePlace = it }
+                            val coverage = nextChapter.getJSONObject("coverage")
+                            noticeWithin = coverage.optLong("total_utterances").takeIf { it > 0 }
+                                ?.let { coverage.optLong("accepted_through").toDouble() / it }
+                            status("preparing", "Keeping character choices", operation = "host.window_cast", chapterIndex = index, chapterCount = order.size)
+                            val used = WindowPlanningInputs.usedCandidateIds(composition.objectFile(chapter.getJSONObject("attribution")).bufferedReader())
+                            if (head.getLong("cast_revision") == 0L) {
+                                if (!completedCandidateRegistration) {
+                                    composition.commandBounded(id, "accept_artifacts", JSONObject().put("artifacts", JSONArray().put(book.getJSONObject("candidates")))
+                                        .put("input_artifacts", JSONArray(composition.closure(book.getJSONObject("candidates")))))
+                                    completedCandidateRegistration = true
+                                }
+                                val labels = WindowPlanningInputs.candidateLabels(composition.objectFile(book.getJSONObject("candidates")).bufferedReader(), used)
+                                status("preparing", "Saving character choices", operation = "conductor.accept_cast", chapterIndex = index, chapterCount = order.size)
+                                composition.commandBounded(id, "accept_cast", JSONObject().put("proposal", book.getJSONObject("candidates"))
+                                    .put("base_revision", composition.windowHead(id).getLong("revision"))
+                                    .put("characters", JSONArray(labels.map { candidate -> JSONObject().put("candidate_id", candidate.candidateId)
+                                        .put("logical_character_id", "character-${candidate.candidateId}").put("aliases", JSONArray(candidate.labels)) })))
+                                continue@preparation
+                            }
+                            val unbound = used.toMutableSet()
+                            for (binding in composition.windowItems(head, "candidate_bindings"))
+                                unbound.remove(binding.getString("candidate_id"))
+                            if (unbound.isNotEmpty()) {
+                                unbound.forEach { candidate ->
+                                    currentCoroutineContext().ensureActive()
+                                    composition.acceptCharacterProposal(id, candidate)
+                                }
+                                continue@preparation
+                            }
+                            val inputs = JSONObject().put("reading_book", book.getJSONObject("reading_ref"))
+                                .put("segmentation", chapter.getJSONObject("segmentation")).put("attribution", chapter.getJSONObject("attribution"))
+                                .put("voice_assignment", assignment)
+                            val from = when {
+                                chapterId == requestedChapter -> null
+                                planningLocator?.optString("chapter_id") == chapterId -> planningLocator.getLong("ordinal")
+                                !forwardExhausted && playbackLocator?.optString("chapter_id") == chapterId -> playbackLocator.getLong("ordinal")
+                                else -> null
+                            }
+                            val gap = nextGap(nextChapter, from) ?: continue@preparation
+                            status("preparing", "Preparing the next part of chapter $index", operation = "conductor.plan_window", chapterIndex = index, chapterCount = order.size)
+                            val outputs = run("conductor", "conductor.plan_window", JSONObject(inputs.toString())
+                                .put("start_ordinal", gap.start).put("max_utterances", gap.maximumUtterances).put("max_script_bytes", WindowReader.MAX_BYTES), settings)
+                            val fragment = outputs.single { it.getString("schema_id") == "whisperbook.script_fragment" }
+                            val manifest = composition.artifact(fragment)
+                            val scriptRef = manifest.getJSONObject("script")
+                            check(scriptRef.getLong("byte_length") <= WindowReader.MAX_BYTES)
+                            check(composition.artifact(scriptRef).getJSONArray("utterances").length() <= 64)
+                            status("preparing", "Checking the next part’s saved inputs", operation = "host.grants.fragment", chapterIndex = index, chapterCount = order.size)
+                            val grants = composition.closure(fragment)
+                            val registrationHead = composition.windowHead(id)
+                            val registrationPage = composition.windowPage(registrationHead, "chapters", chapter = chapterId, maxItems = 1)
+                            if (registrationPage.optBoolean("reset_required")) continue@preparation
+                            val registeredChapter = registrationPage.getJSONArray("items").optJSONObject(0)
+                                ?: error("This chapter is no longer available.")
+                            val roots = WindowInputRegistration.requiredRoots(registrationHead, registeredChapter, manifest, inputs)
+                            if (roots.isNotEmpty()) {
+                                status("preparing", "Saving the chapter’s inputs", operation = "native.accept_window_inputs", chapterIndex = index, chapterCount = order.size, grantsCount = grants.size)
+                                composition.commandBounded(id, "accept_artifacts", JSONObject().put("artifacts", JSONArray(roots))
+                                    .put("input_artifacts", JSONArray(grants)))
+                            }
+                            currentCoroutineContext().ensureActive()
+                            check(composition.currentBookId() == id) { "A different book is now open." }
+                            status("preparing", "Saving the next part of chapter $index", operation = "conductor.adopt_script_fragment", chapterIndex = index, chapterCount = order.size)
+                            composition.commandBounded(id, "adopt_script_fragment", JSONObject().put("fragment", fragment).put("input_artifacts", JSONArray(grants)))
+                            continue@preparation
+                        }
+                        if (work == null) {
+                            val (ready, total) = publish(head)
+                            offerNextSession(fresh)
+                            status("ready", "Ready to listen", ready, total)
+                            return@lanes
+                        }
+                        val scriptRef = work.getJSONObject("payload").optJSONObject("script")
+                            ?: work.getJSONObject("payload").optJSONObject("render_request")?.let { composition.artifact(it).getJSONObject("script") }
+                            ?: error("The library did not identify this passage’s exact Script.")
+                        val utterance = WindowPlanningInputs.scriptUtterance(composition.objectFile(scriptRef).bufferedReader(), work.getString("script_utterance_id"))
+                            ?: error("This passage is missing from its exact Script.")
+                        if (!UnspeakablePassages.hasSomethingToSay(utterance.getString("text"))) {
+                            val logicalId = work.getString("logical_utterance_id")
+                            val page = composition.windowPage(composition.windowHead(id), "utterances", maxItems = 1, anchorLogicalId = logicalId)
+                            if (page.optBoolean("reset_required")) continue@preparation
+                            val target = page.getJSONArray("items").getJSONObject(0).getJSONObject("utterance")
+                            check(target.getString("logical_utterance_id") == logicalId) { "This passage is missing from the book." }
+                            check(leftOut.add(logicalId)) { UnspeakablePassages.NOT_LEFT_OUT }
+                            UnspeakablePassages.leaveOut(composition, book, composition.observeForUi(id).getJSONObject("snapshot"), target)
+                            continue@preparation
+                        }
+                        val key = PassageWork.key(work)
+                        val preparedAhead = aheadKey == key
+                        // Work voiced ahead for another item is dropped: the loop's settings go back to before it.
+                        if (aheadKey != null && !preparedAhead) {
+                            PassageWork.restore(settings, settingsBeforeAhead!!)
+                            android.util.Log.i("WhisperbookPreparation", "Dropped the voice work done ahead: the next work item changed")
+                        }
+                        aheadKey = null
+                        val itemSettings = if (preparedAhead) null else PassageWork.applySettings(settings, work)
+                        val priorReady = runCatching { JSONObject(File(composition.home, "preparation.json").readText()).optInt("ready") }.getOrDefault(0)
+                        val total = head.getJSONObject("counts").getInt("utterances")
+                        status("preparing", "Preparing the next passage", priorReady, total, operation = "voice.prepare")
+                        val voiced = try {
+                            lookahead.take(key) { voiceWork(work, scriptRef, utterance, itemSettings!!) }
+                        } catch (failure: IllegalStateException) {
+                            if (failure.message?.contains("audio_quality:") != true) throw failure
+                            val logicalId = work.getString("logical_utterance_id")
+                            check(retriedLogical != logicalId) { "Audio screening flagged this passage twice. Review it before retrying." }
+                            retriedLogical = logicalId
+                            val view = composition.observeForUi(id).getJSONObject("snapshot")
+                            val target = composition.windowItems(composition.windowHead(id), "utterances").first {
+                                it.getJSONObject("utterance").getString("logical_utterance_id") == logicalId }.getJSONObject("utterance")
+                            composition.commandBounded(id, "correct", JSONObject().put("correction", JSONObject()
+                                .put("correction_id", UUID.randomUUID().toString()).put("logical_target_id", logicalId).put("kind", "regenerate")
+                                .put("value", "quality-retry-${UUID.randomUUID()}").put("made_at", java.time.Instant.now().toString())
+                                .put("anchor", ReaderLibrary.anchor(composition, book, view, target))))
+                            continue@preparation
+                        }
+                        currentCoroutineContext().ensureActive()
+                        check(composition.currentBookId() == id) { "A different book is now open." }
+                        // The next passage is voiced on its lane while this one's commands run. It is used only if
+                        // the next item is still the same when its turn comes; otherwise it is dropped.
+                        workPage.getJSONArray("items").optJSONObject(1)?.let { following ->
+                            val followingScript = following.getJSONObject("payload").optJSONObject("script")
+                                ?: following.getJSONObject("payload").optJSONObject("render_request")?.let { composition.artifact(it).getJSONObject("script") }
+                            val followingUtterance = followingScript?.let {
+                                WindowPlanningInputs.scriptUtterance(composition.objectFile(it).bufferedReader(), following.getString("script_utterance_id"))
+                            }
+                            if (followingScript != null && followingUtterance != null &&
+                                UnspeakablePassages.hasSomethingToSay(followingUtterance.getString("text"))) {
+                                settingsBeforeAhead = JSONObject(settings.toString())
+                                val followingSettings = PassageWork.applySettings(settings, following)
+                                val followingKey = PassageWork.key(following)
+                                aheadKey = followingKey
+                                lookahead.start(followingKey) { voiceWork(following, followingScript, followingUtterance, followingSettings) }
+                            }
+                        }
+                        val registration = JSONObject().put("artifacts", JSONArray().put(voiced.renderRef))
+                            .put("input_artifacts", JSONArray(composition.closure(voiced.renderRef)))
+                        status("preparing", "Checking and finishing the next recording", priorReady, total, operation = "conductor.accept_artifacts")
+                        composition.commandBounded(id, "accept_artifacts", registration)
+                        currentCoroutineContext().ensureActive()
+                        check(composition.currentBookId() == id) { "A different book is now open." }
+                        val currentWork = composition.windowPage(composition.windowHead(id), "work", maxItems = 1)
+                        if (currentWork.optBoolean("reset_required")) continue@preparation
+                        val target = currentWork.getJSONArray("items").optJSONObject(0) ?: continue@preparation
+                        // Accepting a RenderRequest realizes its key. Compare the stable semantic key,
+                        // then adopt the fresh wanted key; unrelated replacement work must win instead.
+                        if (target.getString("logical_utterance_id") != work.getString("logical_utterance_id") ||
+                            target.getString("semantic_key") != work.getString("semantic_key")) continue@preparation
+                        check(composition.currentBookId() == id) { "A different book is now open." }
+                        status("preparing", "Saving the next recording", operation = "conductor.adopt_take")
+                        composition.commandBounded(id, "adopt_take", JSONObject().put("logical_utterance_id", target.getString("logical_utterance_id"))
+                            .put("take", voiced.takeRef).put("derivation_key", target.getString("wanted_key"))
+                            .put("input_artifacts", JSONArray(composition.closure(listOf(voiced.takeRef, voiced.timing))))
+                            .put("timing", voiced.timing).put("quality", JSONObject().put("accepted", true).put("diagnostic", false)
+                                .put("reason", if (neural) "Actual offline ${if (voiceModule == "voice-fr") "Piper French" else "Supertonic 3"} neural speech; app speech quality not reviewed"
+                                    else "Actual offline Android system voice; speech quality not reviewed")))
+                        val (ready, readyTotal) = publish(composition.windowHead(id))
+                        status("preparing", WorkProgress.passagesReady(ready), ready, readyTotal)
+                    } catch (_: WindowReader.RevisionChanged) {
+                        // Discard the current page and restart from an authoritative head; no merged revisions.
+                    }
+                }
+            }
+        } finally {
+            laneThreads.shutdown()
+            // Seen when preparation ends by itself; a stopped service's process is gone before this runs.
+            counted?.counts?.let { android.util.Log.i("WhisperbookPreparation", "Voice work done ahead: used ${it.used}, dropped ${it.dropped}") }
         }
     }
+
+    /** One passage's Voice work, done on the voice lane: what its Conductor commands need. */
+    private class Voiced(val renderRef: JSONObject, val takeRef: JSONObject, val timing: JSONObject)
 
     override fun onDestroy() {
         scope.cancel()
