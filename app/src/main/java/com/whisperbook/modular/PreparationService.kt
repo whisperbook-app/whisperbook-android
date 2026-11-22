@@ -37,6 +37,8 @@ class PreparationService : Service() {
     /** The share of that chapter already planned, for a long chapter planned part by part. */
     @Volatile private var noticeWithin: Double? = null
     private var placeSelection: SessionPlanner.Selection? = null
+    /** Held while a run prepares, so that it goes on with the screen off. */
+    private val keepAwake by lazy { KeepAwake.of(this, "whisperbook:preparation") }
 
     /** Where [chapterId] stands among the chosen chapters; the selection is read once a run. */
     private fun placeOf(book: JSONObject, chapterId: String?): Pair<Int, Int>? {
@@ -105,6 +107,7 @@ class PreparationService : Service() {
         placeSelection = null
         preparingBookId = expectedBook ?: composition.currentBookId()
         notice.bookId = preparingBookId
+        keepAwake.hold()
         job =
             scope.launch {
                 try {
@@ -133,6 +136,8 @@ class PreparationService : Service() {
                     tts = null
                     pending.clear()
                     withContext(NonCancellable + Dispatchers.Main) {
+                        // A restart holds it again in begin.
+                        keepAwake.release()
                         if (!(restartRequested && !handedOff)) notice.stop()
                         if (restartRequested && !handedOff) {
                             restartRequested = false
@@ -175,6 +180,7 @@ class PreparationService : Service() {
                 .toString()
                 .toByteArray(),
         )
+        if (state == "preparing") keepAwake.renew()
         if (state == "preparing")
             notice.update(noticePlace?.let { WorkProgress.chapter(it.first, it.second, message, noticeWithin) } ?: WorkProgress.step(message))
     }
@@ -1330,6 +1336,7 @@ class PreparationService : Service() {
 
     override fun onDestroy() {
         scope.cancel()
+        keepAwake.release()
         tts?.stop()
         tts?.shutdown()
         pending.clear()

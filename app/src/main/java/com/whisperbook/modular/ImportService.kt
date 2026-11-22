@@ -220,6 +220,8 @@ class ImportService : Service() {
     private var notice: WorkNotification? = null
     private var directory: File? = null
     private var completed = false
+    /** Held while an import attempt works, so that it goes on with the screen off. */
+    private val keepAwake by lazy { KeepAwake.of(this, "whisperbook:import") }
 
     override fun onBind(intent: Intent?) = null
 
@@ -254,8 +256,10 @@ class ImportService : Service() {
         startForeground(12, notice.build(first))
         notice.started(first)
         this.notice = notice
+        keepAwake.hold()
         // Each step the import writes is said in the notice too, with its count when it has one.
         host.onImportStatus = { status ->
+            keepAwake.renew()
             val message = status.optString("message")
             val done = status.optLong("count_done")
             val total = status.optLong("count_total")
@@ -341,6 +345,7 @@ class ImportService : Service() {
                         .getOrDefault(false)
                 if (ready) File(directory, "source").delete()
                 this@ImportService.notice?.stop()
+                keepAwake.release()
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
             }
@@ -365,6 +370,7 @@ class ImportService : Service() {
 
     override fun onDestroy() {
         scope.cancel()
+        keepAwake.release()
         if (!completed)
             report(
                 "error",

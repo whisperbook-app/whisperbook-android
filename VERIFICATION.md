@@ -1,5 +1,56 @@
 # Verification — 2026-11-22
 
+## 1.5.11 / code 35 — preparation and import keep the CPU running with the screen off, 2026-11-22
+
+**Owner:** "Yes, start 2b". This is step 2b of phase 4 in `whisperbook-speaker-model` (`docs/phase-4.md`).
+
+**Found (1.5.10, on the phone):** with the screen off, preparation made 0.14 s of audio per second, against 1.20–1.23 with it on.
+- The phone's battery history shows the CPU suspending between bursts from the moment the screen went off. After 2 min 40 s the phone was in full Doze, and from then on the CPU ran 0–7 s a minute.
+- The app held no wake lock. A foreground service keeps its process alive but does not keep the CPU running.
+
+**Changed:**
+- **`KeepAwake`** wraps a partial wake lock:
+  - `hold` takes it for 30 minutes.
+  - `renew`, called on progress, takes it again for another 30 minutes, at most once a minute and only while it is held.
+  - `release` lets it go.
+  - It lapses by itself 30 minutes after the last progress, so a worker that hangs does not keep the phone awake for long.
+- **`PreparationService`** holds `whisperbook:preparation` from the start of a run. It renews it with each "preparing" status, and releases it when the run ends and when the service is destroyed. A restart holds it again.
+- **`ImportService`** holds `whisperbook:import` once its attempt starts. It renews it with each import status, and releases it when the attempt ends and when the service is destroyed.
+- **The manifest** declares `WAKE_LOCK`. The app already had it through `media3-exoplayer`; it now asks for it itself, since it uses it.
+
+**Checked:**
+- `KeepAwakeTest`, 6 new unit tests: the lapse, renewal at most once a minute, renewal after a lapse, no renewal after release or before a hold, release once, and hold again after release.
+- `KeepAwakeAcceptanceTest`, a new device test: `dumpsys power` lists the lock while it is held and not after release. It fails when `acquire` is made to do nothing, and passes with the real code.
+- `testDebugUnitTest`: 205 tests, 0 failures. `lintDebug`: 0 errors, 8 warnings, as before.
+- On `emulator-5554`, 3 minutes of preparation with the screen off:
+  - `dumpsys power` listed `whisperbook:preparation` in all 18 samples taken while the worker ran, and no lock after the run.
+  - 162 recordings, no error.
+  - This emulator never suspends its CPU, so this checks the lock, not the screen-off rate.
+- `WindowPlanningInputsAcceptanceTest` on the emulator: 11 tests pass.
+
+**Measured on the phone** (the owner's "Yes, run it"; the Nothing Phone (3), the same book and test as 1.5.10, screen off, not charging, 2026-11-22 13:35–13:51):
+
+| Screen off, not charging | 1.5.10 | 1.5.11 |
+|---|---|---|
+| Audio per second of preparation | 0.14 s | **1.24 s** |
+| The same, in full Doze | 0.08 s | **1.23 s** |
+| CPU running, per minute in Doze | 0–7 s | **60 s** |
+| Recordings | 32 in 15 min | 213 in 9 min 43 s, then done |
+| `voice.synthesize` | — | 1.18 s |
+| Conductor `command_bounded`, two per recording | — | 0.300 s |
+| `:preparation` peak | — | 1.48 GB |
+
+- **The lock held in Doze.** The battery history shows `whisperbook:preparation` taken at the worker's start and the phone in full Doze from 2 min 37 s later. The CPU still ran every second until the worker stopped. `dumpsys power` listed the lock in all 56 samples taken while the worker ran, never as disabled, and not after.
+- **The run ended early, and normally.** 583 s in, preparation reported "Ready to listen": every chosen chapter of the book is now prepared on the phone. The worker stopped, and its lock went with it.
+- **The rate with the screen off is the rate with it on:** 1.24 s, against 1.20–1.23 s for 1.5.10 with the screen on.
+- **The rest of the run:** no error; at least 6.51 GB of memory available; thermal status at most 1; the battery at 37 °C at most. The battery went from 71% to 67% over the 10 minutes of preparation.
+- **One interruption:** the power key woke the screen for about 3 s at 13:43:57, which ended Doze until 13:46:37. The rate is given for the Doze minutes before it, and for the whole run.
+- **Raw files:** `whisperbook-speaker-model` `work/phase4/prep-rate-phone-1.5.11-screen-off/`.
+
+**Not run here:**
+- The import worker's lock in a real chapter handoff: no chapter went to `:import` in this run.
+- A release build.
+
 ## 1.5.10 / code 34 — a speaker the ranker names without evidence is accepted, 2026-11-22
 
 **Owner:** "Yes, phone is free", then "You have the hand on the phone". This is phase 4's phone check in `whisperbook-speaker-model` (`docs/phase-4.md`).
