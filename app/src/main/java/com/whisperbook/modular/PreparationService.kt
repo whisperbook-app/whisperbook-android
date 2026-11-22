@@ -1304,10 +1304,18 @@ class PreparationService : Service() {
                         val itemSettings = if (preparedAhead) null else PassageWork.applySettings(settings, work)
                         val priorReady = runCatching { JSONObject(File(composition.home, "preparation.json").readText()).optInt("ready") }.getOrDefault(0)
                         val total = head.getJSONObject("counts").getInt("utterances")
-                        if (!preparedAhead && heat.hot()) {
-                            status("preparing", "Letting the phone cool down", priorReady, total, operation = "host.heat_pace")
-                            val waited = heat.waitUntilCool()
-                            android.util.Log.i("WhisperbookPreparation", "Waited $waited ms for the phone to cool")
+                        if (!preparedAhead) {
+                            if (heat.hot()) {
+                                status("preparing", "Letting the phone cool down", priorReady, total, operation = "host.heat_pace")
+                                val waited = heat.waitUntilCool()
+                                android.util.Log.i("WhisperbookPreparation", "Waited $waited ms for the phone to cool")
+                            } else {
+                                val rest = heat.rest()
+                                if (rest > 0) {
+                                    android.util.Log.i("WhisperbookPreparation", "Rested $rest ms before voicing")
+                                    delay(rest)
+                                }
+                            }
                         }
                         status("preparing", "Preparing the next passage", priorReady, total, operation = "voice.prepare")
                         val voiced = try {
@@ -1336,14 +1344,22 @@ class PreparationService : Service() {
                             val followingUtterance = followingScript?.let {
                                 WindowPlanningInputs.scriptUtterance(composition.objectFile(it).bufferedReader(), following.getString("script_utterance_id"))
                             }
-                            // A hot phone voices nothing ahead: the next passage waits for it to cool first.
+                            // A hot phone voices nothing ahead: the next passage waits for it to cool first. A warm one
+                            // rests first, on the voice lane, so that the load falls gradually.
                             if (followingScript != null && followingUtterance != null &&
                                 UnspeakablePassages.hasSomethingToSay(followingUtterance.getString("text")) && !heat.hot()) {
                                 settingsBeforeAhead = JSONObject(settings.toString())
                                 val followingSettings = PassageWork.applySettings(settings, following)
                                 val followingKey = PassageWork.key(following)
                                 aheadKey = followingKey
-                                lookahead.start(followingKey) { voiceWork(following, followingScript, followingUtterance, followingSettings) }
+                                val rest = heat.rest()
+                                lookahead.start(followingKey) {
+                                    if (rest > 0) {
+                                        android.util.Log.i("WhisperbookPreparation", "Rested $rest ms before voicing")
+                                        delay(rest)
+                                    }
+                                    voiceWork(following, followingScript, followingUtterance, followingSettings)
+                                }
                             }
                         }
                         val registration = JSONObject().put("artifacts", JSONArray().put(voiced.renderRef))

@@ -1,5 +1,43 @@
 # Verification — 2026-11-22
 
+## 1.5.16 / code 40 — preparation slows down gradually as the phone warms, 2026-11-22
+
+**Owner:** "Yes, build it". This is step 3c's second try in `whisperbook-speaker-model` (`docs/phase-4.md`).
+
+**Why (measured, 1.5.15 on the phone):**
+- The long pauses held the speed at 1.78 s of audio per second with the screen off, but each began with a 2–3 °C jump of the phone's skin reading as the CPU stopped. The thermal status went to 2, once 3, in 11 of 96 samples.
+- Busy-to-idle samples changed the skin reading by +1.34 °C on average, against +0.17 °C for busy-to-busy.
+
+**Changed:**
+- **`HeatPace.rest`:** before each passage is voiced, a rest that grows with Android's 10-second headroom forecast.
+  - There is no rest below 0.10 of headroom under the moderate status, about 40 °C of skin on the owner's phone.
+  - The rest grows linearly to 6 s at 0.02 under it.
+  - A reading refused as too frequent reuses one under 2 s old, as before.
+- **Where the rest happens:** a passage voiced ahead rests on the voice lane, so the Conductor's work for the last one goes on. A passage voiced in the loop rests before it. Each rest is logged under `WhisperbookPreparation`.
+- **The last resort:** `HeatPace.hot`, the long wait of 1.5.15, now applies only at the moderate status or its headroom. It used to start 0.03 before.
+
+**Checked:**
+- `HeatPaceTest`, 10 unit tests (2 new, 8 updated for the new thresholds):
+  - no rest while cool;
+  - the rest grows linearly;
+  - only moderate stops;
+  - the stop waits until well below;
+  - the status alone stops;
+  - a phone that tells nothing is never paced;
+  - the assumed threshold;
+  - five minutes at most;
+  - the fallbacks.
+- **Totals:** `testDebugUnitTest` 224 tests, 0 failures. `lintDebug` 0 errors, 8 warnings, as before.
+- **On `emulator-5554`:** `HeatPaceAcceptanceTest`, `PassageWorkAcceptanceTest`, `KeepAwakeAcceptanceTest` and `WindowPlanningInputsAcceptanceTest` pass, 20 tests.
+- **On the emulator, 3 minutes from the snapshot `pre-step3`:**
+  - **Its fake thermal HAL reads high:** it puts the moderate status at a 32 °C skin and reports 30.1 °C. That is a headroom of about 0.90, inside the rest zone.
+  - **So it rested 2,750 ms before every passage** (52 times), as those readings call for, and made 51 recordings.
+  - **The same audio:** byte-identical with 1.5.14's and 1.5.11's on all 51 passages.
+  - **Emulator speed figures are paced from this version on.**
+  - Raw files: `whisperbook-speaker-model` `work/phase4/prep-rate-emu-1.5.16/`.
+
+**Not run here:** the phone, which is at 18% and needs charging first; a release build.
+
 ## 1.5.15 / code 39 — preparation waits while the phone is hot, 2026-11-22
 
 **Owner:** "Yes, start 3c". This is step 3c of phase 4 in `whisperbook-speaker-model` (`docs/phase-4.md`).

@@ -8,15 +8,18 @@ import kotlinx.coroutines.delay
 
 /**
  * Paces preparation by the phone's heat. At full speed a long book's preparation took the owner's phone to
- * thermal status 2 ("moderate") in 9 minutes with the screen off, and 3 later; it makes audio more than twice
- * as fast as it is heard, so it can wait (whisperbook-speaker-model, phase 4, step 3c).
+ * thermal status 2 ("moderate") in 9 minutes with the screen off; it makes audio more than twice as fast as it
+ * is heard, so it can slow down (whisperbook-speaker-model, phase 4, step 3c).
  *
- * Before the next passage is voiced, [hot] reads Android's thermal headroom forecast. The phone is hot when
- * the forecast is within [START_MARGIN] of the headroom at which the status becomes moderate, or when the
- * status already is. [await] then waits, checking every [CHECK_MS], until the headroom is [RESUME_MARGIN]
- * below that point and the status is at most light, or [MAX_PAUSE_MS] have passed. A phone that reports
- * neither headroom nor status is never paced. On the owner's phone a headroom step of 0.033 is one degree of
- * skin temperature: the margins are about one and two degrees.
+ * Before each passage is voiced, [rest] gives a short rest that grows with Android's thermal headroom forecast:
+ * nothing until [SOFT_MARGIN] below the headroom at which the status becomes moderate, then up to
+ * [MAX_REST_MS] at [FULL_MARGIN] below it. The load thus falls gradually: on the owner's phone the skin reading,
+ * which sets the status, jumped 2–3 degrees whenever the CPU stopped all at once (1.5.15's long pauses).
+ *
+ * Only as a last resort, at the moderate status or its headroom, is the phone [hot]: [waitUntilCool] then waits,
+ * checking every [CHECK_MS], until the headroom is [RESUME_MARGIN] below that point and the status is at most
+ * light, or [MAX_PAUSE_MS] have passed. A phone that reports neither headroom nor status is never paced. On the
+ * owner's phone a headroom step of 0.033 is one degree of skin temperature.
  */
 internal class HeatPace(
     private val sensor: Sensor,
@@ -37,9 +40,8 @@ internal class HeatPace(
     private var lastForecast = Float.NaN
     private var lastForecastAt = 0L
 
-    /** Whether the next passage should wait: the phone is at, or about to be at, the moderate status. */
-    fun hot(): Boolean {
-        if (sensor.status() >= MODERATE) return true
+    /** The headroom forecast, or the current headroom, or a reading under [REUSE_MS] old; NaN without any. */
+    private fun forecast(): Float {
         var forecast = sensor.headroom(FORECAST_S).takeIf { !it.isNaN() } ?: sensor.headroom(0)
         if (!forecast.isNaN()) {
             lastForecast = forecast
@@ -48,7 +50,23 @@ internal class HeatPace(
             // Android gives no headroom to an app that asks again within a second.
             forecast = lastForecast
         }
-        return !forecast.isNaN() && forecast >= limit() - START_MARGIN
+        return forecast
+    }
+
+    /** How long to rest before voicing the next passage, in milliseconds: 0 while the phone is cool. */
+    fun rest(): Long {
+        val forecast = forecast()
+        if (forecast.isNaN()) return 0
+        val soft = limit() - SOFT_MARGIN
+        val full = limit() - FULL_MARGIN
+        return (((forecast - soft) / (full - soft)).coerceIn(0f, 1f) * MAX_REST_MS).toLong()
+    }
+
+    /** Whether preparation should stop until the phone cools: it is at the moderate status or its headroom. */
+    fun hot(): Boolean {
+        if (sensor.status() >= MODERATE) return true
+        val forecast = forecast()
+        return !forecast.isNaN() && forecast >= limit()
     }
 
     private fun cooled(): Boolean {
@@ -79,7 +97,9 @@ internal class HeatPace(
         const val CHECK_MS = 10_000L
         const val MAX_PAUSE_MS = 300_000L
         const val REUSE_MS = 2_000L
-        const val START_MARGIN = 0.03f
+        const val SOFT_MARGIN = 0.10f
+        const val FULL_MARGIN = 0.02f
+        const val MAX_REST_MS = 6_000L
         const val RESUME_MARGIN = 0.07f
         /** The owner's phone's headroom at the moderate status, for phones that do not publish theirs. */
         const val DEFAULT_MODERATE = 0.9666667f
