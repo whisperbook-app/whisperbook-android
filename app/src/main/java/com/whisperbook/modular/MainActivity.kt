@@ -48,6 +48,9 @@ class MainActivity : ComponentActivity() {
     internal var storyOpened by mutableIntStateOf(0)
         private set
 
+    /** Said once on the next page: the story left behind stopped getting ready. */
+    internal var pausedNote by mutableStateOf<String?>(null)
+
     private var modelImportModule = "voice"
     private val importModelPack =
         registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -331,6 +334,13 @@ class MainActivity : ComponentActivity() {
     }
 
     internal fun openLibraryBook(id: String) {
+        val leaving = book
+        // The story already open is only shown again: nothing of its preparation is stopped.
+        if (leaving?.optString("id") == id) {
+            storyOpened++
+            return
+        }
+        val leavingWasPreparing = leaving != null && preparing(leaving.getString("id"))
         stopService(Intent(this, PreparationService::class.java))
         ChapterPipeline.cancelImport(composition)
         controller?.stop()
@@ -340,8 +350,35 @@ class MainActivity : ComponentActivity() {
                 book = it
                 storyOpened++
                 message = null
+                val paused = File(composition.home, PAUSED_PREPARATION)
+                val resume =
+                    runCatching { JSONObject(paused.readText()).getString("book_id") == id }
+                        .getOrDefault(false)
+                if (leavingWasPreparing && leaving != null) {
+                    NativeComposition.atomic(
+                        paused,
+                        JSONObject().put("book_id", leaving.getString("id")).toString().toByteArray(),
+                    )
+                    pausedNote =
+                        getString(
+                            R.string.paused_preparation,
+                            storyTitle(leaving.optString("name"), leaving.optString("title")),
+                        )
+                } else if (resume) paused.delete()
+                // The story that was left while it got ready carries on where it stopped.
+                if (resume) prepare()
             }
             .onFailure { message = it.message }
+    }
+
+    /** Whether [bookId]'s narration or chapter understanding is being prepared now. */
+    private fun preparing(bookId: String): Boolean {
+        val status =
+            runCatching { JSONObject(File(composition.home, "preparation.json").readText()) }
+                .getOrNull() ?: return false
+        return status.optString("state") == "preparing" &&
+            status.optString("book_id") == bookId &&
+            ChapterPipeline.running(this, status.optString("worker", "preparation"))
     }
 
     internal fun requestChapter(chapterId: String) {
@@ -677,6 +714,8 @@ class MainActivity : ComponentActivity() {
     companion object {
         /** A worker's notice names the book it works on; tapping it opens that book. */
         const val EXTRA_BOOK_ID = "book_id"
+        /** The story whose preparation stopped when another was opened; it resumes on its return. */
+        const val PAUSED_PREPARATION = "paused-preparation.json"
         const val SAMPLE_EN =
             "Chapter 1\n\nThe window stood open to the garden. Morning light moved across the table.\n\nAlice set down her cup. ‘Shall we walk to the sea?’ she asked.\n\nChapter 2\n\nThe path was quiet, and the day had only just begun."
         const val SAMPLE_FR =

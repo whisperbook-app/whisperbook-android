@@ -7,10 +7,17 @@ import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 
-/** The screens of the app. The speaker sheet is not one: it rises over the reading page. */
-internal enum class Screen { Home, Reading, Contents, People, Settings }
+/**
+ * The screens of the app. The speaker sheet is not one: it rises over the reading page. [Book] holds
+ * what belongs to one story (its chapters, changes, cleanup, parts); [Settings] only what belongs to
+ * the whole app.
+ */
+internal enum class Screen { Home, Reading, Contents, People, Book, Settings }
 
-/** Where each screen lives: the shelf, then reading, then contents or the people; settings off the shelf. */
+/**
+ * Where each screen lives: the shelf, then reading, then contents, the people or the story's own
+ * page; the app's settings off the shelf.
+ */
 internal object Navigation {
     /** The screens under [screen], oldest first: what system back walks through. */
     fun stackFor(screen: Screen): List<Screen> =
@@ -19,6 +26,7 @@ internal object Navigation {
             Screen.Reading -> listOf(Screen.Home, Screen.Reading)
             Screen.Contents -> listOf(Screen.Home, Screen.Reading, Screen.Contents)
             Screen.People -> listOf(Screen.Home, Screen.Reading, Screen.People)
+            Screen.Book -> listOf(Screen.Home, Screen.Reading, Screen.Book)
             Screen.Settings -> listOf(Screen.Home, Screen.Settings)
         }
 

@@ -170,6 +170,14 @@ private fun CurrentStoryBlock(story: CurrentStory) {
                 style = Type.Note,
                 color = wb.soft,
             )
+            story.progress?.let {
+                CountLine(
+                    it,
+                    Modifier.padding(top = Measure.GapTight),
+                    text = Wording.gettingReady(it),
+                    quiet = true,
+                )
+            }
         }
     }
 }
@@ -217,17 +225,7 @@ private fun Arriving(story: ArrivingStory, actions: HomeActions, opening: Boolea
             color = if (story.state == ArrivalState.Failed) wb.ink else wb.soft,
         )
         if (story.state == ArrivalState.Working) {
-            val done = story.pagesDone
-            val total = story.pagesTotal
-            val fraction = story.fraction
-            if (done != null && total != null && fraction != null) {
-                Text(
-                    stringResource(R.string.arriving_pages, done, total),
-                    style = Type.Secondary,
-                    color = wb.ink,
-                )
-                ProgressLine(fraction)
-            }
+            story.progress?.let { CountLine(it) }
             Text(stringResource(R.string.arriving_note), style = Type.Secondary, color = wb.soft)
             QuietLink(
                 stringResource(R.string.arriving_stop),

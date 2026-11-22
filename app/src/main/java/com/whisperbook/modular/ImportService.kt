@@ -284,17 +284,23 @@ class ImportService : Service() {
                     val bookId = request.getString("book_id")
                     notice.bookId = bookId
                     val understanding = "Understanding who speaks in the next chosen chapter"
+                    val place =
+                        runCatching {
+                                ChapterPipeline.place(host, bookId, request.getString("chapter_id"))
+                            }
+                            .getOrNull()
                     notice.update(
-                        runCatching { ChapterPipeline.place(host, bookId, request.getString("chapter_id")) }.getOrNull()
-                            ?.let { WorkProgress.chapter(it.first, it.second, understanding) }
+                        place?.let { WorkProgress.chapter(it.first, it.second, understanding) }
                             ?: WorkProgress.step(understanding)
                     )
+                    // The reader counts in the same chapters as the notice.
                     ChapterPipeline.report(
                         host,
                         bookId,
                         "preparing",
                         "Understanding the next selected chapter… Ready recordings remain playable.",
                         "import",
+                        place,
                     )
                     host.preparePendingChapter(bookId, id)
                     if (!preparationStays) ChapterPipeline.startVoiceAfterImport(host, bookId, id)

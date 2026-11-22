@@ -31,7 +31,7 @@ type_family: Literata (platform serif until the font files are added)
 ---
 
 ## Overview
-An app for stories, shown with serenity: restraint, generous space, nothing decorative, no extra controls on the reading page. The book stays central. The approved design is five screens: Your stories, a chapter being read, Who is speaking?, Contents, and The people in this story. What the earlier interface offered and the design has no screen for lives behind one quiet Settings entry.
+An app for stories, shown with serenity: restraint, generous space, nothing decorative, no extra controls on the reading page. The book stays central. The approved design is five screens: Your stories, a chapter being read, Who is speaking?, Contents, and The people in this story. What the earlier interface offered and the design has no screen for is split by whom it belongs to: what belongs to one story (its narration, chapters read aloud, changes, cleanup review, people not met yet, long-book parts) is on This story, reached from the reading page beside Contents and People; what belongs to the whole app (models, the companion, the library) is behind one quiet Settings entry on the shelf. The reading page's third word is a navigation link like the other two, not a control; it is a deviation from "no extra controls" to be confirmed by the owner (1.2.7, ported in 1.5.24).
 
 ## Colors
 Named roles only; the values are in `ui/Palette.kt` and nowhere else. `ink` is the strongest text, titles and the sentence being spoken; `text` is reading text that is not being spoken; `soft` is secondary text. `accent` is used for three small things: the mark in the margin, the bookmark ribbon and the underline of a link. Night is true black, and nothing larger than a button is lit. Covers keep their cloth colours in both themes. Text stands at least 4.5:1 against its ground in both themes (checked by `ThemeContrastTest`).
@@ -48,6 +48,7 @@ A hairline, a dotted leader, a link with an accent underline, one filled button 
 ## Do's and Don'ts
 - Keep the text visible during preparation and playback.
 - Say the state in words; states come from the plumbing, never from the interface's guess.
+- A long step says what it is doing and how far it has come: the page or chapter of how many, a thin line, and roughly how long is left once the step has run long enough to tell. Where nothing can be counted, say the step and no more.
 - A gesture always has a visible alternative.
 - No confirmation for what can be undone: act, then offer Undo.
 - No literal colour, size or font in a screen.

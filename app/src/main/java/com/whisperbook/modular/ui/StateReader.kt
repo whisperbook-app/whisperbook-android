@@ -266,7 +266,7 @@ internal object StateReader {
             )
         }
 
-    fun import(status: JSONObject): ImportFact? =
+    fun import(status: JSONObject, now: Long = System.currentTimeMillis()): ImportFact? =
         if (!status.has("attempt_id")) null
         else
             ImportFact(
@@ -279,5 +279,52 @@ internal object StateReader {
                 done = status.optLong("done"),
                 total = status.optLong("total"),
                 retryAvailable = status.optBoolean("retry_available"),
+                count = count(status, now),
             )
+
+    /**
+     * The import step's own count, when it writes one: pages done while extracting, then the
+     * chapter being worked on, from one. `count_started_done` is in units finished.
+     */
+    private fun count(status: JSONObject, now: Long): ProgressFact? {
+        val unit =
+            when (status.optString("count_unit")) {
+                "page" -> CountUnit.Page
+                "chapter" -> CountUnit.Chapter
+                else -> return null
+            }
+        val done = status.optLong("count_done") - if (unit == CountUnit.Chapter) 1 else 0
+        return ProgressFact(
+            unit,
+            done.coerceAtLeast(0),
+            status.optLong("count_total"),
+            status.optLong("count_started_at", now),
+            status.optLong("count_started_done", done),
+            now,
+        )
+    }
+
+    /**
+     * How far the open story's preparation has come, by chapter, while it runs: `count_index` is
+     * the chapter being worked on, from one, among the `count_total` being prepared, counted as the
+     * preparation notice counts them; `count_within` is the share of it already planned, if known.
+     */
+    fun preparation(status: JSONObject, bookId: String?, now: Long): Progress? {
+        if (status.optString("state") != "preparing") return null
+        if (bookId == null || status.optString("book_id", bookId) != bookId) return null
+        val index = status.optLong("count_index")
+        val total = status.optLong("count_total")
+        if (index < 1 || total < 1) return null
+        return Progress.of(
+            ProgressFact(
+                CountUnit.Chapter,
+                index - 1,
+                total,
+                status.optLong("count_started_at", now),
+                status.optLong("count_started_done", index - 1),
+                now,
+                within = status.optDouble("count_within", 0.0).takeUnless { it.isNaN() } ?: 0.0,
+            )
+        )
+    }
 }

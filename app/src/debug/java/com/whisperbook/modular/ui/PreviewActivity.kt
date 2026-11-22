@@ -13,7 +13,7 @@ import androidx.compose.runtime.Composable
  * reads the library or the native processors, and nothing a tap does is carried out.
  *
  * `adb shell am start -n com.whisperbook.modular.debug/com.whisperbook.modular.ui.PreviewActivity
- * --es screen home|reading|speaker|contents|people`
+ * --es screen home|home-preparing|arriving|reading|preparing|speaker|contents|people|book|settings`
  */
 class PreviewActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -112,6 +112,13 @@ private object SampleState {
     val reading =
         Reading.build(lines, chapterNames.associateBy { it.id }, names, playing, twelve, SPOKEN)
 
+    val shelf =
+        listOf(
+            ShelfFact(idFor("winter-letters", 1), "Winter Letters", false, null),
+            ShelfFact(idFor("the-orchard", 2), "The Orchard", true, null),
+            ShelfFact(idFor("nine-tales", 3), "Nine Tales", true, 1),
+        )
+
     val home =
         Home.build(
             hour = 21,
@@ -120,12 +127,7 @@ private object SampleState {
             started = true,
             chapter = chapterNames[2],
             ready = twelve,
-            shelf =
-                listOf(
-                    ShelfFact(idFor("winter-letters", 1), "Winter Letters", false, null),
-                    ShelfFact(idFor("the-orchard", 2), "The Orchard", true, null),
-                    ShelfFact(idFor("nine-tales", 3), "Nine Tales", true, 1),
-                ),
+            shelf = shelf,
             import = null,
             opening = false,
         )
@@ -152,13 +154,116 @@ private object SampleState {
 
     val cast = Cast.build(people, lines, voices, "sol", speakingNowId = "elsa")
 
+    private const val MINUTE = 60_000L
+
+    /** Narration being prepared: chapter four of eight, two done in eighteen minutes. */
+    val preparing =
+        Progress.of(ProgressFact(CountUnit.Chapter, 3, 8, 0, 1, 18 * MINUTE))!!
+
+    val homePreparing =
+        Home.build(
+            hour = 21,
+            currentId = idFor("the-long-road", 0),
+            currentName = "The Long Road",
+            started = true,
+            chapter = chapterNames[2],
+            ready = twelve,
+            shelf = shelf,
+            import = null,
+            opening = false,
+            progress = preparing,
+        )
+
+    /** A long PDF arriving: its people are being found, chapter eleven of thirty-six. */
+    val arriving =
+        Home.build(
+            hour = 21,
+            currentId = idFor("the-long-road", 0),
+            currentName = "The Long Road",
+            started = true,
+            chapter = chapterNames[2],
+            ready = twelve,
+            shelf = emptyList(),
+            import =
+                ImportFact(
+                    "attempt",
+                    "The Count of Monte Cristo.pdf",
+                    "preparing",
+                    "Finding chapters and character proposals",
+                    "cast.mentions",
+                    "application/pdf",
+                    0,
+                    0,
+                    false,
+                    ProgressFact(CountUnit.Chapter, 10, 36, 0, 0, 4 * MINUTE),
+                ),
+            opening = false,
+        )
+
+    val readingPreparing =
+        Reading.build(
+            lines,
+            chapterNames.associateBy { it.id },
+            names,
+            playing.copy(playing = false, wantsToPlay = false, holdsLine = false, queueReady = false),
+            ReadyAudio.Preparing,
+            SPOKEN,
+            preparing,
+        )
+
+    val story =
+        StorySettings(
+            title = "The Long Road",
+            french = false,
+            legacyWarning = null,
+            preparationState = "preparing",
+            preparationMessage = "Preparing the next part of chapter 4",
+            progress = preparing,
+            chapters =
+                chapterTitles.mapIndexed { index, title ->
+                    ChapterToggle("c${index + 1}", title, included = index != 4)
+                },
+            chaptersPaged = false,
+            chaptersHasMore = false,
+            corrections =
+                listOf(
+                    CorrectionRow(
+                        "r1",
+                        "speaker",
+                        "placed",
+                        "“I keep everything,” Tom said.",
+                        null,
+                        active = true,
+                    )
+                ),
+            correctionsPaged = false,
+            correctionsHasMore = false,
+            setAside = listOf(SetAside("page_number", "112")),
+            longBook = true,
+            hasNextPart = true,
+            allPeopleShown = false,
+        )
+
+    val settings =
+        SettingsModel(
+            storage = "1.2 GB",
+            showArchived = false,
+            books =
+                listOf(
+                    LibraryBook("a", "The Long Road", archived = false, current = true),
+                    LibraryBook("b", "Winter Letters", archived = false, current = false),
+                    LibraryBook("c", "The Orchard", archived = false, current = false),
+                ),
+            offload = null,
+        )
+
     val speaker = SpeakerSheet.build(PICKED, lines, people.take(2))!!
 }
 
 @Composable
 private fun Sample(screen: String) {
     val none: @Composable () -> Unit = {}
-    val readingActions = ReadingActions({}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {})
+    val readingActions = ReadingActions({}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {})
     when (screen) {
         "reading", "speaker" -> {
             ReadingScreen(
@@ -178,6 +283,32 @@ private fun Sample(screen: String) {
             if (screen == "speaker")
                 SpeakerSheet(SampleState.speaker, SpeakerActions({}, {}, {}, {}, {}, {}))
         }
+        "preparing" ->
+            ReadingScreen(
+                SampleState.readingPreparing,
+                markedLineId = SampleState.SPOKEN,
+                listState = rememberLazyListState(),
+                canReadOn = true,
+                away = false,
+                underSheet = false,
+                actions = readingActions,
+                notice = none,
+            )
+        "book" ->
+            BookScreen(
+                SampleState.story,
+                BookActions({}, {}, { _, _ -> }, {}, {}, {}, {}, {}, {}, {}, {}, {}),
+                none,
+            )
+        "settings" ->
+            SettingsScreen(
+                SampleState.settings,
+                SettingsActions({}, {}, {}, {}, {}, {}, {}),
+                none,
+            )
+        "home-preparing" ->
+            HomeScreen(SampleState.homePreparing, HomeActions({}, {}, {}, {}, {}, {}), none)
+        "arriving" -> HomeScreen(SampleState.arriving, HomeActions({}, {}, {}, {}, {}, {}), none)
         "contents" ->
             ContentsScreen(
                 SampleState.contents,

@@ -252,6 +252,27 @@ class NativeComposition(val context: Context) {
                 chapter != null ->
                     status.put("count_unit", "chapter").put("count_done", chapter.first.toLong()).put("count_total", chapter.second.toLong())
             }
+            if (status.has("count_unit")) {
+                // For the time left on the shelf: when this count began, and how many units were
+                // finished then (pages done; chapters before the one being worked on). The same
+                // step counting on keeps its start.
+                val finished = status.getLong("count_done") - if (chapter != null) 1 else 0
+                val sameStep =
+                    previous.optString("count_unit") == status.getString("count_unit") &&
+                        previous.optLong("count_total") == status.getLong("count_total") &&
+                        previous.optString("message") == message &&
+                        previous.has("count_started_at")
+                status
+                    .put(
+                        "count_started_at",
+                        if (sameStep) previous.getLong("count_started_at")
+                        else System.currentTimeMillis(),
+                    )
+                    .put(
+                        "count_started_done",
+                        if (sameStep) previous.optLong("count_started_done") else finished,
+                    )
+            }
             atomic(File(home, "imports/$id/status.json"), status.toString().toByteArray())
             onImportStatus?.invoke(status)
         }

@@ -57,6 +57,8 @@ internal class ReadingActions(
     val onBack: () -> Unit,
     val onContents: () -> Unit,
     val onPeople: () -> Unit,
+    /** The story's own page: its narration, chapters, changes and parts. */
+    val onBook: () -> Unit,
     /** Touch and hold on a sentence that has a narration span. */
     val onPickLine: (String) -> Unit,
     /** Touch and hold on text whose chapter is not planned yet. */
@@ -105,6 +107,7 @@ internal fun ReadingScreen(
             ) {
                 PlainLink(stringResource(R.string.contents), actions.onContents, side = Measure.TopLinkSide)
                 PlainLink(stringResource(R.string.people), actions.onPeople, side = Measure.TopLinkSide)
+                PlainLink(stringResource(R.string.this_story), actions.onBook, side = Measure.TopLinkSide)
             }
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -295,15 +298,19 @@ private fun ParagraphText(paragraph: Paragraph, markedLineId: String?, actions: 
 private fun Player(player: PlayerModel, actions: ReadingActions) {
     val colors = wb
     Column(Modifier.fillMaxWidth().padding(horizontal = Measure.PlayerSide)) {
-        Hairline()
+        // While narration is prepared, the hairline over the player is the line of how far it has come.
+        player.progress?.let { ProgressLine(it.fraction) } ?: Hairline()
         Row(
             Modifier.fillMaxWidth().padding(top = Measure.PlayerTop, bottom = Measure.PlayerBottom),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Measure.GapItem),
         ) {
             val voice = Wording.playerVoice(player.voice)
+            val counting = player.progress?.takeIf { it.unit == CountUnit.Chapter }
             val ready =
                 if (player.voice == PlayerVoice.Finished) stringResource(R.string.player_again)
+                else if (player.ready == ReadyAudio.Preparing && counting != null)
+                    stringResource(R.string.ready_player_preparing_count, counting.current, counting.total)
                 else Wording.ready(player.ready, Wording.ReadyPlace.Player)
             val change = stringResource(R.string.change_who, voice)
             Column(

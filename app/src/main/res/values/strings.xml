@@ -37,6 +37,19 @@
 
     <!-- A story arriving (import), on Your stories -->
     <string name="arriving_pages">Page %1$d of %2$d</string>
+    <string name="count_chapters">Chapter %1$d of %2$d</string>
+    <string name="count_and_time">%1$s · %2$s</string>
+    <string name="time_left_under">less than a minute left</string>
+    <plurals name="time_left_minutes">
+        <item quantity="one">about %1$s minute left</item>
+        <item quantity="other">about %1$s minutes left</item>
+    </plurals>
+    <plurals name="time_left_hours">
+        <item quantity="one">about %1$s hour left</item>
+        <item quantity="other">about %1$s hours left</item>
+    </plurals>
+    <string name="ready_player_preparing_count">Getting ready · chapter %1$d of %2$d</string>
+    <string name="paused_preparation">“%1$s” stops getting ready while another story is open. Its ready passages are kept, and it carries on when you open it again.</string>
     <string name="arriving_note">You can read and listen once the whole text is in.</string>
     <string name="arriving_stop">Stop</string>
     <string name="arriving_retry">Try again</string>
@@ -64,6 +77,7 @@
     <string name="back_to_stories">Back to your stories</string>
     <string name="contents">Contents</string>
     <string name="people">People</string>
+    <string name="this_story">This story</string>
     <string name="pause">Pause</string>
     <string name="play">Play</string>
     <string name="prepare_story">Get the story ready to hear</string>

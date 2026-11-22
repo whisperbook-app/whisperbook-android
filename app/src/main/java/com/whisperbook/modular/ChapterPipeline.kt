@@ -9,6 +9,54 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 
+/**
+ * The count the reader shows while a book gets ready ("Getting ready · chapter 3 of 8"): the
+ * chapter being worked on, from one, among the [total] being prepared, counted like the notices
+ * (the chosen chapters of a long book, else the whole book), with the share of it already planned
+ * ([within]) when known; and when this count began, with how many chapters were finished then, for
+ * the time left.
+ */
+internal data class PreparationCount(
+    val index: Int,
+    val total: Int,
+    val within: Double?,
+    val startedAt: Long,
+    val startedDone: Int,
+) {
+    companion object {
+        /**
+         * The count after a step that names [place] (and [within]), or none: a step that names no
+         * chapter keeps the one [previous] named. A count that goes on, through the same number of
+         * chapters, keeps its start; another begins [now].
+         */
+        fun next(
+            previous: PreparationCount?,
+            place: Pair<Int, Int>?,
+            within: Double?,
+            now: Long,
+        ): PreparationCount? {
+            val (index, total) = place ?: return previous
+            if (index < 1 || total < 1) return previous
+            return if (previous != null && previous.total == total)
+                PreparationCount(index, total, within, previous.startedAt, previous.startedDone)
+            else PreparationCount(index, total, within, now, index - 1)
+        }
+
+        fun read(status: JSONObject): PreparationCount? {
+            val index = status.optInt("count_index")
+            val total = status.optInt("count_total")
+            if (index < 1 || total < 1 || !status.has("count_started_at")) return null
+            return PreparationCount(
+                index,
+                total,
+                status.optDouble("count_within").takeUnless { it.isNaN() },
+                status.getLong("count_started_at"),
+                status.optInt("count_started_done", index - 1),
+            )
+        }
+    }
+}
+
 /** Serial host orchestration only. Each processor still owns its stage through its C ABI. */
 internal object ChapterPipeline {
     fun running(context: Context, worker: String): Boolean =
@@ -32,18 +80,24 @@ internal object ChapterPipeline {
             ) delay(25)
         }
 
+    /**
+     * Writes the open book's preparation status for a worker. [place] is the chapter being worked
+     * on and how many there are, counted as the notices count them, for the reader's count.
+     */
     fun report(
         host: NativeComposition,
         bookId: String,
         state: String,
         message: String,
         worker: String,
+        place: Pair<Int, Int>? = null,
     ) {
         if (host.currentBookId() != bookId) return
         val snapshot = host.observeForUi(bookId).getJSONObject("snapshot")
         val ready = ReaderLibrary.playlist(bookId, snapshot).length()
+        val file = File(host.home, "preparation.json")
         NativeComposition.atomic(
-            File(host.home, "preparation.json"),
+            file,
             JSONObject()
                 .put("state", state)
                 .put("message", message)
@@ -52,10 +106,37 @@ internal object ChapterPipeline {
                 .put("phase", if (worker == "import") "cast" else "voice")
                 .put("ready", ready)
                 .put("total", snapshot.getJSONArray("utterances").length())
+                .apply {
+                    if (state == "preparing") putCount(this, previousCount(file, bookId), place)
+                }
                 .put("updated_at", System.currentTimeMillis())
                 .toString()
                 .toByteArray(),
         )
+    }
+
+    /** The count in [bookId]'s last preparation status in [file], while it still gets ready. */
+    fun previousCount(file: File, bookId: String?): PreparationCount? =
+        runCatching { JSONObject(file.readText()) }
+            .getOrNull()
+            ?.takeIf { it.optString("state") == "preparing" && it.optString("book_id") == bookId }
+            ?.let { PreparationCount.read(it) }
+
+    /** Puts on a preparation [status] the reader's count: see [PreparationCount.next]. */
+    fun putCount(
+        status: JSONObject,
+        previous: PreparationCount?,
+        place: Pair<Int, Int>?,
+        within: Double? = null,
+    ) {
+        val count =
+            PreparationCount.next(previous, place, within, System.currentTimeMillis()) ?: return
+        status
+            .put("count_index", count.index)
+            .put("count_total", count.total)
+            .put("count_within", count.within)
+            .put("count_started_at", count.startedAt)
+            .put("count_started_done", count.startedDone)
     }
 
     /**

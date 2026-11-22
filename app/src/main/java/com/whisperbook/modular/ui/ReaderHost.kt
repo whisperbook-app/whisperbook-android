@@ -141,7 +141,7 @@ internal fun MainActivity.ReaderHost() {
     val auxiliaryCollection =
         when {
             wantsPeople || wantsNames -> "characters"
-            nav.current == Screen.Settings -> "corrections"
+            nav.current == Screen.Book -> "corrections"
             else -> null
         }
     LaunchedEffect(auxiliaryCollection) { auxiliaryCursor = null }
@@ -275,6 +275,12 @@ internal fun MainActivity.ReaderHost() {
     val currentBook = book
     SideEffectNav(nav, currentBook != null)
     LaunchedEffect(storyOpened) { if (storyOpened > 0) nav.open(Screen.Reading) }
+    LaunchedEffect(pausedNote) {
+        pausedNote?.let {
+            notice = Notice(it)
+            pausedNote = null
+        }
+    }
 
     val windowed = WindowReader.isWindowView(snapshot)
     val refreshing = snapshot.optBoolean("window_refreshing")
@@ -317,6 +323,9 @@ internal fun MainActivity.ReaderHost() {
             preparing,
             StateReader.moreReadyBeyond(snapshot, playlist),
         )
+    // Re-read on every poll: the status changes, and the time left with it.
+    val preparationProgress =
+        StateReader.preparation(status, currentBook?.optString("id"), System.currentTimeMillis())
     val currentChapterId =
         remember(lines, lineId, snapshot.optLong("revision")) {
             StateReader.currentChapterId(snapshot, lines, lineId)
@@ -367,6 +376,7 @@ internal fun MainActivity.ReaderHost() {
                     ready,
                     line,
                     names,
+                    preparationProgress,
                 ),
         )
     val away =
@@ -575,6 +585,7 @@ internal fun MainActivity.ReaderHost() {
                     import = StateReader.import(documentImport),
                     opening = importing,
                     finished = finished,
+                    progress = preparationProgress,
                 ),
                 HomeActions(
                     onContinue = { nav.open(Screen.Reading) },
@@ -599,6 +610,7 @@ internal fun MainActivity.ReaderHost() {
                         onBack = { nav.back() },
                         onContents = { nav.open(Screen.Contents) },
                         onPeople = { nav.open(Screen.People) },
+                        onBook = { nav.open(Screen.Book) },
                         onPickLine = { pickedLineId = it },
                         onPendingText = { chapterId ->
                             notice =
@@ -741,70 +753,6 @@ internal fun MainActivity.ReaderHost() {
                                 ModelPacks(this).localCastSelected(),
                             )
                         },
-                    story =
-                        currentBook?.let { open ->
-                            val readingView =
-                                snapshot.optJSONObject("reading") ?: open.optJSONObject("reading")
-                            StorySettings(
-                                title = storyTitle(open.optString("name"), open.optString("title")),
-                                french = open.optString("language") == "fr",
-                                legacyWarning =
-                                    VoiceRouting.legacyFrenchWarning(
-                                        open.optString("language"),
-                                        snapshot.optJSONObject("profile")?.optString("profile_id")
-                                            .orEmpty(),
-                                    ),
-                                preparationState = status.optString("state"),
-                                preparationMessage = status.optString("message"),
-                                chapters =
-                                    chapters.map {
-                                        ChapterToggle(it.name.id, it.name.title, it.selected)
-                                    },
-                                chaptersPaged = windowed,
-                                chaptersHasMore =
-                                    snapshot.optJSONObject("window_chapters_next_cursor") != null,
-                                corrections =
-                                    ReaderLibrary.objects(snapshot.optJSONArray("corrections"))
-                                        .asReversed()
-                                        .map { record ->
-                                            val correction = record.getJSONObject("correction")
-                                            val active = record.optBoolean("active", true)
-                                            CorrectionRow(
-                                                id = correction.getString("correction_id"),
-                                                kind = correction.getString("kind"),
-                                                placement =
-                                                    if (!active) null
-                                                    else
-                                                        record
-                                                            .optJSONObject("placement")
-                                                            ?.optString("status", "unplaced")
-                                                            ?: "unplaced",
-                                                quote =
-                                                    correction
-                                                        .getJSONObject("anchor")
-                                                        .getString("quote"),
-                                                newText =
-                                                    correction.getString("value").takeIf {
-                                                        correction.getString("kind") == "text"
-                                                    },
-                                                active = active,
-                                            )
-                                        },
-                                correctionsPaged = windowed,
-                                correctionsHasMore =
-                                    snapshot.optJSONObject("window_corrections_next_cursor") != null,
-                                setAside =
-                                    ReaderLibrary.objects(readingView?.optJSONArray("blocks"))
-                                        .filter {
-                                            it.optString("role") !in
-                                                setOf("narration", "dialogue", "heading")
-                                        }
-                                        .map { SetAside(it.optString("role"), it.getString("text")) },
-                                longBook = windowed,
-                                hasNextPart = nextPart != null,
-                                allPeopleShown = showAllCharacters,
-                            )
-                        },
                 ),
                 SettingsActions(
                     onBack = { nav.back() },
@@ -817,40 +765,113 @@ internal fun MainActivity.ReaderHost() {
                         openLibraryBook(saved.id)
                     },
                     onArchive = { archiveCandidate = it },
-                    onPrepare = { prepare() },
-                    onChapter = { chapter, included ->
-                        setChapterIncluded(chapter.id, included, snapshot)
-                    },
-                    onFirstChapters = { chapterCursor = null },
-                    onMoreChapters = {
-                        chapterCursor = snapshot.optJSONObject("window_chapters_next_cursor")
-                    },
-                    onUndoCorrection = { row ->
-                        undoCorrection(row.id) { say(correctionWasUndone) }
-                    },
-                    onFirstCorrections = { auxiliaryCursor = null },
-                    onMoreCorrections = {
-                        auxiliaryCursor = snapshot.optJSONObject("window_corrections_next_cursor")
-                    },
-                    onRevealPeople = { revealCharacters = true },
-                    onPartNarration = {
-                        textChosen = false
-                        windowCursor = null
-                        nav.open(Screen.Reading)
-                    },
-                    onPartText = {
-                        textChosen = true
-                        textFailed = false
-                        windowCursor = null
-                        nav.open(Screen.Reading)
-                    },
-                    onPartNext = {
-                        nextPart?.let { windowCursor = it }
-                        nav.open(Screen.Reading)
-                    },
                 ),
                 noticeBar,
             )
+        Screen.Book ->
+            currentBook?.let { open ->
+                val readingView =
+                    snapshot.optJSONObject("reading") ?: open.optJSONObject("reading")
+                StorySettings(
+                    title = storyTitle(open.optString("name"), open.optString("title")),
+                    french = open.optString("language") == "fr",
+                    legacyWarning =
+                        VoiceRouting.legacyFrenchWarning(
+                            open.optString("language"),
+                            snapshot.optJSONObject("profile")?.optString("profile_id")
+                                .orEmpty(),
+                        ),
+                    preparationState = status.optString("state"),
+                    preparationMessage = status.optString("message"),
+                    progress = preparationProgress,
+                    chapters =
+                        chapters.map {
+                            ChapterToggle(it.name.id, it.name.title, it.selected)
+                        },
+                    chaptersPaged = windowed,
+                    chaptersHasMore =
+                        snapshot.optJSONObject("window_chapters_next_cursor") != null,
+                    corrections =
+                        ReaderLibrary.objects(snapshot.optJSONArray("corrections"))
+                            .asReversed()
+                            .map { record ->
+                                val correction = record.getJSONObject("correction")
+                                val active = record.optBoolean("active", true)
+                                CorrectionRow(
+                                    id = correction.getString("correction_id"),
+                                    kind = correction.getString("kind"),
+                                    placement =
+                                        if (!active) null
+                                        else
+                                            record
+                                                .optJSONObject("placement")
+                                                ?.optString("status", "unplaced")
+                                                ?: "unplaced",
+                                    quote =
+                                        correction
+                                            .getJSONObject("anchor")
+                                            .getString("quote"),
+                                    newText =
+                                        correction.getString("value").takeIf {
+                                            correction.getString("kind") == "text"
+                                        },
+                                    active = active,
+                                )
+                            },
+                    correctionsPaged = windowed,
+                    correctionsHasMore =
+                        snapshot.optJSONObject("window_corrections_next_cursor") != null,
+                    setAside =
+                        ReaderLibrary.objects(readingView?.optJSONArray("blocks"))
+                            .filter {
+                                it.optString("role") !in
+                                    setOf("narration", "dialogue", "heading")
+                            }
+                            .map { SetAside(it.optString("role"), it.getString("text")) },
+                    longBook = windowed,
+                    hasNextPart = nextPart != null,
+                    allPeopleShown = showAllCharacters,
+                ).let { story ->
+                    BookScreen(
+                        story,
+                        BookActions(
+                            onBack = { nav.back() },
+                            onPrepare = { prepare() },
+                            onChapter = { chapter, included ->
+                                setChapterIncluded(chapter.id, included, snapshot)
+                            },
+                            onFirstChapters = { chapterCursor = null },
+                            onMoreChapters = {
+                                chapterCursor = snapshot.optJSONObject("window_chapters_next_cursor")
+                            },
+                            onUndoCorrection = { row ->
+                                undoCorrection(row.id) { say(correctionWasUndone) }
+                            },
+                            onFirstCorrections = { auxiliaryCursor = null },
+                            onMoreCorrections = {
+                                auxiliaryCursor = snapshot.optJSONObject("window_corrections_next_cursor")
+                            },
+                            onRevealPeople = { revealCharacters = true },
+                            onPartNarration = {
+                                textChosen = false
+                                windowCursor = null
+                                nav.open(Screen.Reading)
+                            },
+                            onPartText = {
+                                textChosen = true
+                                textFailed = false
+                                windowCursor = null
+                                nav.open(Screen.Reading)
+                            },
+                            onPartNext = {
+                                nextPart?.let { windowCursor = it }
+                                nav.open(Screen.Reading)
+                            },
+                        ),
+                        noticeBar,
+                    )
+                }
+            }
     }
 
     // "Who is speaking?", over the reading page.

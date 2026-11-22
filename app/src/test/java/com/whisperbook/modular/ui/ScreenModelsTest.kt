@@ -302,10 +302,74 @@ class ScreenModelsTest {
         assertEquals("big", arriving.title)
         assertEquals("Extracting text from your book", arriving.happening)
         assertEquals(ArrivalState.Working, arriving.state)
-        assertEquals(12L, arriving.pagesDone)
-        assertEquals(340L, arriving.pagesTotal)
+        assertEquals(CountUnit.Page, arriving.progress!!.unit)
+        assertEquals(12L, arriving.progress!!.current)
+        assertEquals(340L, arriving.progress!!.total)
         assertEquals(12f / 340f, arriving.fraction!!, 0.0001f)
         assertFalse(arriving.canRetry)
+    }
+
+    @Test
+    fun anArrivingStoryCountsChaptersWhileItsPeopleAreFound() {
+        val fact =
+            importFact("preparing", phase = "cast.mentions")
+                .copy(message = "Finding chapters and character proposals", count = chapters(2, 36))
+        val progress = Home.arriving(fact)!!.progress!!
+        assertEquals(CountUnit.Chapter, progress.unit)
+        // Two chapters are done: the third is the one being read now.
+        assertEquals(3L, progress.current)
+        assertEquals(36L, progress.total)
+        assertEquals(2f / 36f, progress.fraction, 0.0001f)
+    }
+
+    // How far a long step has come
+
+    private fun chapters(done: Long, total: Long, startedAt: Long = 0, startedDone: Long = 0, now: Long = 0) =
+        ProgressFact(CountUnit.Chapter, done, total, startedAt, startedDone, now)
+
+    @Test
+    fun aCountNeedsAUnitAndATotal() {
+        assertNull(Progress.of(ProgressFact(null, 3, 36, 0, 0, 0)))
+        assertNull(Progress.of(chapters(0, 0)))
+    }
+
+    @Test
+    fun pagesCountWhatIsDoneAndChaptersTheOneBeingWorkedOn() {
+        assertEquals(120L, Progress.of(ProgressFact(CountUnit.Page, 120, 2390, 0, 0, 0))!!.current)
+        assertEquals(3L, Progress.of(chapters(2, 36))!!.current)
+        // The last chapter is never counted past the total.
+        assertEquals(36L, Progress.of(chapters(36, 36))!!.current)
+    }
+
+    @Test
+    fun timeLeftIsOnlyGivenOnceSomethingHasBeenDoneForAWhile() {
+        val minute = 60_000L
+        assertNull(Progress.of(chapters(0, 20, startedAt = 0, now = 10 * minute))!!.minutesLeft)
+        assertNull(Progress.of(chapters(1, 20, startedAt = 0, now = 10_000))!!.minutesLeft)
+        // Five chapters in ten minutes: fifteen more take thirty.
+        assertEquals(30, Progress.of(chapters(5, 20, startedAt = 0, now = 10 * minute))!!.minutesLeft)
+    }
+
+    @Test
+    fun timeLeftIsMeasuredFromWhereThisCountBegan() {
+        val minute = 60_000L
+        // Preparation picked up at chapter ten: four chapters in eight minutes, six more to go.
+        val resumed = chapters(13, 19, startedAt = 0, startedDone = 9, now = 8 * minute)
+        assertEquals(12, Progress.of(resumed)!!.minutesLeft)
+    }
+
+    @Test
+    fun aFinishedCountHasNoTimeLeft() {
+        assertNull(Progress.of(chapters(20, 20, startedAt = 0, now = 600_000))!!.minutesLeft)
+    }
+
+    @Test
+    fun aLongChapterFillsItsShareOfTheLineAsItIsPlanned() {
+        // The first of two chosen chapters, three quarters planned: the line stands at three eighths.
+        val progress = Progress.of(chapters(0, 2).copy(within = 0.75))!!
+        assertEquals(1L, progress.current)
+        assertEquals(0.375f, progress.fraction, 0.0001f)
+        assertEquals(1f, Progress.of(chapters(2, 2).copy(within = 0.5))!!.fraction, 0.0001f)
     }
 
     @Test
@@ -483,6 +547,13 @@ class ScreenModelsTest {
     fun peopleAndSettingsHaveTheirOwnWayBack() {
         assertEquals(listOf(Screen.Home, Screen.Reading, Screen.People), Navigation.stackFor(Screen.People))
         assertEquals(listOf(Screen.Home, Screen.Settings), Navigation.stackFor(Screen.Settings))
+    }
+
+    @Test
+    fun theStorysOwnSettingsLiveInsideTheStoryNotOffTheShelf() {
+        assertEquals(listOf(Screen.Home, Screen.Reading, Screen.Book), Navigation.stackFor(Screen.Book))
+        assertEquals(Screen.Reading, Navigation.back(Navigation.stackFor(Screen.Book)).last())
+        assertEquals(listOf(Screen.Home), Navigation.without(Navigation.stackFor(Screen.Book), story = false))
     }
 
     @Test

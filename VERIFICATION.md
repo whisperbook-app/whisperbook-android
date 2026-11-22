@@ -1,5 +1,37 @@
 # Verification — 2026-11-23
 
+## 1.5.24 / code 48 — a story's own page, and long steps say how far they are, ported from 1.2.7, 2026-11-23
+
+**Branch:** `port/book-settings-progress`, from `develop` at 1.5.23. It ports `7a44245` (1.2.7 / code 18 on `handoff/book-settings-progress`, written on 1.2.5 and never merged). That commit's own entry is not carried here: it records a 1.2.5-based build, and its number collides with 1.3.0 / code 18. It stays on its branch.
+
+**Came over:**
+- **This story** (`ui/BookScreen.kt`): the open book's narration, chapters read aloud, changes, cleanup review, people and long-book parts, reached from the reading page beside Contents and People. Settings keeps the models, the companion and the library. The section moved unchanged; develop had not touched it.
+- **The reader's count:** "Chapter 4 of 8 · about forty-five minutes left" over a thin line on the arriving story, the open story on the shelf, the player and This story (`ui/Progress.kt`, `CountLine`). The time left appears once one unit has finished and twenty seconds have passed, measured from where the count began.
+- **Opening another story while one is getting ready** says so on the next page; the stopped story's preparation starts again by itself when it is opened again (`MainActivity.openLibraryBook`, `paused-preparation.json`). Opening the story already open, from the library list, only shows it again.
+
+**Adapted to develop:**
+- **The import** already wrote "chapter i of N" and pages (1.5.0). It now also writes when the count began (`count_started_at`, `count_started_done`) in `NativeComposition.reportDocumentImport`. Its `count_done` keeps develop's meaning, the chapter being worked on, from one; `StateReader` reads it so.
+- **Preparation** counts as develop's notice does: the chapter among the chosen chapters of a long book, else the whole book, with the share of a long chapter already planned. 1.2.7 counted every chapter of the book, which would give "chapter 57 of 201" and hours left for a one-hour listening session.
+  - `PreparationService.status` and `ChapterPipeline.report` write it in new fields (`count_index`, `count_total`, `count_within`, `count_started_*`), from the notice's own place.
+  - A step that names no chapter keeps the last one (`PreparationCount`). The chapter step of the import passes the place `ImportService` already computed for its notice.
+  - `chapter_index` and `chapter_count` keep develop's meaning, the chapter in the whole book, which Contents reads. 1.2.7's change to carry them over was not taken.
+
+**Dropped, and why:**
+- **1.2.7's notices** (`WorkNotification`, its step and bar in both workers): 1.5.0 already does this, paced to one update a second and opening the book on a tap. Develop's are kept as they are.
+- **"1 passage ready":** develop already says it (`WorkProgress.passagesReady`).
+- **1.2.7's `ChapterPipeline.chapterPlace`:** it counted the whole book. `ChapterPipeline.attemptNext` names no place, so it adds no Conductor read at a chapter boundary.
+
+**Unchanged:** native calls, the Conductor, Cast and Voice payloads, retries, heat pacing, the warm-ups and the workers' timing. The workers' only new work is one read of the small `preparation.json` before each status they write.
+
+**Checked here** (development machine, Gradle offline, `scripts/build-android.sh --offline`):
+- `testDebugUnitTest`: **243 tests, 0 failures** (231 for 1.5.23). The 12 new ones are 1.2.7's 7 in `ScreenModelsTest` (count, time left, the new screen's place), 1 for a long chapter's share of the line, and 4 in `PreparationCountTest`. The 5 written here were not seen failing first.
+- `lintDebug`: 0 errors, 8 warnings, as before. `assembleDebug` and `assembleDebugAndroidTest` build.
+- `scripts/format-kotlin.sh --dry-run` (ktfmt has no other check mode): 96 of 130 files would change, develop's own included. The new files are clean.
+
+**Not checked:** the phone, an emulator, the screens themselves and the instrumentation tests.
+- On the phone: the reading page's three links at a narrow width; This story; the player and the shelf while a long book gets ready; the arriving story during a long import.
+- Also there: leaving a story that is getting ready for another, then coming back to it.
+
 ## 1.5.23 / code 47 — Voice 1.2.0, Voice's main line, 2026-11-23
 
 **Branch:** `develop`. A candidate beside 1.5.22: the merge queue's P3 decides between them on the phone (`whisperbook-speaker-model`, `docs/merge-queue.md`).

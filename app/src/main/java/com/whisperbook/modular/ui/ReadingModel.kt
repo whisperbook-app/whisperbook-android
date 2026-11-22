@@ -68,6 +68,8 @@ internal data class PlayerModel(
     val pace: Float,
     /** The line the speaker sheet opens for when the listener taps the speaker's name. */
     val lineId: String?,
+    /** While narration is being prepared: which chapter, of how many. */
+    val progress: Progress? = null,
 )
 
 internal enum class PlayerButton { Pause, Play, Prepare }
@@ -237,6 +239,7 @@ internal object Reading {
         /** The line the player holds, else the place saved in the book, when it is on the page. */
         line: Line?,
         names: Map<String, String>,
+        progress: Progress? = null,
     ): PlayerModel {
         val who = line?.let { Speaker.of(it.speakerId, names) }
         return PlayerModel(
@@ -263,6 +266,7 @@ internal object Reading {
             ready = ready,
             pace = facts.pace,
             lineId = line?.id.takeUnless { facts.finished && !facts.playing },
+            progress = progress.takeIf { facts.preparing },
         )
     }
 
@@ -281,12 +285,13 @@ internal object Reading {
         facts: PlaybackFacts,
         ready: ReadyAudio,
         lineId: String?,
+        progress: Progress? = null,
     ): ReadingModel {
         val line = line(lines, lineId)
         return ReadingModel(
             items = items(lines, chapters),
             spokenLineId = line?.id,
-            player = player(facts, ready, line, names),
+            player = player(facts, ready, line, names, progress),
         )
     }
 }

@@ -130,4 +130,45 @@ internal object Wording {
             ChapterState.Ready -> stringResource(R.string.state_ready)
             ChapterState.LeftOut -> stringResource(R.string.state_left_out)
         }
+
+    /** "Page 120 of 2390", "Chapter 3 of 36". */
+    @Composable
+    fun count(progress: Progress): String =
+        stringResource(
+            when (progress.unit) {
+                CountUnit.Page -> R.string.arriving_pages
+                CountUnit.Chapter -> R.string.count_chapters
+            },
+            progress.current,
+            progress.total,
+        )
+
+    /** "about forty minutes left", "about two hours left"; null when it cannot be said yet. */
+    @Composable
+    fun timeLeft(minutes: Int?): String? =
+        when {
+            minutes == null -> null
+            minutes < 1 -> stringResource(R.string.time_left_under)
+            minutes < 90 -> pluralStringResource(R.plurals.time_left_minutes, minutes, Numbers.words(minutes))
+            else -> {
+                val hours = Math.round(minutes / 60.0).toInt()
+                pluralStringResource(R.plurals.time_left_hours, hours, Numbers.words(hours))
+            }
+        }
+
+    /** "Getting ready · chapter 4 of 8 · about forty-five minutes left": narration, on the shelf. */
+    @Composable
+    fun gettingReady(progress: Progress): String {
+        val what = stringResource(R.string.ready_player_preparing_count, progress.current, progress.total)
+        return timeLeft(progress.minutesLeft)?.let { stringResource(R.string.count_and_time, what, it) }
+            ?: what
+    }
+
+    /** The count, and the time left beside it when known: "Chapter 3 of 36 · about forty minutes left". */
+    @Composable
+    fun countLine(progress: Progress): String {
+        val count = count(progress)
+        return timeLeft(progress.minutesLeft)?.let { stringResource(R.string.count_and_time, count, it) }
+            ?: count
+    }
 }

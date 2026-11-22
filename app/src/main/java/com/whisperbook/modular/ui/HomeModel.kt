@@ -23,6 +23,8 @@ internal data class CurrentStory(
     val ready: ReadyAudio,
     /** The story was heard to its end: the listener has no place in it, and may hear it again. */
     val finished: Boolean = false,
+    /** While its narration is being prepared: which chapter, of how many. */
+    val progress: Progress? = null,
 )
 
 internal data class ShelfStory(
@@ -68,16 +70,12 @@ internal data class ArrivingStory(
     /** What is happening, as the import reports it. */
     val happening: String,
     val state: ArrivalState,
-    /** Pages done and in all, when the import is counting pages. */
-    val pagesDone: Long?,
-    val pagesTotal: Long?,
+    /** How far the current step has come, when it can be counted (pages, then chapters). */
+    val progress: Progress?,
     val canRetry: Boolean,
 ) {
     val fraction: Float?
-        get() =
-            if (pagesDone != null && pagesTotal != null && pagesTotal > 0)
-                pagesDone.toFloat() / pagesTotal
-            else null
+        get() = progress?.fraction
 }
 
 internal enum class ArrivalState { Working, Stopped, Failed }
@@ -93,6 +91,8 @@ internal data class ImportFact(
     val done: Long,
     val total: Long,
     val retryAvailable: Boolean,
+    /** The step's own count, when the import writes one. */
+    val count: ProgressFact? = null,
 )
 
 internal object Home {
@@ -105,6 +105,14 @@ internal object Home {
                 fact.phase == "document.extract" &&
                 fact.mediaType == "application/pdf" &&
                 fact.total > 0
+        val progress =
+            when {
+                !working -> null
+                fact.count != null -> Progress.of(fact.count)
+                countsPages ->
+                    Progress.of(ProgressFact(CountUnit.Page, fact.done, fact.total, 0, 0, 0))
+                else -> null
+            }
         return ArrivingStory(
             attemptId = fact.attemptId,
             title = displayTitle(fact.name),
@@ -115,8 +123,7 @@ internal object Home {
                     fact.state == "cancelled" -> ArrivalState.Stopped
                     else -> ArrivalState.Failed
                 },
-            pagesDone = if (countsPages) fact.done.coerceIn(0, fact.total) else null,
-            pagesTotal = if (countsPages) fact.total else null,
+            progress = progress,
             canRetry = !working && fact.retryAvailable,
         )
     }
@@ -133,6 +140,7 @@ internal object Home {
         import: ImportFact?,
         opening: Boolean,
         finished: Boolean = false,
+        progress: Progress? = null,
     ): HomeModel =
         HomeModel(
             greeting = greetingFor(hour),
@@ -147,6 +155,7 @@ internal object Home {
                         chapter = chapter.takeUnless { finished },
                         ready = ready,
                         finished = finished,
+                        progress = progress.takeUnless { finished },
                     ),
             shelf =
                 shelf

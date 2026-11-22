@@ -162,8 +162,9 @@ class PreparationService : Service() {
         operation: String? = null, chapterIndex: Int? = null, chapterCount: Int? = null, grantsCount: Int? = null) {
         if (preparingBookId != null && composition.currentBookId() != preparingBookId)
             return
+        val file = File(composition.home, "preparation.json")
         NativeComposition.atomic(
-            File(composition.home, "preparation.json"),
+            file,
             JSONObject()
                 .put("state", state)
                 .put("book_id", preparingBookId)
@@ -176,6 +177,16 @@ class PreparationService : Service() {
                 .put("chapter_index", chapterIndex)
                 .put("chapter_count", chapterCount)
                 .put("grants_count", grantsCount)
+                // The reader's count is the notice's: the chapter among the chosen ones.
+                .apply {
+                    if (state == "preparing")
+                        ChapterPipeline.putCount(
+                            this,
+                            ChapterPipeline.previousCount(file, preparingBookId),
+                            noticePlace,
+                            noticeWithin,
+                        )
+                }
                 .put("updated_at", System.currentTimeMillis())
                 .toString()
                 .toByteArray(),

@@ -45,6 +45,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
@@ -470,12 +472,38 @@ internal fun NoticeBar(notice: Notice, onDismiss: () -> Unit, modifier: Modifier
     }
 }
 
+/**
+ * How far a long step has come: its count and time left in words ([text]), then the thin line.
+ * [quiet] sets the words in the soft ink of the lines around them.
+ */
+@Composable
+internal fun CountLine(
+    progress: Progress,
+    modifier: Modifier = Modifier,
+    text: String = Wording.countLine(progress),
+    quiet: Boolean = false,
+) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(Measure.GapText)) {
+        Text(
+            text,
+            style = if (quiet) Type.Note else Type.Secondary,
+            color = if (quiet) wb.soft else wb.ink,
+        )
+        ProgressLine(progress.fraction)
+    }
+}
+
 /** A thin line showing how far something has come; the amount is also said in words nearby. */
 @Composable
 internal fun ProgressLine(fraction: Float, modifier: Modifier = Modifier) {
     val track = wb.hair
     val fill = wb.ink
-    Canvas(modifier.fillMaxWidth().height(Measure.ProgressLine)) {
+    Canvas(
+        modifier
+            .fillMaxWidth()
+            .height(Measure.ProgressLine)
+            .semantics { progressBarRangeInfo = ProgressBarRangeInfo(fraction.coerceIn(0f, 1f), 0f..1f) }
+    ) {
         val radius = CornerRadius(size.height / 2)
         drawRoundRect(track, size = size, cornerRadius = radius)
         drawRoundRect(
