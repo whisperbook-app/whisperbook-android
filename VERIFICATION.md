@@ -1,4 +1,27 @@
-# Verification — 2026-11-22
+# Verification — 2026-11-23
+
+## 1.5.22 / code 46 — Voice 1.1.2: a reading book's blocks are read from its bytes, 2026-11-23
+
+**Branch:** `develop`, not `main`. `main` is 1.5.20 (`whisperbook-speaker-model`, `docs/merge-queue.md`, P1).
+
+**Owner:** "Keep 1.1.2", as reported by the voice-timing session (not seen by the merge-queue session), and "merge after every pass" for the merge queue's P2.
+
+**1.5.21 on the phone,** recorded here as promised (2026-11-23, screen off, charging; `whisperbook-speaker-model` `docs/phase-4.md`):
+- Both chapter-start tests pass. Cast's reconciliation after the import takes 3.2 s instead of 15.6 s.
+- From the import's start to the first recording: 49.9 s for a chapter with new characters (53.7 s with 1.5.20), and 36.6 s for one without (28.5 s). The worker waits for both warm-ups, about 20 s each at background priority, while the import takes 15–16 s.
+
+**Changed:**
+- **The Voice library is 1.1.2,** `1db4f74` on `fix/one-block-read-1.1.2` (whisperbook-voice, pushed). It is built with the app's toolchain and `scripts/build-native.sh`'s settings, offline: sha256 `b794413044fe3a84…`.
+  - It replaces `2098948` (1.1.1, `baba17a868c293b1…`). The same build of `2098948` gives that library's bytes again, so the toolchain reproduces it.
+  - It has the same three exports, the same NEEDED libraries and the same 16 KiB LOAD alignment.
+  - Profiles pinned 1.1.0 or 1.1.1 run as 1.1.2, so books the app made keep working with no pin change (Voice's release notes).
+- No app code changes.
+
+**Checked on the host by Voice (its release notes, not rerun here):** render requests and audio byte-identical to `91c9036` for books of 1, 7 and 3,000 blocks. The first settled `voice.prepare` uses 2.11 MB instead of 10.05 MB above the start on a 2.9 MB closure.
+
+**Checked here:** the app's unit tests pass; the debug and test APKs build, and the APK's Voice library is `b794413044fe3a84…`.
+
+**Not checked:** the phone. That is the merge queue's P2.
 
 ## 1.5.21 / code 45 — Cast 1.5.4: Cast is warmed for the chapter's reconciliation while the import runs, 2026-11-22
 
