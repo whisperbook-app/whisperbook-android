@@ -1087,6 +1087,29 @@ class PreparationService : Service() {
             return entries.length() to state.getJSONObject("window_head").getJSONObject("counts").getInt("utterances")
         }
 
+        /** Waits, in this process, until the import worker has saved [chapterId]'s plan. */
+        suspend fun awaitChapter(attempt: String, chapterId: String) {
+            var goneSince: Long? = null
+            while (true) {
+                currentCoroutineContext().ensureActive()
+                check(composition.currentBookId() == id) { "A different book is now open." }
+                keepAwake.renew()
+                val planned = composition.current()?.takeIf { it.optString("id") == id }
+                    ?.let { saved -> ReaderLibrary.objects(saved.getJSONArray("chapter_plans")).any { it.getString("chapter_id") == chapterId } }
+                    ?: false
+                val reported = runCatching { JSONObject(File(composition.home, "imports/$attempt/status.json").readText()) }.getOrNull()
+                val running = ChapterPipeline.running(this@PreparationService, "import")
+                val now = android.os.SystemClock.elapsedRealtime()
+                goneSince = if (running) null else goneSince ?: now
+                when (val next = ChapterHandover.next(planned, reported?.optString("state"), reported?.optString("message"),
+                    File(composition.home, "imports/$attempt/terminal").exists(), running, goneSince?.let { now - it } ?: 0)) {
+                    ChapterHandover.Continue -> return
+                    is ChapterHandover.Fail -> error(next.message)
+                    ChapterHandover.Wait -> delay(1_000)
+                }
+            }
+        }
+
         /** One passage's Voice work: its render request, its take and the take's checks, then its timing. */
         suspend fun voiceWork(work: JSONObject, scriptRef: JSONObject, utterance: JSONObject, itemSettings: JSONObject): Voiced {
             val renderRef = if (work.getString("operation_id") == "voice.synthesize") work.getJSONObject("payload").getJSONObject("render_request")
@@ -1200,6 +1223,19 @@ class PreparationService : Service() {
                             val chapterId = nextChapter.getString("chapter_id")
                             val chapter = ReaderLibrary.objects(fresh.getJSONArray("chapter_plans")).firstOrNull { it.getString("chapter_id") == chapterId }
                             if (chapter == null) {
+                                // The import worker attributes the chapter while this worker waits in its process, its
+                                // voices and caches kept; then it starts this run again here, from the saved book.
+                                val attempt = ChapterPipeline.attemptNext(composition, id, preparationStays = true)
+                                if (attempt != null) {
+                                    placeOf(fresh, chapterId)?.let { noticePlace = it }
+                                    status("preparing", "Understanding who speaks in the next chosen chapter", operation = "host.chapter_import")
+                                    awaitChapter(attempt, chapterId)
+                                    android.util.Log.i("WhisperbookPreparation", "Chapter $chapterId attributed; preparation goes on in this process")
+                                    restartBookId = id
+                                    nextVoice = requestedVoice
+                                    restartRequested = true
+                                    return@lanes
+                                }
                                 handedOff = ChapterPipeline.startNext(composition, id)
                                 check(handedOff) { "This chapter’s character analysis is not available. Retry preparation." }
                                 restartRequested = false

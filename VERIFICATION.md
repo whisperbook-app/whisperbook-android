@@ -1,5 +1,44 @@
 # Verification — 2026-11-22
 
+## 1.5.18 / code 42 — the preparation worker waits in its process while the next chapter is attributed, 2026-11-22
+
+**Owner:** "Yes, start it", for step 5's second part in `whisperbook-speaker-model` (`docs/phase-4.md`), while the phone charged.
+
+**Why (read):**
+- At a chapter that had no attribution, the windowed preparation worker started the import worker and exited.
+- The import waited for it to be gone (up to 15 s), attributed the chapter, and started a new preparation worker.
+- That new worker loaded its voices again, with every per-process cache empty: Voice's verified record, the Conductor's kept states, Cast's readings.
+
+**Changed:**
+- **`ChapterPipeline.attemptNext(..., preparationStays = true)`** starts the import with `preparation_stays` and returns the attempt. If an import is already running, it gives nothing, and the worker hands over as before. `startNext` is unchanged for its other callers.
+- **The import worker,** for such a request, neither waits for preparation to exit nor starts it again afterwards.
+- **The windowed preparation worker** waits in its process instead of exiting.
+  - It shows "Understanding who speaks in the next chosen chapter" and keeps its wake lock renewed.
+  - It goes on once the chapter's plan is saved: it starts its run again in the same process, from the saved book, as a restart always did.
+  - **`ChapterHandover`** decides each second:
+    - go on once the chapter is planned;
+    - stop with the import's message if the import reports an error or a cancellation;
+    - stop if the attempt ended without a plan, or if the import worker has been gone for 10 s without one;
+    - otherwise wait.
+- **The whole-book path's handovers are unchanged.**
+
+**Checked:**
+- **`ChapterHandoverTest`,** 5 new unit tests: wait, go on when planned, fail with the import's message, fail when ended, and fail when the worker has been gone for 10 s.
+- **`ChapterHandoverAcceptanceTest`,** a new opt-in device test on the measured long book:
+  - It prioritises the first chapter without a plan and starts preparation.
+  - The import worker must run while the same preparation process stays.
+  - The chapter must then be planned and covered by that process.
+- **Results of that test on `emulator-5554`,** from the snapshot `pre-step3`:
+  - **With 1.5.18:** it passes. Preparation (pid 8230) stayed while the import attributed chapter 5 in 4 s, then went on in the same process 0.2 s after the import exited.
+  - **With the new path turned off:** it fails. The preparation process died when the import started.
+- **Totals:** `testDebugUnitTest` 229 tests, 0 failures. `lintDebug` 0 errors, 8 warnings, as before.
+- **The other device tests** pass on the emulator: `CharacterBatchAcceptanceTest`, `ScriptWindowAcceptanceTest`, `HeatPaceAcceptanceTest`, `PassageWorkAcceptanceTest`, `KeepAwakeAcceptanceTest` and `WindowPlanningInputsAcceptanceTest`, 24 tests.
+
+**Not measured:**
+- **The time saved at a chapter start.** It needs the phone, where the import uses the NPU ranker.
+- **Memory with both workers alive.** On the phone, preparation's resident memory was 0.8–1.2 GB between its peaks, and at least 4.9 GB remained available.
+- A release build.
+
 ## 1.5.17 / code 41 — a chapter's new characters are accepted from one reconciliation, 2026-11-22
 
 **Owner:** "Yes, start it", for step 5's first part in `whisperbook-speaker-model` (`docs/phase-4.md`), while the phone charged.

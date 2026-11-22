@@ -277,7 +277,9 @@ class ImportService : Service() {
                 host.markImportStarted(id)
                 report("preparing", "Preparing source text and character proposals")
                 val request = JSONObject(File(directory, "request.json").readText())
-                ChapterPipeline.awaitExit(this@ImportService, "preparation")
+                // A preparation worker that stays waits for this chapter in its own process.
+                val preparationStays = request.optBoolean("preparation_stays")
+                if (!preparationStays) ChapterPipeline.awaitExit(this@ImportService, "preparation")
                 if (request.optString("mode") == "chapter") {
                     val bookId = request.getString("book_id")
                     notice.bookId = bookId
@@ -295,7 +297,7 @@ class ImportService : Service() {
                         "import",
                     )
                     host.preparePendingChapter(bookId, id)
-                    ChapterPipeline.startVoiceAfterImport(host, bookId, id)
+                    if (!preparationStays) ChapterPipeline.startVoiceAfterImport(host, bookId, id)
                     return@launch
                 }
                 val remote =

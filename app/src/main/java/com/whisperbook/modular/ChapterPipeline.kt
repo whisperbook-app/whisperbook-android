@@ -70,10 +70,22 @@ internal object ChapterPipeline {
 
     fun startNext(host: NativeComposition, bookId: String): Boolean {
         val book = host.current()?.takeIf { it.optString("id") == bookId } ?: return false
+        host.pendingChapter(book, host.observeForUi(bookId).getJSONObject("snapshot")) ?: return false
+        if (running(host.context, "import")) return true
+        return attemptNext(host, bookId, preparationStays = false) != null
+    }
+
+    /**
+     * Starts the import worker on the next chosen chapter and returns its attempt, or null when no chapter
+     * waits or an import is already running. With [preparationStays] the preparation worker that asks stays
+     * alive and waits for the chapter's plan: the import neither waits for it to exit nor starts it again.
+     */
+    fun attemptNext(host: NativeComposition, bookId: String, preparationStays: Boolean): String? {
+        val book = host.current()?.takeIf { it.optString("id") == bookId } ?: return null
         val chapter =
             host.pendingChapter(book, host.observeForUi(bookId).getJSONObject("snapshot"))
-                ?: return false
-        if (running(host.context, "import")) return true
+                ?: return null
+        if (running(host.context, "import")) return null
         val id = UUID.randomUUID().toString()
         val directory = File(host.home, "imports/$id").apply { mkdirs() }
         NativeComposition.atomic(
@@ -83,6 +95,7 @@ internal object ChapterPipeline {
                 .put("book_id", bookId)
                 .put("chapter_id", chapter)
                 .put("name", "Chapter preparation")
+                .put("preparation_stays", preparationStays)
                 .toString()
                 .toByteArray(),
         )
@@ -98,7 +111,7 @@ internal object ChapterPipeline {
             host.context,
             Intent(host.context, ImportService::class.java).putExtra("id", id),
         )
-        return true
+        return id
     }
 
     fun startVoiceAfterImport(host: NativeComposition, bookId: String, attemptId: String) {
