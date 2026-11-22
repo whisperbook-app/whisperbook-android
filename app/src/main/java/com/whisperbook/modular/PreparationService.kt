@@ -628,7 +628,8 @@ class PreparationService : Service() {
                 planningStatus("Keeping character choices", "conductor.accept_characters")
                 usedCandidates
                     .filter { !existingSnapshot.getJSONObject("candidate_bindings").has(it) }
-                    .forEach { composition.acceptCharacterProposal(book.getString("id"), it) }
+                    .takeIf { it.isNotEmpty() }
+                    ?.let { composition.acceptCharacterProposals(book.getString("id"), it) }
             }
             planningStatus("Preparing chapter $chapterIndex of ${readingOrder.size}", "conductor.accept_scripts")
             composition.command(
@@ -1229,10 +1230,9 @@ class PreparationService : Service() {
                             for (binding in composition.windowItems(head, "candidate_bindings"))
                                 unbound.remove(binding.getString("candidate_id"))
                             if (unbound.isNotEmpty()) {
-                                unbound.forEach { candidate ->
-                                    currentCoroutineContext().ensureActive()
-                                    composition.acceptCharacterProposal(id, candidate)
-                                }
+                                // One reconciliation for every new character of the chapter, not one each.
+                                currentCoroutineContext().ensureActive()
+                                composition.acceptCharacterProposals(id, unbound.toList())
                                 continue@preparation
                             }
                             val inputs = JSONObject().put("reading_book", book.getJSONObject("reading_ref"))

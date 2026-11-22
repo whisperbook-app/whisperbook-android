@@ -346,28 +346,42 @@ class NativeComposition(val context: Context) {
     }
 
     /** Explicit listener acceptance of one source-evidenced proposal; never merges by name. */
-    fun acceptCharacterProposal(bookId: String, candidateId: String): String {
+    /** How many times this host reconciled a cast to accept characters (tests count them). */
+    @Volatile internal var castReconciles = 0
+
+    fun acceptCharacterProposal(bookId: String, candidateId: String): String =
+        acceptCharacterProposals(bookId, listOf(candidateId)).single()
+
+    /**
+     * Accepts every candidate in [candidateIds] that the book has not bound, from one reconciliation,
+     * and returns each one's logical character, in order. `cast.reconcile` builds its candidates from
+     * the book's mention sets alone; the accepted cast only becomes the proposal's base. So one
+     * reconciliation gives the candidates that one per character gave, and one acceptance binds them
+     * all: the same characters, aliases and voices, from one reading of the whole book's mentions
+     * instead of one per character (4–11 s each on a phone for a long book; whisperbook-speaker-model,
+     * phase 4, step 5).
+     */
+    fun acceptCharacterProposals(bookId: String, candidateIds: List<String>): List<String> {
         val book = savedBook(bookId)
         val originalRef = book.getJSONObject("candidates")
-        val candidate =
+        val wanted = candidateIds.distinct().associateWith { candidateId ->
             WindowPlanningInputs.candidate(objectFile(originalRef).bufferedReader(), candidateId)
                 ?: error("This character proposal is unavailable.")
+        }
         repeat(3) { attempt ->
             val snapshot = observeForUi(bookId, boundedBeforeScript = true).getJSONObject("snapshot")
             fun change(kind: String, payload: JSONObject): JSONObject =
                 if (WindowReader.isWindowView(snapshot)) commandBounded(bookId, kind, payload)
                 else command(bookId, kind, payload)
             val head = windowHeadOrNull(bookId)
-            if (WindowReader.isWindowView(snapshot) && head != null)
-                windowItems(head, "candidate_bindings").firstOrNull { it.getString("candidate_id") == candidateId }
-                    ?.let { return it.getString("logical_character_id") }
-            snapshot
-                .getJSONObject("candidate_bindings")
-                .optString(candidateId)
-                .takeIf { it.isNotEmpty() }
-                ?.let {
-                    return it
-                }
+            val windowBindings =
+                if (WindowReader.isWindowView(snapshot) && head != null) windowItems(head, "candidate_bindings").toList()
+                else emptyList()
+            fun bound(candidateId: String): String? =
+                windowBindings.firstOrNull { it.getString("candidate_id") == candidateId }?.getString("logical_character_id")
+                    ?: snapshot.getJSONObject("candidate_bindings").optString(candidateId).takeIf { it.isNotEmpty() }
+            val unbound = wanted.filterKeys { bound(it) == null }
+            if (unbound.isEmpty()) return candidateIds.map { bound(it)!! }
             val accepted =
                 if (snapshot.optLong("cast_revision") > 0)
                     head?.getJSONObject("cast_snapshot_ref") ?: putJson(snapshot.getJSONObject("cast_snapshot"))
@@ -376,6 +390,7 @@ class NativeComposition(val context: Context) {
                 closure(listOfNotNull(originalRef, accepted))
                     .distinctBy { it.getString("sha256") }
                     .toMutableList()
+            castReconciles++
             val proposal =
                 invoke(
                         "cast",
@@ -388,13 +403,14 @@ class NativeComposition(val context: Context) {
                     )
                     .first { it.getString("schema_id") == "whisperbook.cast_candidates" }
             grants.addAll(closure(proposal))
-            val reconciled =
+            val reconciled = unbound.mapValues { (candidateId, candidate) ->
                 WindowPlanningInputs.firstCandidate(objectFile(proposal).bufferedReader()) {
                     it.getString("candidate_id") == candidateId || canonical(it.getJSONArray("evidence")) == canonical(candidate.getJSONArray("evidence"))
                 }
                     ?: error(
                         "The character proposal changed. Reopen the passage before accepting it."
                     )
+            }
             change(
                 "accept_artifacts",
                 JSONObject()
@@ -402,7 +418,6 @@ class NativeComposition(val context: Context) {
                     .put("input_artifacts", JSONArray(grants)),
             )
             val fresh = observeForUi(bookId, boundedBeforeScript = true).getJSONObject("snapshot")
-            val logicalId = "character-$candidateId"
             try {
                 change(
                     "accept_cast",
@@ -411,13 +426,14 @@ class NativeComposition(val context: Context) {
                         .put("base_revision", fresh.getLong("revision"))
                         .put(
                             "characters",
-                            JSONArray()
-                                .put(
+                            JSONArray(
+                                unbound.map { (candidateId, candidate) ->
                                     JSONObject()
-                                        .put("candidate_id", reconciled.getString("candidate_id"))
-                                        .put("logical_character_id", logicalId)
+                                        .put("candidate_id", reconciled.getValue(candidateId).getString("candidate_id"))
+                                        .put("logical_character_id", "character-$candidateId")
                                         .put("aliases", candidate.getJSONArray("labels"))
-                                ),
+                                }
+                            ),
                         ),
                 )
                 val assignmentRef =
@@ -429,20 +445,18 @@ class NativeComposition(val context: Context) {
                                     .optJSONObject("voice_assignment")
                             }
                         }
-                val suggestedVoice =
-                    assignmentRef?.let { ref ->
-                        ReaderLibrary.objects(artifact(ref).optJSONArray("assignments"))
-                            .firstOrNull { it.optString("candidate_id") == candidateId }
-                            ?.optString("voice_id")
-                    }
-                if (!suggestedVoice.isNullOrEmpty())
-                    change(
-                        "set_voice",
-                        JSONObject()
-                            .put("logical_character_id", logicalId)
-                            .put("voice_id", suggestedVoice),
-                    )
-                return logicalId
+                val assignments = assignmentRef?.let { ReaderLibrary.objects(artifact(it).optJSONArray("assignments")) }.orEmpty()
+                for (candidateId in unbound.keys) {
+                    val suggestedVoice = assignments.firstOrNull { it.optString("candidate_id") == candidateId }?.optString("voice_id")
+                    if (!suggestedVoice.isNullOrEmpty())
+                        change(
+                            "set_voice",
+                            JSONObject()
+                                .put("logical_character_id", "character-$candidateId")
+                                .put("voice_id", suggestedVoice),
+                        )
+                }
+                return candidateIds.map { bound(it) ?: "character-$it" }
             } catch (failure: IllegalStateException) {
                 if (attempt == 2) throw failure
             }

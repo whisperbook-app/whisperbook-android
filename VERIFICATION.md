@@ -1,5 +1,40 @@
 # Verification — 2026-11-22
 
+## 1.5.17 / code 41 — a chapter's new characters are accepted from one reconciliation, 2026-11-22
+
+**Owner:** "Yes, start it", for step 5's first part in `whisperbook-speaker-model` (`docs/phase-4.md`), while the phone charged.
+
+**Why (measured, 1.5.14 on the phone):**
+- At chapter 6's start, preparation accepted the chapter's five new characters one by one.
+- Each acceptance ran `cast.reconcile` over the mention sets of the whole book: 11.5, 4.2, 4.7, about 6 and 6 s, about 30 s in all.
+
+**Read (Cast 1.5.2, `src/lib.rs`):** `cast.reconcile` builds its candidates from the mention sets alone. The accepted cast is only checked, then recorded as the proposal's `base_cast`. One reconciliation therefore gives the same candidates as one per character.
+
+**Changed:**
+- **`NativeComposition.acceptCharacterProposals`** accepts every candidate of a list that the book has not bound, from one reconciliation:
+  - one `accept_artifacts` of that proposal;
+  - one `accept_cast` naming all of them, as a book's first chapter already does;
+  - then each character's suggested voice.
+- **Already-bound candidates** are answered from their bindings. The bindings are read once per attempt instead of paged again for each character.
+- **`acceptCharacterProposal`** is that call for one candidate; the reader's single acceptance is unchanged.
+- **Preparation** (windowed and whole-script) accepts a chapter's unbound characters in one call.
+- **`castReconciles`** counts reconciliations, for tests.
+
+**Checked:**
+- **`CharacterBatchAcceptanceTest`,** a new device test. It imports a short book in which four characters speak, twice, through the real Cast and Conductor:
+  - **One by one:** 4 reconciliations and 4 cast revisions.
+  - **Together:** 1 reconciliation and 1 cast revision.
+  - **The same cast:** each candidate is bound to `character-<candidate>`, with the same aliases and voices. These books have no voice assignment yet, so the voices compare empty.
+  - **Asking again** for bound candidates reconciles nothing.
+  - **A placeholder** that looped over the old one-by-one call failed it: 4 reconciliations instead of 1.
+- **`ScriptWindowAcceptanceTest`** (3 tests, one accepting a proposal) and the earlier device tests pass on `emulator-5554`: 24 tests.
+- **Totals:** `testDebugUnitTest` 224 tests, 0 failures. `lintDebug` 0 errors, 8 warnings, as before.
+
+**Not run here:**
+- The phone, at a chapter start with new characters. The emulator has no ranker pack, so its chapters do not go through the import worker.
+- A release build.
+- 1.5.16's own phone run is still pending. Its APKs are kept in `wb-worktrees/.targets/app-1.5.16-apk/`.
+
 ## 1.5.16 / code 40 — preparation slows down gradually as the phone warms, 2026-11-22
 
 **Owner:** "Yes, build it". This is step 3c's second try in `whisperbook-speaker-model` (`docs/phase-4.md`).
