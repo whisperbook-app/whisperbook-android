@@ -1,5 +1,22 @@
 # Verification — 2026-11-23
 
+## 1.5.23 / code 47 — Voice 1.2.0, Voice's main line, 2026-11-23
+
+**Branch:** `develop`. A candidate beside 1.5.22: the merge queue's P3 decides between them on the phone (`whisperbook-speaker-model`, `docs/merge-queue.md`).
+
+**Changed:**
+- **The Voice library is 1.2.0,** `80e15b2` on `fix/main-verify-memory-1.2.0` (whisperbook-voice, pushed): Voice's `main` plus three commits that read one block of the reading book instead of all of it. Built like 1.5.22's: sha256 `375e518a0e0afd4a…`. Same three exports, NEEDED libraries and 16 KiB alignment.
+- **What differs from the 1.1.x line the app has shipped** (Voice's commits, read, not measured here):
+  - 1.2.0 runs profiles pinned 1.1.0 or 1.1.1 as its own, so the app's books need no pin change.
+  - Its reading policy `enfr-reading-v1` is byte for byte unchanged; v2 is opt-in, and the app does not ask for it.
+  - Its per-take duration screen is tighter: a take is flagged above 7 characters per second plus one second, or below 28, and short lines are no longer exempt. More takes may be flagged, and the host retries them as before.
+  - It verifies only the references an operation reads, never the whole closure.
+- No app code changes.
+
+**Checked here:** the app's unit tests pass; the debug and test APKs build, and the APK's Voice library is `375e518a0e0afd4a…`.
+
+**Not checked:** the phone, and whether the tighter screen changes which takes are kept. That is P3.
+
 ## 1.5.22 / code 46 — Voice 1.1.2: a reading book's blocks are read from its bytes, 2026-11-23
 
 **Branch:** `develop`, not `main`. `main` is 1.5.20 (`whisperbook-speaker-model`, `docs/merge-queue.md`, P1).
