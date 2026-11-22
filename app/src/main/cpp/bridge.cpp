@@ -50,6 +50,22 @@ extern "C" JNIEXPORT jstring JNICALL Java_com_whisperbook_modular_NativeBridge_c
     if(response) release(response); return output;
 }
 
+// A process hint outside the processors' wire protocol: fills a processor's own caches for a coming
+// call and writes nothing (Cast 1.5.4 and later, wb_cast_warm). A library without it answers
+// "unsupported", so the caller goes on as before.
+extern "C" JNIEXPORT jstring JNICALL Java_com_whisperbook_modular_NativeBridge_warm(JNIEnv* env,jobject,jstring module,jstring path,jstring request) {
+    auto name=utf8(env,module); auto p=utf8(env,path); auto r=utf8(env,request);
+    if(name!="cast") return javaString(env,"{\"ok\":false,\"error\":{\"code\":\"unsupported\",\"message\":\"Only Cast can be warmed\"}}");
+    auto h=loadModule(name);
+    if(!h) return javaString(env,"{\"ok\":false,\"error\":{\"code\":\"module_unavailable\",\"message\":\"Native processor is not installed\"}}");
+    using Warm=char*(*)(const char*,const char*); using Free=void(*)(char*);
+    auto warm=reinterpret_cast<Warm>(dlsym(h,("wb_"+name+"_warm").c_str())); auto release=reinterpret_cast<Free>(dlsym(h,("wb_"+name+"_free").c_str()));
+    if(!warm || !release) return javaString(env,"{\"ok\":false,\"error\":{\"code\":\"unsupported\",\"message\":\"This processor library has no warm-up\"}}");
+    char* response=warm(p.c_str(),r.c_str());
+    auto output=javaString(env,response?response:"{\"ok\":false,\"error\":{\"code\":\"internal\",\"message\":\"Processor returned no result\"}}");
+    if(response) release(response); return output;
+}
+
 // Document callbacks run synchronously on this JNI call's thread. No JNI exception or C++
 // exception may cross the C callback boundary into Rust; cancellation unwinds the native call.
 struct DocumentCallbacks {

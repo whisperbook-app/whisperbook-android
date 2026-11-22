@@ -15,6 +15,9 @@ object NativeBridge {
 
     external fun call(module: String, path: String, request: String): String
 
+    /** A processor's warm-up for a coming call (Cast's `wb_cast_warm`); writes nothing. */
+    external fun warm(module: String, path: String, request: String): String
+
     private val conductorRoundTripLock = Any()
     fun <T> conductorRoundTrip(action: () -> T): T = synchronized(conductorRoundTripLock) { action() }
 
@@ -361,6 +364,29 @@ class NativeComposition(val context: Context) {
      * instead of one per character (4–11 s each on a phone for a long book; whisperbook-speaker-model,
      * phase 4, step 5).
      */
+    /** What `cast.reconcile` is sent to accept characters: every mention set of [candidates], and the accepted cast. */
+    private fun reconcilePayload(candidates: JSONObject, accepted: JSONObject?): JSONObject =
+        JSONObject()
+            .put("mention_sets", JSONArray(WindowPlanningInputs.mentionSets(objectFile(candidates).bufferedReader())))
+            .apply { accepted?.let { put("accepted_cast", it) } }
+
+    /**
+     * Fills the Cast library's caches in this process for the reconciliation that accepting
+     * [bookId]'s next characters will run: its mention sets' closures verified and its reading book
+     * decoded (`wb_cast_warm`, Cast 1.5.4). Writes nothing. The first reconciliation in a process
+     * took 15–16 s on a phone for a long book, against 4–5 s once warm (whisperbook-speaker-model,
+     * phase 4, step 5). Returns Cast's answer, `ok` false where the library has no warm-up.
+     */
+    internal fun warmCastReconcile(bookId: String): JSONObject {
+        val candidates = savedBook(bookId).getJSONObject("candidates")
+        val head = windowHeadOrNull(bookId)
+        val accepted = head?.takeIf { it.optLong("cast_revision") > 0 }?.optJSONObject("cast_snapshot_ref")
+        val request = JSONObject().put("operation_id", "cast.reconcile").put("payload", reconcilePayload(candidates, accepted))
+        return NativeTiming.measure(context, "warm", operation = "cast.reconcile") {
+            JSONObject(NativeBridge.warm("cast", store.path, request.toString()))
+        }
+    }
+
     fun acceptCharacterProposals(bookId: String, candidateIds: List<String>): List<String> {
         val book = savedBook(bookId)
         val originalRef = book.getJSONObject("candidates")
@@ -395,9 +421,7 @@ class NativeComposition(val context: Context) {
                 invoke(
                         "cast",
                         "cast.reconcile",
-                        JSONObject()
-                            .put("mention_sets", JSONArray(WindowPlanningInputs.mentionSets(objectFile(originalRef).bufferedReader())))
-                            .apply { accepted?.let { put("accepted_cast", it) } },
+                        reconcilePayload(originalRef, accepted),
                         grants,
                         pinnedProfile = baselineProfile("cast", JSONObject()),
                     )

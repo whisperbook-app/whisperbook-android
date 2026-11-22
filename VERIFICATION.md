@@ -1,5 +1,60 @@
 # Verification — 2026-11-22
 
+## 1.5.21 / code 45 — Cast 1.5.4: Cast is warmed for the chapter's reconciliation while the import runs, 2026-11-22
+
+**Owner:** "Yes, build it", for step 5's fourth part in `whisperbook-speaker-model` (`docs/phase-4.md`).
+- That covers Cast 1.5.4 on 1.5.3, which brings 1.5.3's two-second rule into the app.
+- It also covers a warm-up that reads what its named roots lead to without a grant list.
+
+**Why (measured on the phone, 1.5.20, chapter 11):**
+- From the import's end to the first recording took 39.0 s. The largest step was the first `cast.reconcile` in the process, 15.6 s.
+- A warm one took 4.2–4.9 s with 1.5.14. Cast keeps its verified files and the decoded reading book per process (read, Cast `src/store.rs`, `src/inputs.rs`).
+
+**1.5.20 on the phone,** recorded here as promised:
+- **Chapter 10:** the closure check ran beside the import, 441 files in 14.2 s, and finished 0.6 s before it (14.8 s). The chapter brought no new character. From the import's end to the first recording: 13.7 s.
+- **Chapter 11:** that check after the import took 15 ms instead of 11.1 s (chapter 9, 1.5.18). From the import's end to the first recording: 39.0 s, against 55.6 s.
+
+**Changed:**
+- **The Cast library is 1.5.4,** `aa1a384` on `fix/settled-files` (whisperbook-cast, pushed to its private remote). It is built with the NPU and GPU paths by `whisperbook-speaker-model`'s `bench/cast/build_android.sh`: sha256 `31e5111e864ec780…`.
+  - It has the same exports and NEEDED libraries as 1.5.2's `cd2653ef…`, plus `wb_cast_warm`.
+  - It includes 1.5.3's two-second rule.
+- **`bridge.cpp`** has a JNI `warm(module, path, request)` that resolves `wb_<module>_warm`. A library without it answers `unsupported`.
+- **`NativeComposition`:**
+  - `warmCastReconcile(bookId)` sends Cast the payload that `acceptCharacterProposals` will send, built by one shared `reconcilePayload`: the book's mention sets and the accepted cast.
+  - It writes nothing; the cast snapshot is taken from the head, never written.
+- **`PreparationService`,** while it waits for the import:
+  - It runs that warm-up beside 1.5.20's closure check.
+  - Both run at background thread priority. At normal priority, on the 4-core emulator, they made the import itself 7–9 s slower.
+  - The worker goes on once both have ended. A failure is logged, not raised.
+
+**Checked:**
+- **Cast 1.5.4:** 112 host tests pass (1 ignored), including 5 new ones.
+  - A warmed process reads the reading book once across the warm-up and the reconciliation. A placeholder warm-up that read nothing failed this test.
+  - The warm-up writes nothing; a warm-up context refuses to write.
+  - The reconciliation after it still needs every grant.
+  - Only `cast.reconcile` can be warmed, and a missing input is an error.
+  - The C function answers in JSON, and null only for null arguments.
+- **A test fixed in Cast 1.5.4:** the 36-chapter attribution test now waits for its files to settle. At 1.5.3 it failed in 2 of 8 runs. clippy is clean.
+- **`CastWarmAcceptanceTest`,** a new device test through the real library:
+  - The warm-up answers `ok` and writes no object into the store.
+  - The acceptance after it reconciles once and binds every character.
+  - Built with the old Cast library, it fails: `unsupported`, "This processor library has no warm-up".
+- **Totals:** `testDebugUnitTest` 231 tests, 0 failures. `lintDebug` 0 errors, 8 warnings, as before.
+  - 25 device tests pass on `emulator-5554`, including `CharacterBatchAcceptanceTest`, `ScriptWindowAcceptanceTest` and `WindowPlanningInputsAcceptanceTest`.
+- **`ChapterHandoverAcceptanceTest` on the emulator,** from the snapshot `pre-step3` (chapter 5), alternating 1.5.20 and 1.5.21 with background priority, two runs each:
+
+| Emulator, 4 cores | 1.5.20 | 1.5.21 |
+|---|---|---|
+| Cast warmed during the import | — | 201 mention sets, 8.3 and 9.2 s |
+| The import | 5.4 and 4.7 s | 7.8 and 9.2 s |
+| `cast.reconcile` after the import | 3,652 and 3,499 ms | 1,036 and 1,064 ms |
+| From the import's start to the first recording | 45.5 and 44.5 s | 44.4 and 44.8 s |
+
+- **On the emulator, the two even out.** The reconciliation gains about 2.5 s; the import loses about 3.4 s on 4 cores. The emulator's cold reconciliation is 3.5 s, against 15.6 s on the phone.
+- **Raw files:** `whisperbook-speaker-model` `work/phase4/chapter-start-emu-1.5.2*-r*/`.
+
+**Not run here:** the phone, which decides it; a release build.
+
 ## 1.5.20 / code 44 — the waiting worker checks the chapter's character files while the import runs, 2026-11-22
 
 **Owner:** "Yes, start it", for "do the new worker's cold work while the import runs" in `whisperbook-speaker-model` (`docs/phase-4.md`).
