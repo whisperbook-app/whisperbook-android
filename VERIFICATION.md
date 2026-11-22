@@ -1,5 +1,36 @@
 # Verification — 2026-11-22
 
+## 1.5.19 / code 43 — the chapter-start test waits for the first recording; 1.5.16–1.5.18 measured on the phone, 2026-11-22
+
+**Owner:** "Charged, unplugged now", after "Tell me when the phone is charged and unplugged, and I'll run 1.5.16, then 1.5.18".
+
+**Changed (test only; the app's code is 1.5.18's):** `ChapterHandoverAcceptanceTest`.
+- **It read the book while the worker wrote it.** Its page-by-page read could see the book change between two pages, and threw `WindowReader.RevisionChanged`: on the phone, 79 s into its first run. The read is now tried again on the next turn.
+- **It ended too soon.** It stopped once the chapter's coverage was above 0, which was reached on chapter 8 with no recording at all. It now ends once the chapter's first included passage has its take: what a listener waits for at the boundary.
+
+**Measured on the phone** (Nothing Phone (3), unplugged, screen off; raw files in `whisperbook-speaker-model` `work/phase4/`, each with `notes.txt`):
+- **1.5.16, pacing alone (the kept APKs), chapter 6, 26.2 °C skin at the start:**
+  - The chapter was finished after 9.4 minutes. The power button was pressed at 8.1 minutes, ending the screen-off part.
+  - Thermal status 1 at most; skin 40.9 °C at most. 15 rests, 31 s in all.
+  - 1.93 s of audio per second of preparation. Too short to judge the heat.
+- **1.5.18, 15 minutes on chapter 7, 31.1 °C skin at the start:**
+  - **Thermal status 1 at most in all 84 samples, every 10 s;** skin 42.7 °C at most. 1.5.15 on chapter 6 reached status 2 in 11 of 96 samples, and 44.1 °C.
+  - **Speed:** 1.37 s of audio per second of preparation (1,170.9 s of audio over 852 s), 1.40 from the first take on. 1.5.15 gave 1.78.
+  - **Pacing:** 47 rests (108 s) and 5 long stops of 20–30 s (130 s), 28% of the time. The long stops came from the 10-second forecast reaching the moderate headroom, at a 41.5–42.3 °C skin, not from the status.
+  - Peak 1.94 GB; at least 7.72 GB available.
+- **1.5.18 at a chapter start, `ChapterHandoverAcceptanceTest`:**
+  - **The process stays,** three times out of three (chapters 7, 8 and 9): it went on 0.3–1.1 s after the import exited.
+  - **From the import's end to the first recording, chapter 9:** 55.6 s.
+    - In that time: the closure check 11.1 s, one `cast.reconcile` 15.0 s, the acceptances and voices about 14 s, then the plan and the first passage.
+  - **1.5.14 at chapter 6, the old path:** about 102 s, with five reconciliation rounds of about 15 s each after the first.
+  - **Where the gain comes from:** the 46 s saved come from 1.5.17's single reconciliation. Keeping the process (1.5.18) shows no gain at a run's start: the first process had loaded nothing before the handover, so the closure check and the first reconciliation are paid after it in both versions. Its gain, when the worker crosses into a new chapter with warm caches, was not measured.
+
+**Checked:**
+- **The changed test passed on the phone,** on chapter 9 above. Its APK was built with 1.5.18's version, and its code is the same as this commit's. The app APK it ran with was 1.5.18's: its code is unchanged here.
+- **Totals:** `testDebugUnitTest` 229 tests, 0 failures. `lintDebug` 0 errors, 8 warnings, as before.
+
+**Not measured:** a release build; a mid-run crossing into an unattributed chapter.
+
 ## 1.5.18 / code 42 — the preparation worker waits in its process while the next chapter is attributed, 2026-11-22
 
 **Owner:** "Yes, start it", for step 5's second part in `whisperbook-speaker-model` (`docs/phase-4.md`), while the phone charged.

@@ -63,9 +63,16 @@ class ChapterHandoverAcceptanceTest {
                         assertEquals("The preparation worker stays while the chapter is attributed", preparation, pid("preparation"))
                     }
                     val nowPlanned = ReaderLibrary.objects(host.current()!!.getJSONArray("chapter_plans")).any { it.getString("chapter_id") == target }
-                    val covered = nowPlanned && host.windowItems(host.windowHead(id), "chapters")
-                        .firstOrNull { it.getString("chapter_id") == target }
-                        ?.getJSONObject("coverage")?.getLong("accepted_through")?.let { it > 0 } == true
+                    // What the listener waits for at the boundary: the chapter's first passage read aloud. The
+                    // worker writes the book while it is read here, page by page: a read that saw it change between
+                    // pages is read again on the next turn.
+                    val covered = nowPlanned && try {
+                        host.windowItems(host.windowHead(id), "utterances", target)
+                            .firstOrNull { it.getJSONObject("utterance").optBoolean("included", true) }
+                            ?.getJSONObject("utterance")?.optJSONObject("adopted_take") != null
+                    } catch (_: WindowReader.RevisionChanged) {
+                        false
+                    }
                     if (covered) break
                     delay(250)
                 }
