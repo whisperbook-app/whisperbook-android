@@ -1,5 +1,63 @@
 # Verification — 2026-11-22
 
+## 1.5.15 / code 39 — preparation waits while the phone is hot, 2026-11-22
+
+**Owner:** "Yes, start 3c". This is step 3c of phase 4 in `whisperbook-speaker-model` (`docs/phase-4.md`).
+
+**Why (measured, 1.5.14):**
+- With the screen off, preparation made 2.40 s of audio per second, more than twice the check's 1.0.
+- The phone reached thermal status 2 after 9 minutes; the check asks for at most 1. Nothing paced preparation for heat.
+
+**What the phone reports (read, `dumpsys thermalservice`, Android 17):**
+- Its thermal status follows the skin temperature: 1 at 39 °C, 2 at 43 °C, 3 at 44 °C.
+- It publishes the headroom of each status: 0.833 for 1, 0.967 for 2, 1.0 for 3. One degree of skin temperature is about 0.033 of headroom.
+
+**Changed:**
+- **`HeatPace` paces by heat:**
+  - **When to wait:** the phone is hot when Android's 10-second headroom forecast is within 0.03 of the headroom of status 2 (about 1 °C), or when the status is already 2 or more.
+  - **How long:** it then waits, checking every 10 s, until the headroom is 0.07 below that point (about 2 °C) and the status is at most 1, or 5 minutes have passed.
+  - **Other phones:** without published thresholds, it assumes 0.967. Without a headroom, it goes by the status. A phone that reports neither is never paced.
+  - **Android's rate limit:** Android gives no headroom to an app that asks again within a second, so a reading under 2 s old is reused.
+- **The windowed loop:**
+  - Before voicing a passage that was not voiced ahead, it waits while the phone is hot. It shows "Letting the phone cool down", and logs each wait under `WhisperbookPreparation`.
+  - It voices nothing ahead while the phone is hot.
+
+**Checked:**
+- `HeatPaceTest`, 8 new unit tests:
+  - a cool phone never waits;
+  - a forecast near moderate waits until the headroom is well below it;
+  - the moderate status waits without a headroom;
+  - a phone that tells nothing is never paced;
+  - the assumed threshold;
+  - five minutes at most per pause;
+  - an unreadable forecast falls back to the current headroom;
+  - a refused reading reuses the last.
+- `HeatPaceAcceptanceTest`, 2 new device tests: the device's readings are in range, and a cool device does not wait.
+- **Totals:** `testDebugUnitTest` 222 tests, 0 failures. `lintDebug` 0 errors, 8 warnings, as before.
+- **On `emulator-5554`:** `HeatPaceAcceptanceTest`, `PassageWorkAcceptanceTest`, `KeepAwakeAcceptanceTest` and `WindowPlanningInputsAcceptanceTest` pass, 20 tests.
+- **On the emulator, 3 minutes from the snapshot `pre-step3`:**
+  - No wait was logged; the emulator's thermal status stayed 0.
+  - The takes are byte-identical with 1.5.14's on all 199 passages, and with 1.5.11's on 174.
+  - It made 199 recordings, against 243 for 1.5.14 earlier in the day. 1.5.14 run again just after made 183, with the Mac's load average at 8.4. The host was slower, and the pacing costs nothing measurable.
+  - Raw files: `whisperbook-speaker-model` `work/phase4/prep-rate-emu-1.5.15/` and `prep-rate-emu-1.5.14-again/`.
+
+**Measured on the phone** (the owner's "Yes, run it"; 15 minutes, screen off, not charging, started at a 31.4 °C skin; chapter id `chapter-6`, 2026-11-22 16:48–17:04):
+
+| Screen off, not charging | 1.5.14 (to the pickup, 7 min) | 1.5.15 (15 min) |
+|---|---|---|
+| Audio per second of preparation | 2.40 s | **1.78 s** |
+| Time spent waiting for the phone to cool | none | 190 s in 4 pauses (21%) |
+| Samples at thermal status 2 or more | from 9 minutes on | 11 of 96 (2 at status 3) |
+| Skin temperature, at most | (not recorded) | 44.1 °C |
+
+- **The pacing works, but does not keep the status at 1.** Each pause began with a jump of the skin reading, from about 41.5 to 43.5–44.1 °C within 10 s, with the CPU idle. The status went to 2, once 3, for 20–40 s, then back to 1.
+- **This jump follows the load dropping (measured; the mechanism is unknown).** Over the run, the skin reading changed by +1.34 °C on average when the CPU went from busy to idle between two samples (7 times, up to +3.1). It changed by +0.17 °C between two busy samples (67 times). The phone's skin temperature looks like an estimate that reads higher when the CPU stops.
+- **The speed is still above the check:** 1.78 s of audio per second, against 1.0.
+- **The run itself:** no error. The screen was woken by the system at the start (`Wake-up from dozing`) for about 2 minutes, then stayed off; there was full Doze from 16:53. The battery went from 28% to 19%.
+- **Raw files:** `whisperbook-speaker-model` `work/phase4/prep-rate-phone-1.5.15-screen-off/`, with `notes.txt`.
+
+**Not run here:** a release build.
+
 ## 1.5.14 / code 38 — Conductor `f3d0bac`: an unchanged book is decoded once, not on every head, page and command, 2026-11-22
 
 **Owner:** "Yes, start it", for step 3b's second part in `whisperbook-speaker-model` (`docs/phase-4.md`).
