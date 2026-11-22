@@ -147,32 +147,28 @@ internal object WindowPlanningInputs {
             selected
         }
 
-    /** Same acceptance filter as the existing attribution DOM path; alternatives never qualify. */
+    /**
+     * The candidates an attribution's decisions name, in order: every decision whose speaker is a
+     * candidate, with or without evidence. Cast's English speaker ranker names a speaker with no
+     * evidence, and the Conductor's planner puts every candidate decision in the Script, refusing a
+     * fragment whose candidate was never accepted. Alternatives are not speakers.
+     */
     fun usedCandidateIds(input: Reader): Set<String> =
         JsonReader(input).use { reader ->
             val selected = linkedSetOf<String>()
             arrayField(reader, "decisions") {
                 var candidateId: String? = null
                 var speakerKind: String? = null
-                var evidenced = false
                 reader.beginObject()
                 while (reader.hasNext()) {
                     when (reader.nextName()) {
                         "candidate_id" -> candidateId = reader.nextString()
                         "speaker_kind" -> speakerKind = reader.nextString()
-                        "evidence" -> {
-                            if (reader.peek() == JsonToken.BEGIN_ARRAY) {
-                                reader.beginArray()
-                                evidenced = reader.hasNext()
-                                while (reader.hasNext()) reader.skipValue()
-                                reader.endArray()
-                            } else reader.skipValue()
-                        }
                         else -> reader.skipValue()
                     }
                 }
                 reader.endObject()
-                if (speakerKind == "candidate" && evidenced) {
+                if (speakerKind == "candidate") {
                     selected.add(
                         requireNotNull(candidateId) { "Candidate decision has no candidate_id" }
                     )

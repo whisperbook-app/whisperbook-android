@@ -1,4 +1,45 @@
-# Verification — 2026-11-21
+# Verification — 2026-11-22
+
+## 1.5.10 / code 34 — a speaker the ranker names without evidence is accepted, 2026-11-22
+
+**Owner:** "Yes, phone is free", then "You have the hand on the phone". This is phase 4's phone check in `whisperbook-speaker-model` (`docs/phase-4.md`).
+
+**Found:** 1.5.9 on the phone stopped after 9 min 52 s of preparation, on the owner's omnibus, at chapter 3's first passage. The import worker's `adopt_script_fragment` failed with `unaccepted_character`.
+- Cast's English speaker ranker names a speaker as a `candidate` decision with `evidence: []`.
+- The app kept only candidate decisions that had evidence when it accepted a chapter's characters, so it never accepted that speaker.
+- The Conductor's planner still puts every candidate decision in the Script, and refuses a fragment whose candidate was never accepted.
+
+**Changed:**
+- `WindowPlanningInputs.usedCandidateIds` and the whole-script path in `PreparationService` take every `candidate` decision, with or without evidence. Alternatives are still left out.
+- `WindowPlanningInputsAcceptanceTest`: a new test, `theRankersCandidatesWithoutEvidenceAreUsed`, covers a ranked decision with an empty evidence list and one with no evidence field. It failed on the phone with 1.5.9's code (`[rule]` instead of `[ranked, no-evidence-field, rule]`) and passes with 1.5.10's (11 tests). The test that checked the old filter is renamed for what it now checks.
+- The native libraries are 1.5.9's: Voice `baba17a868c293b1…`, Conductor `d9f9b796d1dec4ac…` and Cast `cd2653ef26ad4c83…`.
+
+**Measured (the owner's Nothing Phone (3), the omnibus imported earlier, 15 minutes of preparation with nothing playing, `bench/android/prep_rate.sh`):**
+
+| | 1.5.9, locked, woken every 10 s | 1.5.10, locked, woken every 10 s | 1.5.10, unlocked, app in front | 1.5.10, screen off |
+|---|---|---|---|---|
+| Charging | no | no | from minute 10 | no |
+| Prepared for | 9 min 52 s, then stopped | 15 min | 15 min | 15 min |
+| Recordings | 181 | 329 | 258 | 32 |
+| Audio per second of preparation | 1.13 s | **1.20 s** | **1.23 s** | **0.14 s** |
+| `voice.synthesize` | 1.36 s | 1.32 s | 1.86 s | — |
+| Conductor `command_bounded`, two per recording | 0.198 s | 0.222 s | 0.313 s | — |
+| `:preparation` peak | 1.43 GB | 1.65 GB | 1.67 GB | — |
+| Thermal status, at most | 0 | 1 | 1 | — |
+
+- **No error** in the three 1.5.10 runs with the screen on. The preparation went past chapter 3 into chapter 4. Two passages with nothing to read were left out.
+- **For comparison:** 1.5.7 on the same phone (unlocked, charging) made 0.35 s of audio per second, at 9.61 s per recording.
+- **With the screen off, preparation nearly stops.** The phone's battery history shows the CPU suspending between bursts from the moment the screen went off. After 2 min 40 s the phone entered full Doze and Wi-Fi went off. From then on the CPU ran 0–7 s a minute, and the rate fell to 0.08 s of audio per second.
+  - The app holds no wake lock. Its foreground service keeps the process alive but does not keep the CPU awake.
+  - That run's timing log stops when Wi-Fi went off, hence the dashes.
+- **Speech synthesis is about half of a recording on the phone.** The phone slows down when the owner uses it or when it warms (thermal status 1). Raw files: `whisperbook-speaker-model` `work/phase4/prep-rate-phone-*`.
+
+**Checked:**
+- `testDebugUnitTest`: 199 tests, 0 failures. `lintDebug`: 0 errors, 8 warnings, as before.
+- `WindowPlanningInputsAcceptanceTest` on the phone: 11 tests pass.
+- The installed APK's three native libraries, by sha256.
+
+**Not run here:** a release build; preparation with the screen off once a wake lock is held.
 
 ## 1.5.9 / code 33 — the Conductor verifies an unchanged artifact once per worker process, 2026-11-21
 

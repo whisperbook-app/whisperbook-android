@@ -570,10 +570,8 @@ class PreparationService : Service() {
                                 .getJSONArray("decisions")
                         )
                     }
-                    .filter {
-                        it.optString("speaker_kind") == "candidate" &&
-                            (it.optJSONArray("evidence")?.length() ?: 0) > 0
-                    }
+                    // Every candidate speaker, evidence or not: the ranker names one with none.
+                    .filter { it.optString("speaker_kind") == "candidate" }
                     .map { it.getString("candidate_id") }
                     .toSet()
             if (existingSnapshot.optLong("cast_revision") == 0L) {

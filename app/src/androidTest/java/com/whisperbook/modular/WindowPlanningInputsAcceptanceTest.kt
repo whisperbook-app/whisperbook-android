@@ -212,7 +212,26 @@ class WindowPlanningInputsAcceptanceTest {
     }
 
     @Test
-    fun usedAttributionIdsMatchEvidencedCandidateFilterWithoutAlternativeLeaks() {
+    fun theRankersCandidatesWithoutEvidenceAreUsed() {
+        // Cast's English speaker ranker names a speaker with "evidence":[] (Cast ranker.rs). The
+        // Conductor's planner puts every candidate decision in the Script, evidence or not, and
+        // refuses a fragment whose candidate was never accepted (unaccepted_character).
+        val json =
+            """{"decisions":[
+            {"span_id":"s1","speaker_kind":"candidate","candidate_id":"ranked","confidence":null,"alternatives":[],"evidence":[]},
+            {"span_id":"s2","speaker_kind":"unknown","confidence":null,"alternatives":[{"candidate_id":"alternative"}],"evidence":[]},
+            {"span_id":"s3","speaker_kind":"candidate","candidate_id":"no-evidence-field"},
+            {"span_id":"s4","speaker_kind":"candidate","candidate_id":"rule","evidence":[{"block_id":"b1","range":{"start":0,"end":1}}]},
+            {"span_id":"s5","speaker_kind":"narrator","evidence":[]}
+        ]}"""
+        assertEquals(
+            listOf("ranked", "no-evidence-field", "rule"),
+            WindowPlanningInputs.usedCandidateIds(json.reader()).toList(),
+        )
+    }
+
+    @Test
+    fun usedAttributionIdsAreCandidateDecisionsWithoutAlternativeLeaks() {
         val json =
             """{"decisions":[
             {"evidence":[{"block_id":"b1","range":{"start":0,"end":1}}],"candidate_id":"B","speaker_kind":"candidate"},
