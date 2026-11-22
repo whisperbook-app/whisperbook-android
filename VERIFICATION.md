@@ -1,5 +1,88 @@
 # Verification — 2026-11-22
 
+## 1.5.14 / code 38 — Conductor `f3d0bac`: an unchanged book is decoded once, not on every head, page and command, 2026-11-22
+
+**Owner:** "Yes, start it", for step 3b's second part in `whisperbook-speaker-model` (`docs/phase-4.md`).
+
+**Why (measured):**
+- On the phone with 1.5.13, the voice lane took about 1.74 s per recording and the loop's Conductor calls about 1.6 s.
+- Of those Conductor calls, heads took 0.51 s and pages 0.55 s, mostly decoding the book's whole stored state again. The loop decodes about nine times per recording, plus once per command.
+
+**Changed:** no app code.
+- **The Conductor library** (not in git) is built from `f3d0bac` (branch `perf/command-cost`, on `ad52c88`, still version 1.4.3) with the app's toolchain: sha256 `ac77abe469af103f…`. It has the same exports, NEEDED libraries and 16 KB alignment, and a symbol table. The library it replaces (`889b77a2a94e1029…`) is kept beside the worktrees.
+  - The process keeps the last two book states it decoded or stored, each with the exact stored row it is.
+  - A head, page, work view or command whose row is that row, byte for byte, takes the kept state instead of decoding it. A command keeps the state it stored, with the row it wrote.
+  - A kept state's reading is unloaded first, so a reuse is what decoding the row gives, and still reads and verifies the reading when it needs it.
+- **README:** a long book needs a Conductor built from `f3d0bac`.
+
+**Checked:**
+- **Conductor host tests:** 312 pass, 4 ignored.
+  - A head, two pages and a head of an unchanged book decode it once; they decoded it 4 times before.
+  - A head after a command decodes nothing; it decoded once before.
+  - A row changed by another connection is decoded, and its change seen.
+  - In tests every reuse is checked against decoding its row again, across the whole suite.
+  - Clippy has the same three findings as before.
+- **App:** `testDebugUnitTest` 214 tests, 0 failures. `lintDebug` 0 errors, 8 warnings, as before.
+- **On `emulator-5554`:** `PassageWorkAcceptanceTest`, `KeepAwakeAcceptanceTest` and `WindowPlanningInputsAcceptanceTest` pass, 18 tests.
+
+**Measured (`emulator-5554`, 3 minutes, from the same snapshot as 1.5.11–1.5.13):**
+
+| | 1.5.13 | 1.5.14 |
+|---|---|---|
+| Conductor `head`, five per recording | 0.016 s | **0.005 s** |
+| `page (work)`, two per recording | 0.013 s | **0.002 s** |
+| `page (chapters)` | 0.020 s | 0.010 s |
+| `page (utterances)` | 0.051 s | 0.044 s |
+| `command_bounded`, two per recording | 0.060 s | 0.046 s |
+| All Conductor calls, 3 minutes | 72.5 s | **43.7 s** |
+| The same 174 passages took | 118.1 s | 115.9 s |
+| Recordings | 238 | 243 |
+| `:preparation` peak | 1.32 GB | 1.26 GB |
+
+- **The same audio:** byte-identical takes on every passage made also by 1.5.11 (174), 1.5.12 (236) and 1.5.13 (238). No passage has a second take, and the playlist is the same.
+- **Synthesis is the slower lane on this emulator** (79% of the time), so the rate moves little.
+- **Memory:** this emulator has 2.5 GB of memory. One sample caught a spike, the preparation process at 1.16 GB with 0.13 GB of memory available. Every run here has such spikes: its peak is 1.26 GB, against 1.30 and 1.32 GB for 1.5.12 and 1.5.13.
+- **Raw files:** `whisperbook-speaker-model` `work/phase4/prep-rate-emu-1.5.14/`.
+
+**Measured on the phone** (the owner's "Yes, unplugged now"; the Nothing Phone (3), 15 minutes, screen on with the app in front, not charging, the same chapter after 1.5.13's run, 2026-11-22 15:42–15:58):
+
+| Screen on, not charging, chapter 5 | 1.5.13 | 1.5.14 |
+|---|---|---|
+| Audio per second of preparation | 1.79 s | **1.93 s** |
+| Recordings in 15 minutes | 417 | 512 |
+| One recording | 2.16 s | 1.76 s |
+| Conductor `head`, five per recording | 0.102 s | **0.022 s** |
+| `page (work)`, two per recording | 0.086 s | **0.011 s** |
+| `page (utterances)` | 0.252 s | 0.190 s |
+| `command_bounded`, two per recording | 0.219 s | 0.155 s |
+| `voice.synthesize` | 1.50 s | 1.35 s |
+| Thermal status while preparing, at most | 2 (from 13 minutes in) | **1** |
+
+- **The loop's Conductor calls now take about 0.8 s per recording, against about 1.6 s.** The voice lane, about 1.58 s, sets the pace.
+- **The run itself:** no work ahead was dropped, and there was no error. Two passages with nothing to read were left out.
+- **Heat:**
+  - Thermal status stayed at 1 in every sample while the worker ran. It reached 2 in the four samples just after it stopped, then went back to 1.
+  - The battery reached 40 °C, against 41 °C for 1.5.13.
+- **Battery:** 50% to 41%, as with 1.5.13 (52% to 43%), for 8% more audio.
+- **Passage lengths:** the passages were shorter than in 1.5.13's run, 3.38 s of audio each against 3.85 s. Audio per second takes that into account; recordings per minute do not.
+- **Raw files:** `whisperbook-speaker-model` `work/phase4/prep-rate-phone-1.5.14-screen-on/`.
+
+**Measured on the phone, screen off** (the owner's "Yes, run it"; 15 minutes, not charging, started at 16:13 once the battery had cooled to 31 °C; chapter id `chapter-6`, chosen in the app just before):
+- **The rate with the screen off: 2.40 s of audio per second.** That is 204 recordings, 1012 s of audio in 7 minutes, from the first recording to the moment the phone was picked up.
+  - The import attributed the chapter first, with the screen off and `whisperbook:import` held.
+  - The phone was in full Doze from 16:14:20.
+- **Heat with the screen off is not within the check:** thermal status reached 1 after about 4 minutes and 2 after 9 minutes (16:22:35). The prime core ran at 3.2 GHz until then.
+- **At 16:22:36 the phone was picked up** (`NODOZE pickup`), and the screen stayed on to the end with the phone in use.
+  - From then on: 1.76 s of audio per second, and thermal status 3 from 16:26:25.
+  - The battery reached 42 °C, and went from 38% to 29%.
+- **The run itself:**
+  - Over the whole run, chapter start included: 1.88 s of audio per second.
+  - No error state. The test wrote its result file, but its runner's "OK" line was lost when adb dropped.
+- **Why heat is not managed (read):** the app never reports the thermal state to the Conductor (`set_conditions`). The Conductor stops handing out work only at "critical". Preparation runs at full speed until the phone is hot.
+- **Raw files:** `whisperbook-speaker-model` `work/phase4/prep-rate-phone-1.5.14-screen-off/`, with `notes.txt`.
+
+**Not run here:** a release build.
+
 ## 1.5.13 / code 37 — Conductor `ad52c88`: a passage's render request no longer rebuilds the whole book, 2026-11-22
 
 **Owner:** "Yes, start 3b". This is step 3b of phase 4 in `whisperbook-speaker-model` (`docs/phase-4.md`).
