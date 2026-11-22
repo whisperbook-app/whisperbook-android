@@ -1,5 +1,70 @@
 # Verification — 2026-11-22
 
+## 1.5.13 / code 37 — Conductor `ad52c88`: a passage's render request no longer rebuilds the whole book, 2026-11-22
+
+**Owner:** "Yes, start 3b". This is step 3b of phase 4 in `whisperbook-speaker-model` (`docs/phase-4.md`).
+
+**Why (measured):**
+- On the phone with 1.5.12, a Conductor command took 0.41 s alone and 0.54 s beside a synthesis, against 0.22–0.30 s earlier in the book. The Conductor had become the slower lane.
+- A profile on the emulator (`simpleperf`, 90 s of preparation) showed why. Of a command's time, `rebuild_overlays` took 54% and `refresh_wanted` 41%. They recompute every line of the book, three keys (canonical JSON and SHA-256) per line, on each passage's render registration.
+
+**Changed:** no app code.
+- **The Conductor library** (not in git) is built from `ad52c88` (branch `perf/command-cost`, on `f57c7d2`, still version 1.4.3) with the app's toolchain: sha256 `889b77a2a94e1029…`. It has the same exports, the same NEEDED libraries, the same 16 KB alignment and a symbol table, like the library it replaces (`d9f9b796d1dec4ac…`, kept beside the worktrees).
+  - An `accept_artifacts` whose artifacts are all render requests no longer rebuilds the overlays or the script projection: neither reads a render request.
+  - `refresh_wanted` computes its two legacy keys only when the wanted key changed.
+  - The rebuild finds each line's earlier copy through an index, not a search of the whole list.
+- **README:** a long book needs a Conductor built from `ad52c88`.
+
+**Checked:**
+- **Conductor host tests:** 310 pass, 4 ignored (308 and 4 before).
+  - A render-only acceptance does not rebuild. The test fails against the old behaviour: two rebuilds for two takes.
+  - Two books given the same 13 steps, one through the full rebuild, keep the same state and receipts after each step. The steps are takes, playback, a heard line, a correction, a later window, a restart, an undo and a voice change.
+  - Under `cfg(test)` the readings cache is per test thread. Shared, the new test's book made other tests read their reading again.
+  - Clippy has the same three findings as before.
+- **App:** `testDebugUnitTest` 214 tests, 0 failures. `lintDebug` 0 errors, 8 warnings, as before.
+
+**Measured (`emulator-5554`, 3 minutes, from the same snapshot as 1.5.11 and 1.5.12):**
+
+| | 1.5.12 | 1.5.13 |
+|---|---|---|
+| Conductor `command_bounded`, two per recording | 0.118 s | **0.060 s** |
+| The same 174 passages took | 119.2 s | 118.1 s |
+| Recordings in 3 minutes | 236 | 238 |
+| `voice.synthesize`, share of the wall time | 77% | 78% |
+
+- **The same audio:** byte-identical takes for all 236 passages 1.5.12 also made, and for all 174 that 1.5.11 made. The playlist is the same.
+- **On this emulator, synthesis is the slower lane,** so faster commands hardly change the rate. On the phone, the Conductor was the slower lane.
+- **Raw files:**
+  - the runs: `whisperbook-speaker-model` `work/phase4/prep-rate-emu-1.5.13/`;
+  - the profile: `work/phase4/conductor-profile-emu/` (taken with 1.5.12).
+
+**Measured on the phone** (the owner's "Yes, run it"; the Nothing Phone (3), 15 minutes, screen on with the app in front, not charging, the same chapter as 1.5.12's run, 2026-11-22 15:10–15:26):
+
+| Screen on, not charging, chapter 5 | 1.5.12 | 1.5.13 |
+|---|---|---|
+| Audio per second of preparation | 1.36 s | **1.79 s** |
+| One recording | 2.59 s | 2.16 s |
+| Conductor `command_bounded`, two per recording | 0.518 s | **0.219 s** |
+| Conductor `head`, five per recording | 0.084 s | 0.102 s |
+| `voice.synthesize` | 1.47 s | 1.50 s |
+| Two native calls in flight | 59.5% | 61.0% |
+| `:preparation` peak | 1.74 GB | 1.60 GB |
+| Thermal status, at most | 1 | **2** |
+
+- **The check's screen-on item (at least 1.5 s) is met.** No work ahead was dropped, and there was no error.
+- **The voice lane is now the slower one:** about 1.74 s per recording, against about 1.6 s for the loop's Conductor calls. Of those, heads take 0.51 s and pages 0.55 s.
+- **Heat:**
+  - Thermal status reached 1 about 4 minutes in, and 2 for the last 3 minutes (from 15:23:22).
+  - The prime core was capped at 2.52 GHz, then 2.40 GHz. The battery reached 41 °C.
+  - The rate held: 77–89 recordings in each 3 minutes.
+  - The check asks for thermal status at most 1.
+- **Battery:** 52% to 43% in 16 minutes, with the screen on.
+- **Raw files:** `whisperbook-speaker-model` `work/phase4/prep-rate-phone-1.5.13-screen-on/`.
+
+**Not run here:**
+- The phone with the screen off, with 1.5.12 or 1.5.13.
+- A release build.
+
 ## 1.5.12 / code 36 — the next passage is voiced while the last one's commands run, 2026-11-22
 
 **Owner:** "Yes, start step 3". This is step 3 of phase 4 in `whisperbook-speaker-model` (`docs/phase-4.md`).
