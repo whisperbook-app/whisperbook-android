@@ -39,6 +39,18 @@ class ChapterHandoverTest {
     }
 
     @Test
+    fun theWorkerChecksTheCandidatesAndTheAcceptedCastWhileItWaits() {
+        assertEquals(listOf("candidates", "cast"), ChapterHandover.warmRoots("candidates", 3, "cast"))
+    }
+
+    @Test
+    fun aBookWithNoAcceptedCastHasOnlyItsCandidatesChecked() {
+        assertEquals(listOf("candidates"), ChapterHandover.warmRoots("candidates", 0, "cast"))
+        assertEquals(listOf("candidates"), ChapterHandover.warmRoots("candidates", 3, null))
+        assertEquals(emptyList<String>(), ChapterHandover.warmRoots<String>(null, 0, null))
+    }
+
+    @Test
     fun anImportWorkerGoneForTenSecondsWithoutAPlanStopsPreparation() {
         assertEquals(ChapterHandover.Wait, next(importRunning = false, goneForMs = 9_999))
         assertEquals(ChapterHandover.Fail(ChapterHandover.INTERRUPTED), next(importRunning = false, goneForMs = 10_000))

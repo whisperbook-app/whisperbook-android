@@ -35,4 +35,15 @@ internal object ChapterHandover {
         !importRunning && goneForMs >= GONE_MS -> Fail(INTERRUPTED)
         else -> Wait
     }
+
+    /**
+     * What the worker checks while it waits: the roots whose verified closure the chapter's first acceptance
+     * reads first (`NativeComposition.acceptCharacterProposals`): the book's character [candidates] and, once a
+     * cast is accepted ([castRevision] above 0), its [castSnapshot]. The first check in a process hashes and
+     * parses every file they lead to, 7–11 s on a phone for a long book; the import adds only the new chapter's
+     * files, so after it the same check should cost about what a warm one does, half a second
+     * (whisperbook-speaker-model, phase 4, step 5).
+     */
+    fun <T : Any> warmRoots(candidates: T?, castRevision: Long, castSnapshot: T?): List<T> =
+        listOfNotNull(candidates, castSnapshot?.takeIf { castRevision > 0 })
 }

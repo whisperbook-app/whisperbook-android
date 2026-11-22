@@ -1229,7 +1229,22 @@ class PreparationService : Service() {
                                 if (attempt != null) {
                                     placeOf(fresh, chapterId)?.let { noticePlace = it }
                                     status("preparing", "Understanding who speaks in the next chosen chapter", operation = "host.chapter_import")
-                                    awaitChapter(attempt, chapterId)
+                                    // Meanwhile this worker checks the files the chapter's first acceptance reads, which it
+                                    // would otherwise check only once the import is done. Its result is warm caches; a
+                                    // failure here is the acceptance's to report.
+                                    val roots = ChapterHandover.warmRoots(fresh.optJSONObject("candidates"),
+                                        head.optLong("cast_revision"), head.optJSONObject("cast_snapshot_ref"))
+                                    coroutineScope {
+                                        launch(Dispatchers.IO) {
+                                            val started = SystemClock.elapsedRealtime()
+                                            val checked = runCatching { composition.closure(roots).size }
+                                            val ms = SystemClock.elapsedRealtime() - started
+                                            android.util.Log.i("WhisperbookPreparation", checked.fold(
+                                                { "Checked $it files for the chapter's characters in $ms ms, while it was attributed" },
+                                                { "Could not check the chapter's character files ahead (${it.javaClass.simpleName}, $ms ms)" }))
+                                        }
+                                        awaitChapter(attempt, chapterId)
+                                    }
                                     android.util.Log.i("WhisperbookPreparation", "Chapter $chapterId attributed; preparation goes on in this process")
                                     restartBookId = id
                                     nextVoice = requestedVoice

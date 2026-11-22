@@ -1,5 +1,40 @@
 # Verification — 2026-11-22
 
+## 1.5.20 / code 44 — the waiting worker checks the chapter's character files while the import runs, 2026-11-22
+
+**Owner:** "Yes, start it", for "do the new worker's cold work while the import runs" in `whisperbook-speaker-model` (`docs/phase-4.md`).
+
+**Why (measured, 1.5.18 on the phone, chapter 9):**
+- From the import's end to the first recording took 55.6 s.
+- The first step after the import was the closure check of the book's character candidates and accepted cast. That is the first `acceptCharacterProposals` grant discovery: 11.1 s, cold in this process. A warm one takes about 0.56 s.
+- The worker had sat idle for the import's 14.3 s just before.
+- Voice loading is not a separate cost: the first `voice.prepare` took 1.4 s in both 1.5.14 and 1.5.18.
+
+**Changed:**
+- **While `awaitChapter` waits,** the worker runs `composition.closure` on an IO thread over `ChapterHandover.warmRoots`: the book's candidates and, once a cast is accepted, its snapshot.
+- **Why that warms the next check:** the verified-object hashes (`VerifiedObjects.process`) and the parsed references (`GrantDiscovery`) are per process. The import adds only the new chapter's files, so the check after it finds the rest known.
+- **Its result is only warm caches.**
+  - A failure is logged, not raised: the acceptance's own check reports it.
+  - It is logged as "Checked N files for the chapter's characters in M ms, while it was attributed".
+- **The import, the acceptance and everything after are unchanged.**
+
+**Checked:**
+- **`ChapterHandoverTest`,** 2 new unit tests: the candidates and the accepted cast are checked; with no accepted cast, only the candidates.
+- **Totals:** `testDebugUnitTest` 231 tests, 0 failures. `lintDebug` 0 errors, 8 warnings, as before.
+- **On `emulator-5554`, `ChapterHandoverAcceptanceTest`, the same chapter (5) from the snapshot `pre-step3` in both runs:**
+
+| | 1.5.19 | 1.5.20 |
+|---|---|---|
+| Checked during the import | — | 411 files, 2,060 ms |
+| The first closure check after the import | 1,604 ms | 6 ms |
+| `cast.reconcile` | 2,946 ms | 2,862 ms |
+| Import end to the first recording | 34.5 s | 33.1 s |
+| The first take | 143,533 frames | 143,533 frames |
+
+- **Raw files:** `whisperbook-speaker-model` `work/phase4/chapter-start-emu-1.5.19/` and `chapter-start-emu-1.5.20/`.
+
+**Not run here:** the phone, where that check took 11.1 s; a release build.
+
 ## 1.5.19 / code 43 — the chapter-start test waits for the first recording; 1.5.16–1.5.18 measured on the phone, 2026-11-22
 
 **Owner:** "Charged, unplugged now", after "Tell me when the phone is charged and unplugged, and I'll run 1.5.16, then 1.5.18".
