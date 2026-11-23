@@ -1,5 +1,27 @@
 # Verification — 2026-11-23
 
+## 1.5.35 / code 59 — after the delete, the remaining books open and the current book plays, 2026-11-23
+
+**Branch:** `feature/delete-book`, on 1.5.34. The merge queue asked for the space freed, that the owner's remaining books still open, and that the current book still plays.
+
+**Changed:** one opt-in, read-only instrumentation test, `BookDeletionAcceptanceTest#currentBookPlaysSilently` (`play_current_silently`). It:
+- loads every saved book as opening it loads it (`savedBook`: its record and its reading view), without making it the open book;
+- builds the open book's queue as the app does (`ReaderLibrary.playlist`, `playbackStart`) and verifies each take's audio;
+- plays the queue from the saved place for a few seconds in a standalone Media3 player at volume 0. That is the player's own gain, not a device setting. Nothing is heard, nothing is written to the Conductor, and the listening place does not move.
+
+The app's code is 1.5.33's.
+
+**Emulator first** (1.5.35): all 36 books loaded. The open book's one ready passage played to its end, 2.2 s.
+
+**On the phone** (A024, wireless adb, never unlocked, nothing playing, no Whisperbook process running), after the 1.5.34 run:
+- Installed `app-debug.apk` `9b094082db7fc92c…` and `app-debug-androidTest.apk` `95bd5e3f1df593eb…` (queue key) over 1.5.34, data kept. Frozen in `wb-worktrees/.targets/app-1.5.35-apk/`.
+- **Every remaining book loads:** `e09618f7` (36 chapters), `41f052f4`, `ab1213a8` and `e16ada25` (201 chapters each).
+- **The open book `e09618f7` plays:** a queue of 36 ready passages (12.0 MB of audio, every object verified) from its saved place, the first passage at 2,852 ms. It played 3,180 ms with no player error.
+- **Storage:** the store is 3.49 GB, the library 3.8 GB. Before the 1.5.34 run they were 7.08 GB and 7.6 GB.
+- **The backup is gone:** `files/bak-delete-1534`, left by the 1.5.34 run, was removed at the owner's word ("Yes, remove it"). The phone has 105 GB free, against 102 GB before that run. The 1.5.34 entry's "Left on the phone" line no longer holds.
+
+**Not checked:** the app's own player, `PlaybackService`, was not started, so the place-saving path did not run. Nothing was heard.
+
 ## 1.5.34 / code 58 — the three archived Amber copies deleted on the phone, 2026-11-23
 
 **Branch:** `feature/delete-book`, on 1.5.33. The owner's "Yes, run on phone".
@@ -25,7 +47,7 @@
 - **Listening:** no book was played after the run.
 - **The UI on the phone:** the phone stayed locked; the screens were checked on the emulator (1.5.33).
 
-**Left on the phone:** the backup `files/bak-delete-1534` (7.6 GB), so the run can be undone; it holds the space the delete gave back until it is removed.
+**Left on the phone:** the backup `files/bak-delete-1534` (7.6 GB), so the run could be undone. Removed later at the owner's word; see 1.5.35.
 
 **Seen, not changed:** Voice's PCM chunks will keep accumulating with every preparation; this delete's sweep only runs after a book is deleted.
 

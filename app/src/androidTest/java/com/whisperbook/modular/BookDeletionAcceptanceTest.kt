@@ -243,6 +243,121 @@ class BookDeletionAcceptanceTest {
         println("DELETE_ARCHIVED $result")
     }
 
+    /**
+     * Opt-in (`play_current_silently`), read-only: every saved book loads as opening it loads it
+     * (its record and reading view), and the open book plays from its saved place. The playlist is
+     * built as the app builds it, each take's audio is verified, and a standalone player at volume
+     * 0 plays it for a few seconds: nothing is heard, nothing is written to the Conductor, and the
+     * listening place does not move. Writes `files/verification/current-book-play-result.json`.
+     */
+    @Test(timeout = 600_000)
+    fun currentBookPlaysSilently() {
+        assumeTrue(
+            "Playing on a device requires explicit opt-in",
+            InstrumentationRegistry.getArguments().getString("play_current_silently") == "true",
+        )
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val host = NativeComposition(context)
+        val opened =
+            host.bookSummaries(includeArchived = true).map { summary ->
+                val id = summary.getString("id")
+                val book = runCatching { host.savedBook(id) }
+                JSONObject()
+                    .put("book_id", id)
+                    .put("opens", book.isSuccess)
+                    .put(
+                        "chapters",
+                        book
+                            .getOrNull()
+                            ?.optJSONObject("reading")
+                            ?.optJSONArray("chapters")
+                            ?.length() ?: -1,
+                    )
+                    .put("error", book.exceptionOrNull()?.message ?: JSONObject.NULL)
+            }
+        val id = host.currentBookId()!!
+        val snapshot = host.observeForUi(id, boundedBeforeScript = true).getJSONObject("snapshot")
+        val playlist = ReaderLibrary.playlist(id, snapshot)
+        val entries = ReaderLibrary.objects(playlist)
+        assertTrue("the open book has ready audio at its place", entries.isNotEmpty())
+        val files = entries.map { host.objectFile(it.getJSONObject("audio")) }
+        val (selected, positionMs) = ReaderLibrary.playbackStart(playlist, snapshot)
+        var player: androidx.media3.exoplayer.ExoPlayer? = null
+        var failure: String? = null
+        instrumentation.runOnMainSync {
+            player =
+                androidx.media3.exoplayer.ExoPlayer.Builder(context).build().apply {
+                    volume = 0f
+                    addListener(
+                        object : androidx.media3.common.Player.Listener {
+                            override fun onPlayerError(
+                                error: androidx.media3.common.PlaybackException
+                            ) {
+                                failure = error.errorCodeName + ": " + error.message
+                            }
+                        }
+                    )
+                    setMediaItems(
+                        files.map {
+                            androidx.media3.common.MediaItem.fromUri(android.net.Uri.fromFile(it))
+                        },
+                        selected,
+                        positionMs,
+                    )
+                    prepare()
+                    play()
+                }
+        }
+        var startIndex = -1
+        var startMs = -1L
+        var playedMs = 0L
+        var state = 0
+        val deadline = System.currentTimeMillis() + 30_000
+        try {
+            while (System.currentTimeMillis() < deadline && failure == null) {
+                Thread.sleep(250)
+                instrumentation.runOnMainSync {
+                    val p = player!!
+                    state = p.playbackState
+                    if (startIndex < 0 && p.isPlaying) {
+                        startIndex = p.currentMediaItemIndex
+                        startMs = p.currentPosition
+                    }
+                    if (startIndex >= 0)
+                        playedMs =
+                            if (p.currentMediaItemIndex == startIndex) p.currentPosition - startMs
+                            else maxOf(playedMs, 1L) + p.currentPosition
+                }
+                if (playedMs >= 3_000 || state == androidx.media3.common.Player.STATE_ENDED) break
+            }
+        } finally {
+            instrumentation.runOnMainSync { player?.release() }
+        }
+        val result =
+            JSONObject()
+                .put("book_id", id)
+                .put("books", JSONArray(opened))
+                .put("playlist_entries", entries.size)
+                .put("audio_bytes", files.sumOf { it.length() })
+                .put("selected", selected)
+                .put("position_ms", positionMs)
+                .put("played_ms", playedMs)
+                .put("state", state)
+                .put("error", failure ?: JSONObject.NULL)
+        NativeComposition.atomic(
+            File(context.filesDir, "verification/current-book-play-result.json"),
+            result.toString().toByteArray(),
+        )
+        println("CURRENT_BOOK_PLAY $result")
+        assertTrue(opened.all { it.getBoolean("opens") })
+        assertEquals(null, failure)
+        assertTrue(
+            "played $playedMs ms",
+            playedMs >= 3_000 || state == androidx.media3.common.Player.STATE_ENDED,
+        )
+    }
+
     /** The Conductor reads [id]'s head, which loads and checks its reading from the store. */
     private fun readable(host: NativeComposition, id: String): Boolean =
         runCatching { host.windowHead(id) }.isSuccess
