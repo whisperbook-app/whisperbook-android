@@ -50,10 +50,12 @@ import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import com.whisperbook.modular.R
 
 /** The back chevron of the design, drawn with its thin round stroke, in a 48 dp target. */
@@ -394,24 +396,72 @@ internal fun BookCover(title: String, cloth: Int, ribbon: Boolean, modifier: Mod
             ) {
                 drawPath(ribbonPath(size), accent)
             }
-        // The cover is a picture: its title is sized with the cover, not with the font scale.
+        // The cover is a picture: its title is sized with the cover, not with the font scale. It is
+        // set as large as it fits: no word split across lines ("Chronicl / es", seen on the phone
+        // with 1.5.29), the whole title in five lines; below the smallest size, the end is cut.
         val density = LocalDensity.current
-        Text(
-            title,
-            modifier = Modifier.padding(Measure.CoverPad),
-            color = colors.coverInk,
-            textAlign = TextAlign.Center,
-            maxLines = 5,
-            overflow = TextOverflow.Ellipsis,
-            style =
-                TextStyle(
-                    fontFamily = Type.Family,
-                    fontWeight = Type.CoverTitleWeight,
-                    fontSize = with(density) { Measure.coverTitle.toSp() },
-                    lineHeight = with(density) { Measure.coverTitleLine.toSp() },
-                ),
-        )
+        val measurer = rememberTextMeasurer()
+        // With a ribbon, the title starts below it, so the ribbon never covers a letter.
+        val top = if (ribbon) Measure.CoverRibbonHeight + Measure.GapTight else Measure.CoverPad
+        val style =
+            remember(title, density, top) {
+                val width = with(density) { (Measure.CoverWidth - Measure.CoverPad * 2).roundToPx() }
+                val height = with(density) { (Measure.CoverHeight - Measure.CoverPad - top).roundToPx() }
+                val longest = CoverTitle.longestWord(title)
+                fun style(size: Dp) =
+                    TextStyle(
+                        fontFamily = Type.Family,
+                        fontWeight = Type.CoverTitleWeight,
+                        fontSize = with(density) { size.toSp() },
+                        lineHeight = with(density) { (size * CoverTitle.LINE).toSp() },
+                        textAlign = TextAlign.Center,
+                    )
+                val size =
+                    CoverTitle.fit(CoverTitle.sizes) { size ->
+                        val word = measurer.measure(longest, style(size), softWrap = false, maxLines = 1)
+                        val whole =
+                            measurer.measure(
+                                title,
+                                style(size),
+                                maxLines = CoverTitle.MAX_LINES,
+                                constraints = Constraints(maxWidth = width, maxHeight = height),
+                            )
+                        word.size.width <= width && !whole.hasVisualOverflow
+                    }
+                style(size)
+            }
+        Box(
+            Modifier.matchParentSize()
+                .padding(start = Measure.CoverPad, end = Measure.CoverPad, top = top, bottom = Measure.CoverPad),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                title,
+                color = colors.coverInk,
+                maxLines = CoverTitle.MAX_LINES,
+                overflow = TextOverflow.Ellipsis,
+                style = style,
+            )
+        }
     }
+}
+
+/** How the drawn cover sets its title. */
+internal object CoverTitle {
+    const val MAX_LINES = 5
+
+    /** Line height for a size: 22 for 17, as the design set it. */
+    const val LINE = 22f / 17f
+
+    /** The sizes tried, largest first: the design's 17 dp down to 11 dp. */
+    val sizes: List<Dp> = (17 downTo 11).map { it.dp }
+
+    /** The longest word of [title]: the one that must fit a line on its own. */
+    fun longestWord(title: String): String =
+        title.split(Regex("""\s+""")).maxByOrNull { it.length }.orEmpty()
+
+    /** The first of [sizes] that [fits], else the smallest. */
+    fun fit(sizes: List<Dp>, fits: (Dp) -> Boolean): Dp = sizes.firstOrNull(fits) ?: sizes.last()
 }
 
 /** A ribbon with its notched end, filling [size]. */

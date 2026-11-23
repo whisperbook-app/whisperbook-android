@@ -1,5 +1,21 @@
 # Verification — 2026-11-23
 
+## 1.5.30 / code 54 — the drawn cover no longer splits a word, and its title stays clear of the ribbon, 2026-11-23
+
+**Branch:** `ui/settings-and-preparation`, on 1.5.29.
+
+**Why:** on the phone with 1.5.29, the owner's current book showed "Chronicl / es of Amber, The - Roger Z…" on its cover. The title was set at a fixed 17 dp in 76 dp, so a word longer than the line was split, and the first line ran under the ribbon. The owner said "Yes, fix it".
+
+**Changed (`BookCover`, `CoverTitle` in `Components.kt`):**
+- The title is set at the largest size from 17 dp down to 11 dp where its longest word fits a line and the whole title fits five lines. Both are measured with `rememberTextMeasurer`. Below 11 dp, the end is cut with an ellipsis, as before.
+- With a ribbon, the title's area starts below it. A short title such as "The Long Road" keeps 17 dp and sits a little lower.
+
+**Checked here:**
+- `testDebugUnitTest`: 267 tests, 0 failures (2 new for `CoverTitle`).
+- `lintDebug`: 0 errors, the same 8 warnings.
+- The APKs build: `app-debug.apk` `8cafc28acb8f92db…`, with the same native libraries as 1.5.29.
+- **Seen:** on the emulator through the preview's new `home-long-title` and `home`. Then on the phone, installed over 1.5.29 with the owner's data: the cover reads "Chronicles / of Amber, / The - Roger / Zelazny", below the ribbon. No crash was logged.
+
 ## 1.5.29 / code 53 — Settings always in reach and split in two, preparation shown as a card, voices named, 2026-11-23
 
 **Branch:** `ui/settings-and-preparation`, on `develop` 1.5.27. It skips 1.5.28 / code 52, the merge queue's P7 build, which is not merged. These are the owner's remarks after looking at 1.5.27 on the phone. They kept the ported 1.2.7 UI (D2) and asked for this:

@@ -56,6 +56,19 @@ class SettingsAndWorkTest {
     }
 
     @Test
+    fun theCoverFitsItsLongestWordOnALine() {
+        assertEquals("Chronicles", CoverTitle.longestWord("Chronicles of Amber, The - Roger Zelazny"))
+        assertEquals("", CoverTitle.longestWord(""))
+    }
+
+    @Test
+    fun theCoverTitleTakesTheLargestSizeThatFitsElseTheSmallest() {
+        assertEquals(CoverTitle.sizes.first(), CoverTitle.fit(CoverTitle.sizes) { true })
+        assertEquals(CoverTitle.sizes[3], CoverTitle.fit(CoverTitle.sizes) { it <= CoverTitle.sizes[3] })
+        assertEquals(CoverTitle.sizes.last(), CoverTitle.fit(CoverTitle.sizes) { false })
+    }
+
+    @Test
     fun aFinishedCountIsAHundredPerCent() {
         assertEquals("100%", WorkFigures.figure(progress(CountUnit.Page, 340, 340)))
     }

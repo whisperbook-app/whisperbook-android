@@ -14,7 +14,7 @@ import androidx.compose.runtime.Composable
  *
  * `adb shell am start -n com.whisperbook.modular.debug/com.whisperbook.modular.ui.PreviewActivity
  * --es screen home|home-many|home-preparing|arriving|reading|preparing|speaker|contents|people|book|
- * settings|settings-nostory|voices`
+ * settings|settings-nostory|voices|home-long-title`
  */
 class PreviewActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -352,6 +352,17 @@ private fun Sample(screen: String) {
                 none,
             )
         "home-many" -> HomeScreen(SampleState.homeMany, HomeActions({}, {}, {}, {}, {}, {}), none)
+        "home-long-title" ->
+            HomeScreen(
+                SampleState.home.copy(
+                    current =
+                        SampleState.home.current!!.copy(
+                            title = "Chronicles of Amber, The - Roger Zelazny"
+                        )
+                ),
+                HomeActions({}, {}, {}, {}, {}, {}),
+                none,
+            )
         "voices" -> {
             ReadingScreen(
                 SampleState.reading,
