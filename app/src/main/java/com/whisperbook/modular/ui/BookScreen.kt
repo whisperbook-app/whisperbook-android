@@ -67,6 +67,8 @@ internal data class SetAside(val role: String, val text: String)
 
 internal class BookActions(
     val onBack: () -> Unit,
+    /** The other tab of Settings: the whole app's. */
+    val onAppSettings: () -> Unit,
     val onPrepare: () -> Unit,
     val onChapter: (ChapterToggle, Boolean) -> Unit,
     val onFirstChapters: () -> Unit,
@@ -96,9 +98,15 @@ internal fun BookScreen(
                     .verticalScroll(rememberScrollState())
                     .padding(bottom = Measure.GapShelf)
             ) {
+                SettingsTabs(
+                    SettingsTab.Story,
+                    storyOpen = true,
+                    onStory = {},
+                    onApp = actions.onAppSettings,
+                    Modifier.padding(start = Measure.TextStart, end = Measure.TextEnd, top = Measure.GapSmall),
+                )
                 PageHeader(
                     story.title,
-                    above = stringResource(R.string.settings_story),
                     below =
                         stringResource(
                             if (story.french) R.string.story_language_fr
@@ -175,14 +183,19 @@ internal fun BookScreen(
 @Composable
 private fun Narration(story: StorySettings, actions: BookActions) {
     Topic(stringResource(R.string.settings_preparation))
-    // What is happening, then how far it has come: as a story arriving on the shelf says it.
-    if (story.preparationMessage.isNotBlank())
+    // While it works: the card, as on the shelf. Otherwise what it last said, and the way to start it.
+    if (story.preparationState == "preparing")
+        WorkCard(
+            story.preparationMessage,
+            story.progress,
+            Modifier.padding(top = Measure.GapSmall),
+        )
+    else if (story.preparationMessage.isNotBlank())
         Text(
             story.preparationMessage,
             style = Type.Secondary,
             color = if (story.preparationState == "error") wb.ink else wb.soft,
         )
-    story.progress?.let { CountLine(it) }
     if (story.preparationState != "preparing")
         QuietLink(
             stringResource(

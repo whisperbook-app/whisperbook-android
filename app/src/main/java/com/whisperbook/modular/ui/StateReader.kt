@@ -239,7 +239,12 @@ internal object StateReader {
         }
 
     fun voiceName(voice: JSONObject): String =
-        voice.optString("label", Locale.forLanguageTag(voice.optString("language")).displayName)
+        named(voice)?.name
+            ?: voice.optString("label", Locale.forLanguageTag(voice.optString("language")).displayName)
+
+    /** The name and measured traits the listener sees for a book's voice ([VoiceNames]). */
+    fun named(voice: JSONObject): VoiceNames.Named? =
+        VoiceNames.of(text(voice, "engine"), voice.optString("name"), text(voice, "label"))
 
     /** The storyteller's voice: the listener's choice, else the book's main voice. */
     fun storytellerVoiceId(book: JSONObject, snapshot: JSONObject): String? =
@@ -261,6 +266,7 @@ internal object StateReader {
                 id = voice.getString("name"),
                 name = voiceName(voice),
                 engine = text(voice, "engine"),
+                named = named(voice),
                 number = index + 1,
                 selected = voice.getString("name") == selectedId,
             )

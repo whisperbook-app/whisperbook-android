@@ -25,6 +25,15 @@ internal data class Palette(
     /** The primary button, and the words on it. */
     val buttonBg: Long,
     val buttonInk: Long,
+    /**
+     * Work under way: preparation's ring, its figures and its step. A cool hue of its own, so that
+     * what is getting ready is never confused with the amber [accent] of the place in the book.
+     */
+    val work: Long,
+    /** The unfilled part of the ring and of a work line. */
+    val workTrack: Long,
+    /** The card that holds a preparation, tinted toward [work]. */
+    val workTint: Long,
 ) {
     companion object {
         val Day =
@@ -39,6 +48,9 @@ internal data class Palette(
                 accent = 0xFFA9792F,
                 buttonBg = 0xFF262B28,
                 buttonInk = 0xFFFAFAF6,
+                work = 0xFF2C6A80,
+                workTrack = 0xFFCFDDE1,
+                workTint = 0xFFF0F5F4,
             )
         val Night =
             Palette(
@@ -52,6 +64,9 @@ internal data class Palette(
                 accent = 0xFFC99A4E,
                 buttonBg = 0xFFE2DED3,
                 buttonInk = 0xFF0A0C0B,
+                work = 0xFF7FBFD3,
+                workTrack = 0xFF1C3138,
+                workTint = 0xFF0A1619,
             )
 
         /** Cloth colours of the drawn covers, the same in both themes. */

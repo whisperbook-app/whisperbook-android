@@ -33,6 +33,8 @@ import com.whisperbook.modular.R
  * belongs to one story is on that story's own page, [BookScreen].
  */
 internal data class SettingsModel(
+    /** A story is open, so Settings offers its tab, "This story", beside the app's. */
+    val storyOpen: Boolean,
     /** Size of everything stored on the device, already formatted. */
     val storage: String,
     val showArchived: Boolean,
@@ -52,6 +54,8 @@ internal data class OffloadNote(val endpoint: String, val remoteBook: String, va
 
 internal class SettingsActions(
     val onBack: () -> Unit,
+    /** The other tab of Settings: the open story's own. */
+    val onStorySettings: () -> Unit,
     val onModels: () -> Unit,
     val onCompanion: () -> Unit,
     val onKeepLocal: () -> Unit,
@@ -74,6 +78,13 @@ internal fun SettingsScreen(
                     .verticalScroll(rememberScrollState())
                     .padding(bottom = Measure.GapShelf)
             ) {
+                SettingsTabs(
+                    SettingsTab.App,
+                    storyOpen = model.storyOpen,
+                    onStory = actions.onStorySettings,
+                    onApp = {},
+                    Modifier.padding(start = Measure.TextStart, end = Measure.TextEnd, top = Measure.GapSmall),
+                )
                 PageHeader(stringResource(R.string.settings_title))
                 Column(
                     Modifier.padding(start = Measure.TextStart, end = Measure.TextEnd),

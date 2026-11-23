@@ -586,6 +586,7 @@ internal fun MainActivity.ReaderHost() {
                     opening = importing,
                     finished = finished,
                     progress = preparationProgress,
+                    step = status.optString("message").takeIf { preparing },
                 ),
                 HomeActions(
                     onContinue = { nav.open(Screen.Reading) },
@@ -734,6 +735,7 @@ internal fun MainActivity.ReaderHost() {
         Screen.Settings ->
             SettingsScreen(
                 SettingsModel(
+                    storyOpen = currentBook != null,
                     storage = android.text.format.Formatter.formatFileSize(this, storageBytes),
                     showArchived = showArchived,
                     books =
@@ -756,6 +758,7 @@ internal fun MainActivity.ReaderHost() {
                 ),
                 SettingsActions(
                     onBack = { nav.back() },
+                    onStorySettings = { nav.switchTo(Screen.Book) },
                     onModels = { modelsPanel = true },
                     onCompanion = { companionPanel = true },
                     onKeepLocal = { nextImportOffload = null },
@@ -836,6 +839,7 @@ internal fun MainActivity.ReaderHost() {
                         story,
                         BookActions(
                             onBack = { nav.back() },
+                            onAppSettings = { nav.switchTo(Screen.Settings) },
                             onPrepare = { prepare() },
                             onChapter = { chapter, included ->
                                 setChapterIncluded(chapter.id, included, snapshot)

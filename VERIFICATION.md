@@ -1,5 +1,51 @@
 # Verification — 2026-11-23
 
+## 1.5.29 / code 53 — Settings always in reach and split in two, preparation shown as a card, voices named, 2026-11-23
+
+**Branch:** `ui/settings-and-preparation`, on `develop` 1.5.27. It skips 1.5.28 / code 52, the merge queue's P7 build, which is not merged. These are the owner's remarks after looking at 1.5.27 on the phone. They kept the ported 1.2.7 UI (D2) and asked for this:
+
+1. **"When we have multiple books settings is hidden … and we should split global settings / current book settings."**
+   - The shelf's foot held "Add a story · Settings", so a long shelf pushed Settings out of sight.
+   - Settings is now a button at the top of "Your stories", beside the greeting (`SettingsButton`). "Add a story" sits at the head of the shelf; it stays at the foot only when there is no shelf.
+   - Settings has two tabs (`SettingsTabs`): **This story** (the story's own page, `BookScreen`) and **App** (`SettingsScreen`).
+     - The tabs appear only while a story is open.
+     - Switching tabs swaps the top screen (`Nav.switchTo`), so back still leads where the listener came from: the shelf or the reading page.
+     - When the story closes, its page still falls back to the shelf, as before.
+2. **"For preparation we are only putting text so the user doesn't know … widgets to catch their attention, and don't use the same font and accent on everything."**
+   - **`WorkCard`** replaces `CountLine` on the shelf (current story and a story arriving) and on This story.
+     - It is tinted toward a new work hue.
+     - A ring fills as chapters or pages are done, with the count in figures inside it: "4/8"; a share for pages or past 99.
+     - Beside the ring: a pulsing "GETTING READY", the step in the preparation's own words, and the time left.
+     - Without a count, the ring turns slowly.
+     - With the system's animations off, nothing moves.
+   - **Colour:** a cool work hue (`Palette.work`, `workTrack`, `workTint`, day and night) apart from the amber `accent` of the place in the book. Contrast is tested: text at least 4.5:1, and the ring against its track at least 3:1.
+   - **Type:** two families (`Type.Family` and `Type.Ui`).
+     - The serif stays for the book: its text, titles, chapters and people.
+     - The interface moves to the platform sans: labels, buttons, links, states and figures, with tabular digits.
+     - New roles: `Eyebrow`, `Tab`, `Stage`, `Figure`, `FigureCompact` and `FigureNote`.
+3. **"Give the voice models proper names and descriptions."**
+   - Supertonic's ten presets are shown as Claire, Maya, Elise, Lucie, Nora, Hugo, Adrian, Simon, Marc and Leon (`VoiceNames`). Each comes with what was measured: "Female voice · mid pitch · even pace".
+   - Piper's voices keep their own names, without "Piper". Books keep their recorded labels; the name is given when a voice is shown, so older books get it too.
+   - **The descriptions are measured, not written by ear.** Takes of the owner's English book were read from the phone's store, read-only: 1 to 6 takes per preset, 4 s each. For each take: the median pitch of the voiced frames, by autocorrelation, and characters per second.
+     - Presets 0–4 measured 172–219 Hz, and 5–9 measured 93–124 Hz. This agrees with Supertonic's F and M labels.
+     - Presets 3 and 7 had only two and one short takes, so no pace is claimed for them.
+     - The table is in `VoiceNames.kt`. The copied audio was deleted after measuring.
+
+**Measured along the way, not changed here (the owner's third question):** no voice is chosen by gender.
+- Voice's `voice.suggest` (identical on `release/1.1`) gives the storyteller the first voice, preset 0, measured as a female voice at 190 Hz. It gives the characters presets 1 to 9 in turn, by candidate id.
+- Cast's candidates carry no gender. So a first-person male narrator, as in *Nine Princes in Amber*, gets a female voice unless the listener changes it.
+- Fixing that spans Cast, Voice and the contracts, so it is proposed as its own piece of work.
+
+**Checked here:**
+- `testDebugUnitTest`: **265 tests, 0 failures** (250 before).
+  - New: 6 in `VoiceNamesTest`; 6 in `SettingsAndWorkTest` (tabs keep the way back, the ring's figures and sizes); 2 contrast checks in `ThemeContrastTest`, with 5 new pairs.
+- `lintDebug`: 0 errors and 8 warnings, the same 8 as before. My first build added a locale read inside a composable and an unused string; both were fixed.
+- `assembleDebug` and `assembleDebugAndroidTest` build. `app-debug.apk` is `6961ac8ef87f9b98…`. It holds Voice `b794413044fe3a84…`, Cast `31e5111e864ec780…`, Conductor `ac77abe469af103f…` and Document `e4e7c41c658139f0…`, as 1.5.27 does.
+- **Seen on the emulator** (Pixel 10, API 37), through the debug `PreviewActivity`, by day and by night. Screens: `home-many` (a shelf of eight), `home-preparing`, `arriving`, `book`, `settings`, `settings-nostory` and `voices`.
+  - That review fixed three things: "11/36" overflowed the ring (now a smaller size past four characters); "This story" was said twice on the story's page; and the line under the step repeated the ring's count (it now gives the time left).
+
+**Not checked:** the phone, and the screens with a real book. The emulator shows the preview's authored samples only.
+
 ## 1.5.27 / code 51 — once the import has ended, the warm-ups still running get normal priority, 2026-11-23
 
 **Branch:** `perf/warm-ups-on-demand`, on 1.5.26. The merge queue's P5, continued.

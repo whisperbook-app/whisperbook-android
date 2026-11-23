@@ -15,6 +15,11 @@ class ThemeContrastTest {
             "reading text on surface" to (p.text to p.surface),
             "secondary text on surface" to (p.soft to p.surface),
             "words on the primary button" to (p.buttonInk to p.buttonBg),
+            "work figures on page" to (p.work to p.bg),
+            "work figures on surface" to (p.work to p.surface),
+            "work figures on their card" to (p.work to p.workTint),
+            "ink on the work card" to (p.ink to p.workTint),
+            "secondary text on the work card" to (p.soft to p.workTint),
         )
 
     private fun check(name: String, palette: Palette) {
@@ -35,6 +40,19 @@ class ThemeContrastTest {
         listOf(Palette.Day, Palette.Night).forEach { p ->
             assertTrue(Palette.contrast(p.ink, p.bg) > Palette.contrast(p.text, p.bg))
         }
+    }
+
+    @Test
+    fun theWorkRingStandsOutFromItsTrackInBothThemes() {
+        // A graphical object: 3:1 (WCAG 1.4.11).
+        listOf(Palette.Day, Palette.Night).forEach { p ->
+            assertTrue(Palette.contrast(p.work, p.workTrack) >= 3.0)
+        }
+    }
+
+    @Test
+    fun workIsNotTheAccentOfThePlaceInTheBook() {
+        listOf(Palette.Day, Palette.Night).forEach { p -> assertTrue(p.work != p.accent) }
     }
 
     @Test

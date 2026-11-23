@@ -169,6 +169,8 @@ internal data class VoiceChoice(
     /** The voice's place in the book's list, counted from one. */
     val number: Int,
     val selected: Boolean,
+    /** Its name and measured traits, for the voices [VoiceNames] knows. */
+    val named: VoiceNames.Named? = null,
 )
 
 /** The voices a person (or one line) can speak in: the book's own offline voices. */
@@ -191,10 +193,11 @@ internal fun VoiceSheet(title: String, voices: List<VoiceChoice>, actions: Voice
                         voice.selected,
                         { actions.onChoose(voice) },
                         note =
-                            stringResource(
-                                R.string.voice_offline,
-                                voice.engine ?: stringResource(R.string.voice_numbered, voice.number),
-                            ),
+                            voice.named?.let { Wording.voiceTraits(it) }
+                                ?: stringResource(
+                                    R.string.voice_offline,
+                                    voice.engine ?: stringResource(R.string.voice_numbered, voice.number),
+                                ),
                     )
                 }
                 Hairline()

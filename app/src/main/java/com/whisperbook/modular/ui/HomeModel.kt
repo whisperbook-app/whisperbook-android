@@ -25,6 +25,8 @@ internal data class CurrentStory(
     val finished: Boolean = false,
     /** While its narration is being prepared: which chapter, of how many. */
     val progress: Progress? = null,
+    /** While it is being prepared: the step, in the preparation's own words. */
+    val step: String? = null,
 )
 
 internal data class ShelfStory(
@@ -141,6 +143,7 @@ internal object Home {
         opening: Boolean,
         finished: Boolean = false,
         progress: Progress? = null,
+        step: String? = null,
     ): HomeModel =
         HomeModel(
             greeting = greetingFor(hour),
@@ -156,6 +159,7 @@ internal object Home {
                         ready = ready,
                         finished = finished,
                         progress = progress.takeUnless { finished },
+                        step = step?.takeIf { progress != null && !finished && it.isNotBlank() },
                     ),
             shelf =
                 shelf

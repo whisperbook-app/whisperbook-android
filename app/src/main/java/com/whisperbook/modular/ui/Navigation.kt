@@ -33,6 +33,13 @@ internal object Navigation {
     /** One step back; the shelf is the last screen and stays. */
     fun back(stack: List<Screen>): List<Screen> = if (stack.size > 1) stack.dropLast(1) else stack
 
+    /**
+     * The top screen swapped for [screen], what is under it kept: going from one tab of Settings to the
+     * other, back still leads where the listener came from (the shelf or the reading page).
+     */
+    fun switchTo(stack: List<Screen>, screen: Screen): List<Screen> =
+        if (stack.last() == screen) stack else stack.dropLast(1) + screen
+
     /** A screen that needs an open story falls back to the shelf when there is none. */
     fun without(stack: List<Screen>, story: Boolean): List<Screen> =
         if (story) stack
@@ -56,6 +63,11 @@ internal class Nav(initial: List<Screen>) {
 
     fun back() {
         stack = Navigation.back(stack)
+    }
+
+    /** Swaps the top screen for [screen], keeping what is under it: the tabs of Settings. */
+    fun switchTo(screen: Screen) {
+        stack = Navigation.switchTo(stack, screen)
     }
 
     fun requireStory(story: Boolean) {

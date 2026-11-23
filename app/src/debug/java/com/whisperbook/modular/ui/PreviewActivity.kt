@@ -13,7 +13,8 @@ import androidx.compose.runtime.Composable
  * reads the library or the native processors, and nothing a tap does is carried out.
  *
  * `adb shell am start -n com.whisperbook.modular.debug/com.whisperbook.modular.ui.PreviewActivity
- * --es screen home|home-preparing|arriving|reading|preparing|speaker|contents|people|book|settings`
+ * --es screen home|home-many|home-preparing|arriving|reading|preparing|speaker|contents|people|book|
+ * settings|settings-nostory|voices`
  */
 class PreviewActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -119,6 +120,18 @@ private object SampleState {
             ShelfFact(idFor("nine-tales", 3), "Nine Tales", true, 1),
         )
 
+    /** A full shelf: enough books that the foot of the page is far below the fold. */
+    val manyBooks =
+        shelf +
+            listOf(
+                ShelfFact(idFor("the-salt-road", 0), "The Salt Road", true, 4),
+                ShelfFact(idFor("harbour-lights", 1), "Harbour Lights", false, null),
+                ShelfFact(idFor("a-year-in-provence-notes", 2), "Notes from the Hill Country", true, 9),
+                ShelfFact(idFor("the-glass-house", 3), "The Glass House", false, null),
+                ShelfFact(idFor("letters-home", 0), "Letters Home", true, 2),
+                ShelfFact(idFor("the-tide-clock", 1), "The Tide Clock", false, null),
+            )
+
     val home =
         Home.build(
             hour = 21,
@@ -172,6 +185,22 @@ private object SampleState {
             import = null,
             opening = false,
             progress = preparing,
+            step = "Preparing the next part of chapter 4",
+        )
+
+    val homeMany =
+        Home.build(
+            hour = 21,
+            currentId = idFor("the-long-road", 0),
+            currentName = "The Long Road",
+            started = true,
+            chapter = chapterNames[2],
+            ready = twelve,
+            shelf = manyBooks,
+            import = null,
+            opening = false,
+            progress = preparing,
+            step = "Preparing the next part of chapter 4",
         )
 
     /** A long PDF arriving: its people are being found, chapter eleven of thirty-six. */
@@ -246,6 +275,7 @@ private object SampleState {
 
     val settings =
         SettingsModel(
+            storyOpen = true,
             storage = "1.2 GB",
             showArchived = false,
             books =
@@ -258,6 +288,21 @@ private object SampleState {
         )
 
     val speaker = SpeakerSheet.build(PICKED, lines, people.take(2))!!
+
+    /** The ten Supertonic voices as a book records them (labels "Supertonic F1" to "M5"). */
+    val bookVoices =
+        org.json.JSONObject().put(
+            "voices",
+            org.json.JSONArray(
+                (0..9).map {
+                    org.json.JSONObject()
+                        .put("name", it.toString())
+                        .put("language", "en")
+                        .put("label", if (it < 5) "Supertonic F${it + 1}" else "Supertonic M${it - 4}")
+                        .put("engine", "Supertonic 3")
+                }
+            ),
+        )
 }
 
 @Composable
@@ -297,15 +342,33 @@ private fun Sample(screen: String) {
         "book" ->
             BookScreen(
                 SampleState.story,
-                BookActions({}, {}, { _, _ -> }, {}, {}, {}, {}, {}, {}, {}, {}, {}),
+                BookActions({}, {}, {}, { _, _ -> }, {}, {}, {}, {}, {}, {}, {}, {}, {}),
                 none,
             )
-        "settings" ->
+        "settings", "settings-nostory" ->
             SettingsScreen(
-                SampleState.settings,
-                SettingsActions({}, {}, {}, {}, {}, {}, {}),
+                SampleState.settings.copy(storyOpen = screen == "settings"),
+                SettingsActions({}, {}, {}, {}, {}, {}, {}, {}),
                 none,
             )
+        "home-many" -> HomeScreen(SampleState.homeMany, HomeActions({}, {}, {}, {}, {}, {}), none)
+        "voices" -> {
+            ReadingScreen(
+                SampleState.reading,
+                markedLineId = SampleState.SPOKEN,
+                listState = rememberLazyListState(),
+                canReadOn = false,
+                away = false,
+                underSheet = true,
+                actions = readingActions,
+                notice = none,
+            )
+            VoiceSheet(
+                "The storyteller",
+                StateReader.voiceChoices(SampleState.bookVoices, "0"),
+                VoiceActions({}, {}, {}),
+            )
+        }
         "home-preparing" ->
             HomeScreen(SampleState.homePreparing, HomeActions({}, {}, {}, {}, {}, {}), none)
         "arriving" -> HomeScreen(SampleState.arriving, HomeActions({}, {}, {}, {}, {}, {}), none)

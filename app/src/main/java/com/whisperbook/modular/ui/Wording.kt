@@ -156,6 +156,45 @@ internal object Wording {
             }
         }
 
+    /**
+     * "Female voice · mid pitch · even pace": what was measured of a voice ([VoiceNames]); null for a
+     * voice whose gender was not measured (Piper's), which keeps its engine line instead.
+     */
+    @Composable
+    fun voiceTraits(named: VoiceNames.Named): String? {
+        val gender = named.gender ?: return null
+        val parts =
+            listOfNotNull(
+                stringResource(
+                    when (gender) {
+                        VoiceNames.Gender.Female -> R.string.voice_female
+                        VoiceNames.Gender.Male -> R.string.voice_male
+                    }
+                ),
+                named.pitch?.let {
+                    stringResource(
+                        when (it) {
+                            VoiceNames.Pitch.Deep -> R.string.voice_pitch_deep
+                            VoiceNames.Pitch.Lower -> R.string.voice_pitch_lower
+                            VoiceNames.Pitch.Middle -> R.string.voice_pitch_middle
+                            VoiceNames.Pitch.Higher -> R.string.voice_pitch_higher
+                            VoiceNames.Pitch.High -> R.string.voice_pitch_high
+                        }
+                    )
+                },
+                named.pace?.let {
+                    stringResource(
+                        when (it) {
+                            VoiceNames.Pace.Unhurried -> R.string.voice_pace_unhurried
+                            VoiceNames.Pace.Even -> R.string.voice_pace_even
+                            VoiceNames.Pace.Brisk -> R.string.voice_pace_brisk
+                        }
+                    )
+                },
+            )
+        return parts.joinToString(" · ")
+    }
+
     /** "Getting ready · chapter 4 of 8 · about forty-five minutes left": narration, on the shelf. */
     @Composable
     fun gettingReady(progress: Progress): String {

@@ -5,33 +5,46 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 
 /**
- * Every font decision of the app lives in this file: the family, and each named text role with its
+ * Every font decision of the app lives in this file: the families, and each named text role with its
  * size, line height, weight and slant. Screens use the roles and never name a font or a text size.
  *
- * The design sets everything, reading text and interface alike, in ONE family: Literata. Its font
- * files are not in the project yet, so [Family] is the platform serif for now. To use Literata: add
- * its files under res/font and point [Family] at them. Nothing else changes.
+ * Two families, each with its own job (the owner, 2026-11-23: not the same font on everything):
+ * - [Family], the book's voice: the story's text, titles, chapters and people. Literata in the
+ *   design; its font files are not in the project yet, so it is the platform serif for now.
+ * - [Ui], the app's voice: labels, buttons, links, states, and every figure, with tabular digits so
+ *   counts do not shift as they change. The platform sans.
  */
 internal object Type {
-    /** The one family. Literata in the design. */
+    /** The book's family. Literata in the design. */
     val Family: FontFamily = FontFamily.Serif
+
+    /** The interface's family. */
+    val Ui: FontFamily = FontFamily.SansSerif
 
     private fun role(
         size: Int,
         line: Int,
         weight: FontWeight = FontWeight.Normal,
         italic: Boolean = false,
+        family: FontFamily = Family,
+        tracking: Double = 0.0,
     ) =
         TextStyle(
-            fontFamily = Family,
+            fontFamily = family,
             fontWeight = weight,
             fontStyle = if (italic) FontStyle.Italic else FontStyle.Normal,
             fontSize = size.sp,
             lineHeight = line.sp,
+            letterSpacing = tracking.em,
+            fontFeatureSettings = if (family == Ui) "tnum" else null,
         )
+
+    private fun ui(size: Int, line: Int, weight: FontWeight = FontWeight.Normal, tracking: Double = 0.0) =
+        role(size, line, weight, family = Ui, tracking = tracking)
 
     /** The title of a screen or a chapter. */
     val Display = role(32, 40, FontWeight.Medium)
@@ -61,17 +74,37 @@ internal object Type {
     val Row = role(17, 24)
     val RowStrong = role(17, 24, FontWeight.Medium)
 
-    // Interface, 16 and 15
-    val Button = role(17, 24, FontWeight.Medium)
-    val ButtonOutline = role(16, 22, FontWeight.Medium)
-    val ButtonSmall = role(15, 20, FontWeight.Medium)
-    val Link = role(16, 24)
-    val Pace = role(16, 22)
-    val Label = role(15, 20)
-    val Note = role(15, 22)
+    // Interface, in the sans, 17 to 13
+    val Button = ui(17, 24, FontWeight.Medium)
+    val ButtonOutline = ui(16, 22, FontWeight.Medium)
+    val ButtonSmall = ui(15, 20, FontWeight.Medium)
+    val Link = ui(16, 24)
+    val Pace = ui(16, 22)
+    val Label = ui(15, 20)
+    val Note = ui(15, 22)
 
     /** Secondary lines: states, voices, what is ready. */
-    val Secondary = role(14, 20)
+    val Secondary = ui(14, 20)
+
+    /** The head of a group of settings or a small caption over a count: spaced capitals. */
+    val Eyebrow = ui(12, 16, FontWeight.Medium, tracking = 0.08)
+
+    /** A tab of Settings. */
+    val Tab = ui(15, 20, FontWeight.Medium)
+
+    // Preparation: the step being worked on, and its count in figures.
+
+    /** What preparation is doing now, beside its count. */
+    val Stage = ui(17, 22, FontWeight.Medium)
+
+    /** The count inside the preparation's ring: "4/8", "43%". */
+    val Figure = ui(22, 26, FontWeight.SemiBold, tracking = -0.02)
+
+    /** The same count when it is five characters or more: "11/36". */
+    val FigureCompact = ui(17, 20, FontWeight.SemiBold, tracking = -0.02)
+
+    /** The count's smaller companion: "of 8 chapters", "left". */
+    val FigureNote = ui(13, 16)
 
     // The cover is a drawn picture: its title is sized in dp with the cover (see Measure), not by
     // the font scale. Its family and weight are still decided here.
@@ -89,13 +122,13 @@ internal object Type {
                 headlineSmall = SheetTitle,
                 titleLarge = Heading,
                 titleMedium = RowStrong,
-                titleSmall = base.titleSmall.copy(fontFamily = Family),
+                titleSmall = base.titleSmall.copy(fontFamily = Ui),
                 bodyLarge = Row,
                 bodyMedium = Note,
                 bodySmall = Secondary,
                 labelLarge = ButtonSmall,
-                labelMedium = base.labelMedium.copy(fontFamily = Family),
-                labelSmall = base.labelSmall.copy(fontFamily = Family),
+                labelMedium = base.labelMedium.copy(fontFamily = Ui),
+                labelSmall = base.labelSmall.copy(fontFamily = Ui),
             )
         }
 }

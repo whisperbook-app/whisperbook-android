@@ -33,6 +33,10 @@ internal data class WbColors(
     val accent: Color,
     val buttonBg: Color,
     val buttonInk: Color,
+    /** Work under way: preparation's ring, figures and step. */
+    val work: Color,
+    val workTrack: Color,
+    val workTint: Color,
 ) {
     /** The page behind a sheet stays visible: the sheet dims nothing. */
     val sheetScrim: Color
@@ -60,6 +64,9 @@ internal data class WbColors(
                 accent = Color(palette.accent),
                 buttonBg = Color(palette.buttonBg),
                 buttonInk = Color(palette.buttonInk),
+                work = Color(palette.work),
+                workTrack = Color(palette.workTrack),
+                workTint = Color(palette.workTint),
             )
 
         val Day = of(Palette.Day, night = false)
@@ -129,6 +136,18 @@ internal object Measure {
     val LeaderRise = 5.dp
     val UnderlineDrop = 6.dp
     val ProgressLine = 3.dp
+
+    // Preparation's card: the ring, its stroke, and the gap between it and the words.
+    val Ring = 76.dp
+    val RingSmall = 52.dp
+    val RingStroke = 6.dp
+    val RingStrokeSmall = 4.dp
+    val WorkPulse = 8.dp
+
+    // Settings' tabs, and the settings button at the top of a page.
+    val TabHeight = 40.dp
+    val TabPad = 4.dp
+    val TabSide = 16.dp
     val ChoiceMark = 20.dp
     val ChoiceDot = 10.dp
 

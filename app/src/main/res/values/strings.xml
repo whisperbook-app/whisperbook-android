@@ -34,6 +34,14 @@
     <string name="add_story">Add a story</string>
     <string name="opening_story">Opening your story…</string>
     <string name="settings">Settings</string>
+    <string name="settings_tab_story">This story</string>
+    <string name="settings_tab_app">App</string>
+    <!-- Preparation's card (WorkCard) -->
+    <string name="work_eyebrow">Getting ready</string>
+    <string name="work_starting">Starting</string>
+    <string name="work_unit_chapters">chapters</string>
+    <string name="work_unit_pages">pages</string>
+    <string name="work_done">done</string>
 
     <!-- A story arriving (import), on Your stories -->
     <string name="arriving_pages">Page %1$d of %2$d</string>
@@ -192,6 +200,17 @@
     <string name="prepare_narration">Prepare narration</string>
     <string name="voice_offline">%1$s · Offline</string>
     <string name="voice_numbered">Voice %1$d</string>
+    <!-- What was measured of a voice (VoiceNames): "Female voice · mid pitch · even pace" -->
+    <string name="voice_female">Female voice</string>
+    <string name="voice_male">Male voice</string>
+    <string name="voice_pitch_deep">deep</string>
+    <string name="voice_pitch_lower">lower pitch</string>
+    <string name="voice_pitch_middle">mid pitch</string>
+    <string name="voice_pitch_higher">higher pitch</string>
+    <string name="voice_pitch_high">high pitch</string>
+    <string name="voice_pace_unhurried">unhurried</string>
+    <string name="voice_pace_even">even pace</string>
+    <string name="voice_pace_brisk">brisk pace</string>
 
     <!-- More for this line -->
     <string name="line_tools_title">More for this line</string>
@@ -230,7 +249,6 @@
     <string name="archive_text">It will leave your library. Sources, recordings and corrections remain on this device; archiving does not reclaim storage.</string>
     <string name="archive_confirm">Archive book</string>
     <string name="archive_keep">Keep book</string>
-    <string name="settings_story">This story</string>
     <string name="story_language_en">English · On this device</string>
     <string name="story_language_fr">French · On this device</string>
     <string name="settings_preparation">Narration</string>
