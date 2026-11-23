@@ -1,5 +1,33 @@
 # Verification — 2026-11-23
 
+## 1.5.27 / code 51 — once the import has ended, the warm-ups still running get normal priority, 2026-11-23
+
+**Branch:** `perf/warm-ups-on-demand`, on 1.5.26. The merge queue's P5, continued.
+
+**1.5.26 on the phone,** recorded here as promised (2026-11-23, screen woken, on battery, each run from 31 °C; 1.5.25 and 1.5.26 each started from the same copy of the app's data; `whisperbook-speaker-model` `docs/merge-queue.md`):
+
+| Seconds from the import's start to the first take | 1.5.25 | 1.5.26 |
+|---|---|---|
+| Chapter 14, new characters | 52.2 | 49.3 |
+| Chapter 15, new characters | 69.7 | 67.3 |
+| Chapter 18, no new character | 41.0 | 35.2 |
+| — from the import's end | 23.7 | **20.7** |
+
+- **It passes the queue's mark:** quicker with no new character, and no slower with new characters. `develop` was fast-forwarded to it.
+- **Less than expected at chapter 18:** the worker went on 0.3 s after the import instead of 8.8 s, but gained only 3.0 s.
+  - The closure warm-up took 23.7 s at background priority and ended 9 s after the import.
+  - The worker's first check after its plan, the next part's grants, waited 6.0 s for it through `GrantDiscovery`'s lock.
+
+**Changed:**
+- **`WarmUps.hurry()`:** gives the threads of the warm-ups still running their normal priority back, for the rest of each task.
+  - `start` records each task's thread while it runs.
+  - Raising goes through `android.os.Process.setThreadPriority(tid, THREAD_PRIORITY_DEFAULT)`. `atBackgroundPriority` gives the thread back its own priority when the task ends.
+- **`PreparationService`** calls it once the chapter is attributed. The import no longer needs the cores, so they are not kept from it any more.
+
+**Checked here:** `testDebugUnitTest` **250 tests, 0 failures**. The 2 new ones in `WarmUpsTest` did not compile before `hurry` existed. `lintDebug` 0 errors, the same 15 warnings as 1.5.26, none in the files this changes. The APKs build: 1.5.27, code 51, Voice `b794413044fe3a84…`.
+
+**Not checked:** the phone. The next run compares it with 1.5.26 at chapter 18, from the copy of the app's data the phone keeps from before it.
+
 ## 1.5.26 / code 50 — the worker waits for the warm-ups only before it accepts new characters, 2026-11-23
 
 **Branch:** `perf/warm-ups-on-demand`, from `develop` at 1.5.25. The merge queue's P5 (`whisperbook-speaker-model`, `docs/merge-queue.md`; the owner: "Yes, do P5").

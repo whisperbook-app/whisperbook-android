@@ -1273,7 +1273,11 @@ class PreparationService : Service() {
                                     )
                                     if (!warming) android.util.Log.i("WhisperbookPreparation", "The last chapter's warm-ups still run; none started for this one")
                                     awaitChapter(attempt, chapterId)
-                                    android.util.Log.i("WhisperbookPreparation", "Chapter $chapterId attributed; preparation goes on in this process")
+                                    // The import no longer needs the cores: what is left of the warm-ups is in this
+                                    // worker's way now, so it runs at normal priority (the merge queue's P5).
+                                    val hurried = warmUps.hurry()
+                                    android.util.Log.i("WhisperbookPreparation", "Chapter $chapterId attributed; preparation goes on in this process" +
+                                        if (hurried > 0) "; $hurried warm-ups still running, now at normal priority" else "")
                                     restartBookId = id
                                     nextVoice = requestedVoice
                                     restartRequested = true
