@@ -39,6 +39,8 @@ class PreparationService : Service() {
     private var placeSelection: SessionPlanner.Selection? = null
     /** Held while a run prepares, so that it goes on with the screen off. */
     private val keepAwake by lazy { KeepAwake.of(this, "whisperbook:preparation") }
+    /** Started beside a chapter's import; they outlive the run that started them, as the caches they fill do. */
+    private val warmUps = WarmUps(scope)
 
     /** Where [chapterId] stands among the chosen chapters; the selection is read once a run. */
     private fun placeOf(book: JSONObject, chapterId: String?): Pair<Int, Int>? {
@@ -1243,21 +1245,22 @@ class PreparationService : Service() {
                                     // Meanwhile this worker checks the files the chapter's first acceptance reads, and has
                                     // Cast read what its reconciliation will, each of which it would otherwise do only once
                                     // the import is done. Both leave warm caches only, side by side; a failure here is the
-                                    // acceptance's to report. The worker goes on once both have ended. They run at background
-                                    // priority: on a 4-core emulator, at normal priority, they made the import itself 7–9 s
-                                    // slower (whisperbook-speaker-model, phase 4, step 5).
+                                    // acceptance's to report. They run at background priority: on a 4-core emulator, at
+                                    // normal priority, they made the import itself 7–9 s slower. The worker does not wait
+                                    // for them once the chapter is attributed, only before it accepts new characters
+                                    // (WarmUps; whisperbook-speaker-model, phase 4, step 5, and the merge queue's P5).
                                     val roots = ChapterHandover.warmRoots(fresh.optJSONObject("candidates"),
                                         head.optLong("cast_revision"), head.optJSONObject("cast_snapshot_ref"))
-                                    coroutineScope {
-                                        launch(Dispatchers.IO) {
+                                    val warming = warmUps.start(
+                                        {
                                             val started = SystemClock.elapsedRealtime()
                                             val checked = runCatching { atBackgroundPriority { composition.closure(roots).size } }
                                             val ms = SystemClock.elapsedRealtime() - started
                                             android.util.Log.i("WhisperbookPreparation", checked.fold(
                                                 { "Checked $it files for the chapter's characters in $ms ms, while it was attributed" },
                                                 { "Could not check the chapter's character files ahead (${it.javaClass.simpleName}, $ms ms)" }))
-                                        }
-                                        launch(Dispatchers.IO) {
+                                        },
+                                        {
                                             val started = SystemClock.elapsedRealtime()
                                             val warmed = runCatching { atBackgroundPriority { composition.warmCastReconcile(id) } }
                                             val ms = SystemClock.elapsedRealtime() - started
@@ -1266,9 +1269,10 @@ class PreparationService : Service() {
                                                     "Warmed Cast for the chapter's characters: ${answer.optInt("mention_sets")} mention sets in $ms ms, while it was attributed"
                                                     else "Could not warm Cast ahead (${answer.optJSONObject("error")?.optString("code")}, $ms ms)" },
                                                 { "Could not warm Cast ahead (${it.javaClass.simpleName}, $ms ms)" }))
-                                        }
-                                        awaitChapter(attempt, chapterId)
-                                    }
+                                        },
+                                    )
+                                    if (!warming) android.util.Log.i("WhisperbookPreparation", "The last chapter's warm-ups still run; none started for this one")
+                                    awaitChapter(attempt, chapterId)
                                     android.util.Log.i("WhisperbookPreparation", "Chapter $chapterId attributed; preparation goes on in this process")
                                     restartBookId = id
                                     nextVoice = requestedVoice
@@ -1305,7 +1309,10 @@ class PreparationService : Service() {
                             for (binding in composition.windowItems(head, "candidate_bindings"))
                                 unbound.remove(binding.getString("candidate_id"))
                             if (unbound.isNotEmpty()) {
-                                // One reconciliation for every new character of the chapter, not one each.
+                                // One reconciliation for every new character of the chapter, not one each. It reads what
+                                // the warm-ups started beside the import read, so it waits for those still running.
+                                val waited = warmUps.await()
+                                if (waited > 0) android.util.Log.i("WhisperbookPreparation", "Waited $waited ms for the warm-ups before accepting the chapter's characters")
                                 currentCoroutineContext().ensureActive()
                                 composition.acceptCharacterProposals(id, unbound.toList())
                                 continue@preparation

@@ -1,5 +1,32 @@
 # Verification — 2026-11-23
 
+## 1.5.26 / code 50 — the worker waits for the warm-ups only before it accepts new characters, 2026-11-23
+
+**Branch:** `perf/warm-ups-on-demand`, from `develop` at 1.5.25. The merge queue's P5 (`whisperbook-speaker-model`, `docs/merge-queue.md`; the owner: "Yes, do P5").
+
+**Why:** on the phone (1.5.21, `docs/phase-4.md`, step 5), each of the two warm-ups started beside a chapter's import took about 20 s at background priority, against the import's 15 s, and the worker waited for both. With new characters, the start was 3.8 s quicker than 1.5.20's. With none, it was 8.1 s slower: 7.2 s of it went on waiting for work that chapter did not need.
+
+**Changed:**
+- **`WarmUps`** (new): starts the closure check and Cast's warm-up side by side in the service's scope, so they outlive the wait for the import and the run that started them.
+  - It starts no second set while the last one still runs.
+  - A failing warm-up ends alone.
+  - `await()` waits for those still running.
+- **`PreparationService`:**
+  - Once the chapter is attributed, the worker goes on at once.
+  - It calls `warmUps.await()` only before `acceptCharacterProposals`, the step that reads what both warm, and logs how long it waited.
+  - A check the worker makes in the meantime still waits for the warm one, through `GrantDiscovery.discover`'s lock (already `@Synchronized`), and then finds its caches warm.
+
+**Not changed:**
+- The two warm-ups themselves, their priority, Cast, and the native calls.
+- The other half of P5, the app and Cast both checking the same files: each verifies the bytes it reads itself. Removing one means trusting the other's check, a contract decision for the owner.
+
+**Checked here** (development machine, `scripts/build-android.sh`):
+- `testDebugUnitTest`: **248 tests, 0 failures**. The 5 new ones are in `WarmUpsTest`; they failed to compile before `WarmUps` existed.
+- `lintDebug`: 0 errors and 15 warnings, none in the files this changes. They are dependency versions, the manifest, `CompanionClient`, `ModelPacks` and `NativeComposition`. This count includes `GradleDependency` and `NewerVersionAvailable`.
+- The debug and test APKs build. The APK's Voice library is 1.1.2, `b794413044fe3a84…`.
+
+**Not checked:** the phone. P5's runs there compare this build with 1.5.25 at the same chapters, from the same copy of the app's data.
+
 ## 1.5.25 / code 49 — Voice back to 1.1.2, after the phone's A/B of 1.5.21, 1.5.22 and 1.5.23, 2026-11-23
 
 **Branch:** `develop`. 1.5.24 with the Voice library of 1.5.22.
