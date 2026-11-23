@@ -1,6 +1,11 @@
 package com.whisperbook.modular.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -11,8 +16,12 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.platform.LocalAccessibilityManager
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.media3.common.Player
@@ -23,7 +32,8 @@ import com.whisperbook.modular.CompanionPanel
 import com.whisperbook.modular.ListeningSession
 import com.whisperbook.modular.MainActivity
 import com.whisperbook.modular.ModelPacks
-import com.whisperbook.modular.ModelPanel
+import com.whisperbook.modular.ModelPackFacts
+import com.whisperbook.modular.CastRouting
 import com.whisperbook.modular.R
 import com.whisperbook.modular.ReaderLibrary
 import com.whisperbook.modular.SessionPlanner
@@ -33,8 +43,13 @@ import com.whisperbook.modular.WindowReader
 import java.io.File
 import java.util.Calendar
 import java.util.UUID
+import android.os.SystemClock
+import kotlin.math.abs
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -115,7 +130,11 @@ internal fun MainActivity.ReaderHost() {
     var addStory by remember { mutableStateOf(false) }
     var linkDialog by remember { mutableStateOf(false) }
     var address by remember { mutableStateOf("") }
-    var modelsPanel by remember { mutableStateOf(false) }
+    // The model pages: the packs' facts, re-read while a model page is shown, and the pack opened.
+    val modelPacks = remember { ModelPacks(this) }
+    var packFacts by remember { mutableStateOf(emptyList<PackFacts>()) }
+    var packsChanged by remember { mutableIntStateOf(0) }
+    var openPack by rememberSaveable { mutableStateOf<String?>(null) }
     var companionPanel by remember { mutableStateOf(false) }
     var deleteCandidate by remember { mutableStateOf<LibraryBook?>(null) }
     var deletingId by remember { mutableStateOf<String?>(null) }
@@ -152,9 +171,9 @@ internal fun MainActivity.ReaderHost() {
     var jumpToTop by remember { mutableStateOf(false) }
 
     LaunchedEffect(nav.current, bookId, libraryChanges) {
-        if (nav.current == Screen.Home || nav.current == Screen.Settings)
+        if (nav.current == Screen.Home || nav.current == Screen.Library)
             withContext(Dispatchers.IO) {
-                // Archived books too: Settings offers them only when there is one.
+                // Archived books too: the library offers them only when there is one.
                 val books = composition.bookSummaries(includeArchived = true)
                 savedBooks = books
                 storageBytes = composition.storageBytes()
@@ -165,10 +184,27 @@ internal fun MainActivity.ReaderHost() {
             }
     }
     // A sweep put off while a worker ran is done when the library is looked at again.
-    LaunchedEffect(nav.current == Screen.Settings) {
-        if (nav.current == Screen.Settings && deletingId == null) {
+    LaunchedEffect(nav.current == Screen.Library) {
+        if (nav.current == Screen.Library && deletingId == null) {
             val swept = withContext(Dispatchers.IO) { runCatching { composition.sweepIfPending() }.getOrNull() }
             if (swept != null && !swept.deferred && swept.deleted > 0) libraryChanges++
+        }
+    }
+
+    // The packs' facts: read once when Settings opens, and every 0.7 s on the model pages, as the
+    // earlier Offline models sheet re-read them while it was up.
+    val onModelPages = nav.current == Screen.Models || nav.current == Screen.ModelPack
+    LaunchedEffect(onModelPages, nav.current == Screen.Settings, packsChanged) {
+        if (!onModelPages && nav.current != Screen.Settings) return@LaunchedEffect
+        val npu = CastRouting.npuDevice(CastRouting.deviceSoc())
+        val gpu = CastRouting.gpuDevice(CastRouting.deviceSocManufacturer())
+        while (true) {
+            withContext(Dispatchers.IO) {
+                runCatching { ModelPackFacts.read(this@ReaderHost, modelPacks, npu, gpu) }
+                    .onSuccess { packFacts = it }
+            }
+            if (!onModelPages) break
+            delay(700)
         }
     }
 
@@ -398,18 +434,117 @@ internal fun MainActivity.ReaderHost() {
             else "window_next_cursor"
         )
 
-    // Keep the line being heard in view; on opening the page, start at the listener's place.
+    // On opening the page, start at the listener's place; a picked line is brought to the top, above
+    // the sheet. While the story plays, the scroll below follows the voice.
     var settledFor by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(nav.current, reading.spokenLineId, playing, items.size, pickedLineId) {
+    LaunchedEffect(nav.current, reading.spokenLineId, items.size, pickedLineId) {
         if (nav.current != Screen.Reading) return@LaunchedEffect
         val target = pickedLineId ?: reading.spokenLineId
         val at = reading.indexOf(target)
         if (at < 0) return@LaunchedEffect
         val first = settledFor != bookId
-        if (pickedLineId != null || playing || first) {
+        if (pickedLineId != null || first) {
             val index = at + if (away) 1 else 0
-            if (first) readerList.scrollToItem(index) else readerList.animateScrollToItem(index)
+            if (first) {
+                readerList.scrollToItem(index)
+                // What came before shows above the place, which sits on the reading line.
+                if (pickedLineId == null)
+                    readerList.scrollBy(-readerList.layoutInfo.viewportSize.height * Follow.ANCHOR)
+            } else readerList.animateScrollToItem(index)
             settledFor = bookId
+        }
+    }
+
+    // While the story plays, the page scrolls slowly with the voice (the owner, 2026-11-23), instead
+    // of jumping each sentence to the top. It stops while the listener scrolls by hand, and picks up
+    // again a little after. With animations turned off, it moves once per sentence.
+    val spot = remember { SpokenSpot() }
+    val density = LocalDensity.current
+    val spokenNow by rememberUpdatedState(reading.spokenLineId)
+    val spokenIndex by rememberUpdatedState(
+        reading.indexOf(reading.spokenLineId).let { if (it < 0) it else it + if (away) 1 else 0 }
+    )
+    val following = nav.current == Screen.Reading && playing && pickedLineId == null
+    LaunchedEffect(following) {
+        if (!following) return@LaunchedEffect
+        val still =
+            android.provider.Settings.Global.getFloat(
+                contentResolver,
+                android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,
+                1f,
+            ) == 0f
+        val gap = with(density) { Measure.GapParagraph.toPx() }
+        var touching = false
+        var heldUntil = 0L
+        launch {
+            readerList.interactionSource.interactions.collect {
+                when (it) {
+                    is DragInteraction.Start -> touching = true
+                    is DragInteraction.Stop, is DragInteraction.Cancel -> {
+                        touching = false
+                        heldUntil = SystemClock.uptimeMillis() + Follow.HOLD_MS
+                    }
+                }
+            }
+        }
+        fun held() = touching || SystemClock.uptimeMillis() < heldUntil
+        while (true) {
+            val index = spokenIndex
+            if (held() || index < 0) {
+                delay(250)
+                continue
+            }
+            val shown = readerList.layoutInfo.visibleItemsInfo.any { it.index == index }
+            if (!shown) {
+                // The voice is out of sight (a chapter was started, a part opened): go there first.
+                try {
+                    readerList.animateScrollToItem(index)
+                } catch (e: CancellationException) {
+                    ensureActive()
+                }
+                withFrameNanos {}
+                continue
+            }
+            if (spot.lineId != spokenNow) {
+                // Its paragraph has not been laid out with the mark yet.
+                delay(100)
+                continue
+            }
+            try {
+                readerList.scroll {
+                    var last = withFrameNanos { it }
+                    while (!held()) {
+                        val now = withFrameNanos { it }
+                        val frameMs = (now - last) / 1_000_000f
+                        last = now
+                        val layout = readerList.layoutInfo
+                        val item = layout.visibleItemsInfo.firstOrNull { it.index == spokenIndex } ?: break
+                        if (spot.lineId != spokenNow) break
+                        val player = controller
+                        val progress =
+                            when {
+                                still -> 0f
+                                player != null && player.currentMediaItem?.mediaId == spot.lineId ->
+                                    Follow.progress(player.currentPosition, player.duration)
+                                // The player has moved on before the page heard of it.
+                                else -> 1f
+                            }
+                        val at = item.offset + Follow.point(spot.top, spot.next, item.size, gap, progress)
+                        val readingLine =
+                            (layout.viewportEndOffset - layout.viewportStartOffset) * Follow.ANCHOR
+                        val distance = at - readingLine
+                        val move = if (still) distance else Follow.step(distance, frameMs)
+                        // At rest on the reading line: look again a little later, not on every
+                        // frame. Moving: every frame, however small the step (the list adds up
+                        // fractions of a pixel and lays out only whole ones).
+                        if (abs(distance) < Follow.LEAST_PX) delay(Follow.IDLE_MS) else scrollBy(move)
+                    }
+                }
+            } catch (e: CancellationException) {
+                // The listener's own scroll took over; wait for it to end.
+                ensureActive()
+            }
+            withFrameNanos {}
         }
     }
 
@@ -577,6 +712,22 @@ internal fun MainActivity.ReaderHost() {
         )
     }
 
+    // The chapters as Contents lists them: Contents' rows and the reading page's chips.
+    val contentsModel =
+        Contents.build(
+            bookTitle =
+                storyTitle(
+                    currentBook?.optString("name").orEmpty(),
+                    currentBook?.optString("title"),
+                ),
+            chapters = chapters,
+            // A finished story has no bookmark: its last chapter is heard like the others.
+            currentChapterId = currentChapterId.takeUnless { finished },
+            ready = ready,
+            preparing = preparing,
+            preparingNumber = status.optInt("chapter_index").takeIf { it > 0 },
+        )
+
     BackHandler(enabled = nav.canGoBack) { nav.back() }
 
     when (nav.current) {
@@ -601,6 +752,7 @@ internal fun MainActivity.ReaderHost() {
                     onContinue = { nav.open(Screen.Reading) },
                     onOpenStory = { openLibraryBook(it) },
                     onAddStory = { addStory = true },
+                    onLibrary = { nav.open(Screen.Library) },
                     onSettings = { nav.open(Screen.Settings) },
                     onStopArriving = { cancelDocumentImport(it) },
                     onRetryArriving = { retryDocumentImport(it) },
@@ -664,24 +816,15 @@ internal fun MainActivity.ReaderHost() {
                             windowCursor = null
                             jumpToTop = true
                         },
+                        onChapter = { row -> startFromChapter(row.id, row.title) },
                     ),
                 notice = noticeBar,
+                chapters = contentsModel.rows,
+                spot = spot,
             )
         Screen.Contents ->
             ContentsScreen(
-                Contents.build(
-                    bookTitle =
-                        storyTitle(
-                            currentBook?.optString("name").orEmpty(),
-                            currentBook?.optString("title"),
-                        ),
-                    chapters = chapters,
-                    // A finished story has no bookmark: its last chapter is heard like the others.
-                    currentChapterId = currentChapterId.takeUnless { finished },
-                    ready = ready,
-                    preparing = preparing,
-                    preparingNumber = status.optInt("chapter_index").takeIf { it > 0 },
-                ),
+                contentsModel,
                 hasEarlier = windowed && StateReader.cursorOffset(chapterCursor, snapshot, "chapters") > 0,
                 hasMore = windowed && snapshot.optJSONObject("window_chapters_next_cursor") != null,
                 actions =
@@ -745,6 +888,27 @@ internal fun MainActivity.ReaderHost() {
             SettingsScreen(
                 SettingsModel(
                     storyOpen = currentBook != null,
+                    offload =
+                        nextImportOffload?.let {
+                            OffloadNote(
+                                it.endpoint,
+                                it.remoteBookId,
+                                modelPacks.localCastSelected(),
+                            )
+                        },
+                ),
+                SettingsActions(
+                    onBack = { nav.back() },
+                    onStorySettings = { nav.switchTo(Screen.Book) },
+                    onModels = { nav.push(Screen.Models) },
+                    onCompanion = { companionPanel = true },
+                    onKeepLocal = { nextImportOffload = null },
+                ),
+                noticeBar,
+            )
+        Screen.Library ->
+            LibraryScreen(
+                LibraryModel(
                     storage = android.text.format.Formatter.formatFileSize(this, storageBytes),
                     showArchived = showArchived,
                     books =
@@ -757,21 +921,10 @@ internal fun MainActivity.ReaderHost() {
                                 deleting = it.optString("id") == deletingId,
                             )
                         },
-                    offload =
-                        nextImportOffload?.let {
-                            OffloadNote(
-                                it.endpoint,
-                                it.remoteBookId,
-                                ModelPacks(this).localCastSelected(),
-                            )
-                        },
                 ),
-                SettingsActions(
+                LibraryActions(
                     onBack = { nav.back() },
-                    onStorySettings = { nav.switchTo(Screen.Book) },
-                    onModels = { modelsPanel = true },
-                    onCompanion = { companionPanel = true },
-                    onKeepLocal = { nextImportOffload = null },
+                    onAddStory = { addStory = true },
                     onToggleArchived = { showArchived = !showArchived },
                     onOpenBook = { saved ->
                         if (saved.archived) composition.restoreBook(saved.id)
@@ -781,6 +934,28 @@ internal fun MainActivity.ReaderHost() {
                 ),
                 noticeBar,
             )
+        Screen.Models, Screen.ModelPack -> {
+            val models = Packs.build(packFacts)
+            val actions =
+                ModelsActions(
+                    onBack = { nav.back() },
+                    onOpen = {
+                        openPack = it
+                        nav.push(Screen.ModelPack)
+                    },
+                    onDownload = { startModelSetup(it) },
+                    onImport = { importModel(it) },
+                    onSelect = { id, on ->
+                        modelPacks.select(id, on)
+                        packsChanged++
+                    },
+                )
+            val row = models.row(openPack)
+            if (nav.current == Screen.Models) ModelsScreen(models, actions, noticeBar)
+            else if (row != null) ModelPackScreen(row, models.busy, actions, noticeBar)
+            // Until the packs' facts are read (after the app was restored on this page).
+            else Box(Modifier.fillMaxSize().background(wb.bg))
+        }
         Screen.Book ->
             currentBook?.let { open ->
                 val readingView =
@@ -1089,7 +1264,7 @@ internal fun MainActivity.ReaderHost() {
             busy = importing,
             offload =
                 nextImportOffload?.let {
-                    OffloadNote(it.endpoint, it.remoteBookId, ModelPacks(this).localCastSelected())
+                    OffloadNote(it.endpoint, it.remoteBookId, modelPacks.localCastSelected())
                 },
             actions =
                 AddStoryActions(
@@ -1175,17 +1350,10 @@ internal fun MainActivity.ReaderHost() {
         )
     }
 
-    if (modelsPanel)
-        ModelPanel(
-            ModelPacks(this),
-            onDismiss = { modelsPanel = false },
-            onDownload = { startModelSetup(it) },
-            onImport = { importModel(it) },
-        )
     if (companionPanel)
         CompanionPanel(
             CompanionClient(this),
-            localNeuralCast = ModelPacks(this).localCastSelected(),
+            localNeuralCast = modelPacks.localCastSelected(),
             onDismiss = { companionPanel = false },
             onSelect = { nextImportOffload = it },
         )

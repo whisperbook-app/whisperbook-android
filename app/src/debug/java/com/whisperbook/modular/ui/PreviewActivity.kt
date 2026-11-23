@@ -14,7 +14,8 @@ import androidx.compose.runtime.Composable
  *
  * `adb shell am start -n com.whisperbook.modular.debug/com.whisperbook.modular.ui.PreviewActivity
  * --es screen home|home-many|home-preparing|arriving|reading|preparing|speaker|contents|people|book|
- * settings|settings-nostory|settings-archived|settings-archived-shown|settings-delete|voices|home-long-title`
+ * settings|settings-nostory|library|library-archived|library-archived-shown|library-delete|models|
+ * model-pack|model-pack-working|voices|home-long-title`
  */
 class PreviewActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -273,9 +274,10 @@ private object SampleState {
             allPeopleShown = false,
         )
 
-    val settings =
-        SettingsModel(
-            storyOpen = true,
+    val settings = SettingsModel(storyOpen = true, offload = null)
+
+    val library =
+        LibraryModel(
             storage = "1.2 GB",
             showArchived = false,
             books =
@@ -284,20 +286,79 @@ private object SampleState {
                     LibraryBook("b", "Winter Letters", archived = false, current = false),
                     LibraryBook("c", "The Orchard", archived = false, current = false),
                 ),
-            offload = null,
         )
 
     /** Books archived before 1.5.33 stay listed under "Show archived books" until restored or deleted. */
-    val settingsArchived =
-        settings.copy(
+    val libraryArchived =
+        library.copy(
             books =
-                settings.books +
+                library.books +
                     listOf(
                         LibraryBook("d", "Nine Princes in Amber", archived = true, current = false),
                         LibraryBook("e", "Nine Princes in Amber", archived = true, current = false, deleting = true),
                         LibraryBook("f", "Nine Princes in Amber", archived = true, current = false),
                     )
         )
+
+    /** The pinned packs as a phone without the NPU might see them, words shortened. */
+    val packs =
+        listOf(
+            PackFacts(
+                "voice", "English neural voices", PackKind.Voice,
+                "Supertonic 3 · English · ten presets.", listOf("en"), 145_300_000,
+                "OpenRAIL-M (weights); MIT (export code)", 7, installed = true, selected = true,
+                downloadable = true,
+                words = PackWords(use = "Neural narration for new English books"),
+            ),
+            PackFacts(
+                "voice-fr", "French neural voices", PackKind.Voice,
+                "Piper Siwis and Tom · French · two distinct presets", listOf("fr"), 134_400_000,
+                "Siwis: CC-BY-4.0; Tom: AGPLv3", 2, installed = false, selected = true,
+                downloadable = true,
+                words =
+                    PackWords(
+                        use = "Neural narration for new French books",
+                        missing = "Install this pack before preparing narration.",
+                        importHint = "Import each original Siwis or Tom .tar.bz2.",
+                    ),
+            ),
+            PackFacts(
+                "cast-ranker", "English speaker ranker", PackKind.Speakers,
+                "Ettin 150M fine-tuned on PDNC · English · rules first, then the ranker names the speakers it is sure of",
+                listOf("en"), 600_100_000, "MIT (Ettin 150M); trained on PDNC labels, CC BY 4.0", 2,
+                installed = true, selected = false, downloadable = true,
+                words =
+                    PackWords(
+                        note = "For new English books: Cast’s rules first, then the ranker names the speakers it is sure of.",
+                        use = "Speaker attribution for new English books",
+                        off = "Off. New English books use the next pack that is on, or structural character proposals.",
+                    ),
+            ),
+            PackFacts(
+                "cast", "Character understanding · Experimental", PackKind.Characters,
+                "Qwen3 4B Instruct · English and French · offline speaker proposals", listOf("en", "fr"),
+                2_500_000_000, "Apache-2.0", 1, installed = false, selected = false, downloadable = true,
+                words = PackWords(use = "Neural character proposals for new imports"),
+            ),
+            PackFacts(
+                "cast-ranker-npu", "English speaker ranker · NPU", PackKind.Speakers,
+                "The same ranker on the phone's Qualcomm NPU", listOf("en"), 160_000_000,
+                "MIT (Ettin 150M); compiled with Qualcomm QAIRT", 11, installed = false, selected = false,
+                downloadable = true, fitsPhone = false,
+                words =
+                    PackWords(
+                        note = "Not available on this phone: its NPU has not been measured with this pack.",
+                        use = "Speaker attribution for new English books",
+                    ),
+            ),
+        )
+
+    /** The French voices half fetched. */
+    val packsWorking =
+        packs.map {
+            if (it.id != "voice-fr") it
+            else it.copy(setup = PackSetup("downloading", "Downloading Siwis…", 52_000_000, running = true))
+        }
 
     val speaker = SpeakerSheet.build(PICKED, lines, people.take(2))!!
 
@@ -321,6 +382,8 @@ private object SampleState {
 private fun Sample(screen: String) {
     val none: @Composable () -> Unit = {}
     val readingActions = ReadingActions({}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {})
+    val libraryActions = LibraryActions({}, {}, {}, {}, {})
+    val modelsActions = ModelsActions({}, {}, {}, {}, { _, _ -> })
     when (screen) {
         "reading", "speaker" -> {
             ReadingScreen(
@@ -336,6 +399,7 @@ private fun Sample(screen: String) {
                 underSheet = screen == "speaker",
                 actions = readingActions,
                 notice = none,
+                chapters = SampleState.contents.rows,
             )
             if (screen == "speaker")
                 SpeakerSheet(SampleState.speaker, SpeakerActions({}, {}, {}, {}, {}, {}))
@@ -350,6 +414,7 @@ private fun Sample(screen: String) {
                 underSheet = false,
                 actions = readingActions,
                 notice = none,
+                chapters = SampleState.contents.rows,
             )
         "book" ->
             BookScreen(
@@ -360,20 +425,26 @@ private fun Sample(screen: String) {
         "settings", "settings-nostory" ->
             SettingsScreen(
                 SampleState.settings.copy(storyOpen = screen == "settings"),
-                SettingsActions({}, {}, {}, {}, {}, {}, {}, {}),
+                SettingsActions({}, {}, {}, {}, {}),
                 none,
             )
-        "settings-archived", "settings-archived-shown" ->
-            SettingsScreen(
-                SampleState.settingsArchived.copy(showArchived = screen == "settings-archived-shown"),
-                SettingsActions({}, {}, {}, {}, {}, {}, {}, {}),
+        "library" -> LibraryScreen(SampleState.library, libraryActions, none)
+        "library-archived", "library-archived-shown" ->
+            LibraryScreen(
+                SampleState.libraryArchived.copy(showArchived = screen == "library-archived-shown"),
+                libraryActions,
                 none,
             )
-        "settings-delete" -> {
-            SettingsScreen(SampleState.settings, SettingsActions({}, {}, {}, {}, {}, {}, {}, {}), none)
+        "library-delete" -> {
+            LibraryScreen(SampleState.library, libraryActions, none)
             DeleteBookDialog("Winter Letters", onConfirm = {}, onDismiss = {})
         }
-        "home-many" -> HomeScreen(SampleState.homeMany, HomeActions({}, {}, {}, {}, {}, {}), none)
+        "models" -> ModelsScreen(Packs.build(SampleState.packs), modelsActions, none)
+        "model-pack", "model-pack-working" -> {
+            val model = Packs.build(if (screen == "model-pack") SampleState.packs else SampleState.packsWorking)
+            ModelPackScreen(model.row("voice-fr")!!, model.busy, modelsActions, none)
+        }
+        "home-many" -> HomeScreen(SampleState.homeMany, HomeActions({}, {}, {}, {}, {}, {}, {}), none)
         "home-long-title" ->
             HomeScreen(
                 SampleState.home.copy(
@@ -382,7 +453,7 @@ private fun Sample(screen: String) {
                             title = "Chronicles of Amber, The - Roger Zelazny"
                         )
                 ),
-                HomeActions({}, {}, {}, {}, {}, {}),
+                HomeActions({}, {}, {}, {}, {}, {}, {}),
                 none,
             )
         "voices" -> {
@@ -403,8 +474,8 @@ private fun Sample(screen: String) {
             )
         }
         "home-preparing" ->
-            HomeScreen(SampleState.homePreparing, HomeActions({}, {}, {}, {}, {}, {}), none)
-        "arriving" -> HomeScreen(SampleState.arriving, HomeActions({}, {}, {}, {}, {}, {}), none)
+            HomeScreen(SampleState.homePreparing, HomeActions({}, {}, {}, {}, {}, {}, {}), none)
+        "arriving" -> HomeScreen(SampleState.arriving, HomeActions({}, {}, {}, {}, {}, {}, {}), none)
         "contents" ->
             ContentsScreen(
                 SampleState.contents,
@@ -421,6 +492,6 @@ private fun Sample(screen: String) {
                 actions = CastActions({}, {}, {}, {}, {}),
                 notice = none,
             )
-        else -> HomeScreen(SampleState.home, HomeActions({}, {}, {}, {}, {}, {}), none)
+        else -> HomeScreen(SampleState.home, HomeActions({}, {}, {}, {}, {}, {}, {}), none)
     }
 }

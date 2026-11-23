@@ -1,0 +1,273 @@
+package com.whisperbook.modular.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import com.whisperbook.modular.R
+
+/** What the listener can do on the model pages. */
+internal class ModelsActions(
+    val onBack: () -> Unit,
+    /** A pack's own page. */
+    val onOpen: (String) -> Unit,
+    val onDownload: (String) -> Unit,
+    val onImport: (String) -> Unit,
+    /** Switches a pack on or off for new books. */
+    val onSelect: (String, Boolean) -> Unit,
+)
+
+/**
+ * "Offline models": every pack as one row, like a list of extensions: what is on this phone, what
+ * can be added, and what this phone cannot use. A row opens the pack's own page; a pack that can be
+ * fetched in one step offers it at the end of its row.
+ */
+@Composable
+internal fun ModelsScreen(model: ModelsModel, actions: ModelsActions, notice: @Composable () -> Unit) {
+    Page(stringResource(R.string.back_to_settings), actions.onBack, notice) {
+        PageHeader(stringResource(R.string.models_title), below = stringResource(R.string.models_intro))
+        Column(
+            Modifier.padding(start = Measure.TextStart, end = Measure.TextEnd),
+            verticalArrangement = Arrangement.spacedBy(Measure.GapSection),
+        ) {
+            Group(stringResource(R.string.models_installed), model.installed, model.busy, actions)
+            Group(stringResource(R.string.models_available), model.available, model.busy, actions)
+            Group(stringResource(R.string.models_not_for_phone), model.notForPhone, model.busy, actions)
+            Text(stringResource(R.string.models_order), style = Type.Secondary, color = wb.soft)
+        }
+    }
+}
+
+@Composable
+private fun Page(
+    back: String,
+    onBack: () -> Unit,
+    notice: @Composable () -> Unit,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Box(Modifier.fillMaxSize().background(wb.bg).windowInsetsPadding(WindowInsets.safeDrawing)) {
+        Column(Modifier.fillMaxSize()) {
+            BackRow(back, onBack)
+            Column(
+                Modifier.fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(bottom = Measure.GapShelf),
+                content = content,
+            )
+        }
+        Box(
+            Modifier.align(Alignment.BottomCenter)
+                .padding(horizontal = Measure.PlayerSide, vertical = Measure.PlayerBottom)
+        ) {
+            notice()
+        }
+    }
+}
+
+@Composable
+private fun Group(title: String, rows: List<PackRow>, busy: Boolean, actions: ModelsActions) {
+    if (rows.isEmpty()) return
+    Column {
+        Text(
+            title,
+            style = Type.Label,
+            color = wb.soft,
+            modifier = Modifier.padding(bottom = Measure.GapTight).semantics { heading() },
+        )
+        rows.forEach { PackLine(it, busy, actions) }
+        Hairline()
+    }
+}
+
+@Composable
+internal fun kindLabel(kind: PackKind): String =
+    stringResource(
+        when (kind) {
+            PackKind.Voice -> R.string.pack_kind_voice
+            PackKind.Characters -> R.string.pack_kind_characters
+            PackKind.Speakers -> R.string.pack_kind_speakers
+        }
+    )
+
+@Composable
+private fun languages(codes: List<String>): String =
+    codes.map {
+        when (it) {
+            "en" -> stringResource(R.string.pack_language_en)
+            "fr" -> stringResource(R.string.pack_language_fr)
+            else -> it
+        }
+    }.joinToString(" · ")
+
+/** One pack: its title, what it is, its languages and size, and its state or one step to take. */
+@Composable
+private fun PackLine(row: PackRow, busy: Boolean, actions: ModelsActions) {
+    val facts = row.facts
+    val note =
+        stringResource(
+            R.string.pack_row_note,
+            kindLabel(facts.kind),
+            languages(facts.languages),
+            Packs.size(facts.bytes),
+        )
+    Column {
+        Hairline()
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = Measure.ShelfRow),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Measure.GapItem),
+        ) {
+            Column(
+                Modifier.weight(1f)
+                    .heightIn(min = Measure.Touch)
+                    .clickable(role = Role.Button) { actions.onOpen(row.id) }
+                    .padding(vertical = Measure.GapSmall),
+                verticalArrangement = Arrangement.spacedBy(Measure.GapHair, Alignment.CenterVertically),
+            ) {
+                Text(facts.title, style = Type.Row, color = if (row.state == PackState.NotForPhone) wb.soft else wb.ink)
+                Text(note, style = Type.Secondary, color = wb.soft)
+            }
+            val stateLabel = row.state.label()
+            when (val state = row.state) {
+                PackState.Download ->
+                    QuietLink(
+                        stringResource(R.string.pack_download),
+                        { actions.onDownload(row.id) },
+                        Modifier.semantics { contentDescription = "${facts.title}: $stateLabel" },
+                        enabled = !busy,
+                        style = Type.Secondary,
+                    )
+                else -> Text(stateLabel, style = Type.Secondary, color = if (state == PackState.InUse) wb.ink else wb.soft)
+            }
+        }
+    }
+}
+
+@Composable
+private fun PackState.label(): String =
+    when (this) {
+        PackState.InUse -> stringResource(R.string.pack_state_in_use)
+        PackState.Installed -> stringResource(R.string.pack_state_installed)
+        is PackState.Working -> stringResource(R.string.pack_state_working, (fraction * 100).toInt())
+        PackState.Stopped -> stringResource(R.string.pack_state_stopped)
+        PackState.Download -> stringResource(R.string.pack_download)
+        PackState.Import -> stringResource(R.string.pack_import)
+        PackState.NotForPhone -> stringResource(R.string.pack_state_not_for_phone)
+    }
+
+/**
+ * One pack's own page: what it is and does, whether it is on this phone, the switch that uses it for
+ * new books, the way to fetch or import it, and its licence.
+ */
+@Composable
+internal fun ModelPackScreen(row: PackRow, busy: Boolean, actions: ModelsActions, notice: @Composable () -> Unit) {
+    val facts = row.facts
+    val state = row.state
+    Page(stringResource(R.string.back_to_models), actions.onBack, notice) {
+        PageHeader(
+            facts.title,
+            above = kindLabel(facts.kind),
+            below = "${languages(facts.languages)} · ${Packs.size(facts.bytes)}",
+        )
+        Column(
+            Modifier.padding(start = Measure.TextStart, end = Measure.TextEnd),
+            verticalArrangement = Arrangement.spacedBy(Measure.GapItem),
+        ) {
+            Text(facts.description, style = Type.Note, color = wb.text)
+            facts.words.note?.let { Text(it, style = Type.Secondary, color = wb.soft) }
+            Text(
+                stringResource(
+                    when {
+                        facts.installed -> R.string.pack_installed_line
+                        facts.downloadable -> R.string.pack_download_line
+                        else -> R.string.pack_import_line
+                    },
+                    Packs.size(facts.bytes),
+                ),
+                style = Type.RowStrong,
+                color = wb.ink,
+            )
+            Setup(facts, state)
+            Hairline()
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = Measure.Row),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Measure.GapItem),
+            ) {
+                Text(facts.words.use, style = Type.Row, color = wb.ink, modifier = Modifier.weight(1f))
+                val label = facts.words.use
+                Switch(
+                    checked = facts.selected,
+                    onCheckedChange = { actions.onSelect(facts.id, it) },
+                    enabled = !busy && facts.fitsPhone,
+                    modifier = Modifier.semantics { contentDescription = label },
+                )
+            }
+            if (!facts.selected) Text(facts.words.off, style = Type.Secondary, color = wb.soft)
+            else if (!facts.installed) Text(facts.words.missing, style = Type.Secondary, color = wb.soft)
+            Hairline()
+            if (facts.fitsPhone) {
+                // While it is being fetched, the line of how far it has come stands for the button.
+                if (!facts.installed && facts.downloadable && state !is PackState.Working)
+                    PrimaryButton(
+                        stringResource(
+                            if (facts.setup != null) R.string.pack_resume else R.string.pack_download
+                        ),
+                        { actions.onDownload(facts.id) },
+                        Modifier.fillMaxWidth(),
+                        enabled = !busy,
+                    )
+                OutlineButton(
+                    stringResource(R.string.pack_import),
+                    { actions.onImport(facts.id) },
+                    Modifier.fillMaxWidth(),
+                    enabled = !busy,
+                )
+                Text(facts.words.importHint, style = Type.Secondary, color = wb.soft)
+            }
+            Text(stringResource(R.string.pack_license, facts.license), style = Type.Secondary, color = wb.soft)
+        }
+    }
+}
+
+/** The setup's own words and how far it has come, while it is about this pack. */
+@Composable
+private fun Setup(facts: PackFacts, state: PackState) {
+    val setup = facts.setup ?: return
+    if (facts.installed && setup.state == "ready") return
+    if (setup.message.isNotBlank()) Text(setup.message, style = Type.Secondary, color = wb.soft)
+    when (state) {
+        is PackState.Working -> {
+            ProgressLine(state.fraction, Modifier.fillMaxWidth())
+            Text(
+                stringResource(R.string.pack_progress, Packs.size(state.bytes), Packs.size(facts.bytes)),
+                style = Type.Secondary,
+                color = wb.soft,
+            )
+        }
+        PackState.Stopped -> Text(stringResource(R.string.pack_setup_stopped), style = Type.Secondary, color = wb.soft)
+        else -> {}
+    }
+}

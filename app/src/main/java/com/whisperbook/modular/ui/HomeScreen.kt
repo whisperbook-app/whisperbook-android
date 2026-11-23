@@ -36,13 +36,15 @@ internal class HomeActions(
     val onContinue: () -> Unit,
     val onOpenStory: (String) -> Unit,
     val onAddStory: () -> Unit,
+    /** Every saved book, apart from Settings since the owner asked (2026-11-23). */
+    val onLibrary: () -> Unit,
     val onSettings: () -> Unit,
     val onStopArriving: (String) -> Unit,
     val onRetryArriving: (String) -> Unit,
 )
 
 /**
- * "Your stories": the greeting with Settings beside it, the current book beside its title, its
+ * "Your stories": the greeting with the library and Settings beside it, the current book beside its title, its
  * preparation's card while it gets ready, "Continue the story", and the shelf as plain rows with "Add a
  * story" at its head. Settings and "Add a story" stay at the top however many books the shelf holds
  * (the owner, 2026-11-23: with several books, Settings was pushed out of sight at the foot).
@@ -72,10 +74,10 @@ internal fun HomeScreen(model: HomeModel, actions: HomeActions, notice: @Composa
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(model.greeting, style = Type.Label, color = wb.soft)
-                            SettingsButton(
-                                actions.onSettings,
-                                Modifier.offset(x = Measure.GapItem),
-                            )
+                            Row(Modifier.offset(x = Measure.GapItem)) {
+                                LibraryButton(actions.onLibrary)
+                                SettingsButton(actions.onSettings)
+                            }
                         }
                         Text(
                             stringResource(

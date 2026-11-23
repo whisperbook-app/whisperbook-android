@@ -867,11 +867,13 @@ class NativeComposition(val context: Context) {
     fun observeForUi(bookId: String, cursor: Long = 0, windowCursor: JSONObject? = null,
                      windowCollection: String = "utterances", chapterCursor: JSONObject? = null,
                      auxiliaryCursor: JSONObject? = null, auxiliaryCollection: String? = null,
-                     knownHead: JSONObject? = null, boundedBeforeScript: Boolean = false): JSONObject {
+                     knownHead: JSONObject? = null, boundedBeforeScript: Boolean = false,
+                     readingLead: Int = 0, keptStart: Long? = null, keptCount: Int = 0): JSONObject {
         knownHead?.let { require(it.optString("view_type") == "conductor.book_head" && it.optInt("schema_version") == 3 && it.getString("book_id") == bookId) }
         val head = knownHead ?: windowHeadOrNull(bookId)
         if (head != null && (head.optString("script_mode") == "windowed" || (boundedBeforeScript && head.getJSONObject("counts").getLong("utterances") == 0L)))
-            return JSONObject().put("snapshot", WindowReader(this).read(head, windowCursor, windowCollection, chapterCursor, auxiliaryCursor, auxiliaryCollection))
+            return JSONObject().put("snapshot", WindowReader(this).read(head, windowCursor, windowCollection, chapterCursor, auxiliaryCursor, auxiliaryCollection,
+                lead = readingLead, keptStart = keptStart, keptCount = keptCount))
         // UI callers consume the snapshot, not the accumulated event history. Keep the public
         // observe() path unchanged; a command racing this head can still return its newer events.
         val eventCursor = maxOf(cursor, head?.getLong("event_cursor") ?: cursor)
