@@ -137,38 +137,94 @@ internal class RemoteStages(
         val request = invocation.getJSONObject("request")
         val operation = request.getString("operation_id")
         val scope = call.bookId ?: error("A local book scope is required for companion work.")
+        // An unpaired phone has no server to reach.
+        if (client.connectionSummary() == null)
+            throw ServerUnreachable("the server", IOException("No companion is paired"))
+        // Failures of this phone's own files and store are not the server's: they propagate as they
+        // would locally.
+        var localFailure: IOException? = null
         try {
             return client.execute(
                 "$scope:$operation:${NativeComposition.digest(NativeComposition.canonical(request).toByteArray())}",
                 request,
-                inputBytes = { composition.objectFile(it).readBytes() },
+                inputBytes = {
+                    try {
+                        composition.objectFile(it).readBytes()
+                    } catch (e: IOException) {
+                        localFailure = e
+                        throw e
+                    }
+                },
                 storeBytes = { ref, bytes ->
-                    val actual =
-                        composition.put(
-                            bytes,
-                            ref.getString("schema_id"),
-                            ref.getString("media_type"),
-                            ref.getInt("schema_version"),
-                        )
-                    require(
-                        NativeComposition.canonical(actual) == NativeComposition.canonical(ref)
-                    ) {
-                        "Companion artifact identity changed."
+                    try {
+                        val actual =
+                            composition.put(
+                                bytes,
+                                ref.getString("schema_id"),
+                                ref.getString("media_type"),
+                                ref.getInt("schema_version"),
+                            )
+                        require(
+                            NativeComposition.canonical(actual) == NativeComposition.canonical(ref)
+                        ) {
+                            "Companion artifact identity changed."
+                        }
+                    } catch (e: IOException) {
+                        localFailure = e
+                        throw e
                     }
                 },
             )
-        } catch (e: CompanionClient.RemoteExecutionException) {
-            throw ProcessorFailure(
+        } catch (e: IOException) {
+            if (e === localFailure) throw e
+            throw RemoteErrors.map(
                 module,
                 operation,
                 call.profileId,
-                e.error.optString("code", "unknown"),
-                e.error.optString("message", "Remote execution failed"),
+                client.connectionSummary()?.endpoint ?: "the server",
+                e,
             )
-        } catch (e: CompanionClient.HttpException) {
-            throw e
-        } catch (e: IOException) {
-            throw ServerUnreachable(client.connectionSummary()?.endpoint ?: "the server", e)
         }
     }
+}
+
+/** Which failures of a server call mean "cannot reach it", and which are its answer. */
+internal object RemoteErrors {
+    private val UNREACHABLE_STATUS = setOf(502, 503, 504)
+
+    fun map(
+        module: String,
+        operation: String,
+        profileId: String,
+        server: String,
+        e: IOException,
+    ): Exception =
+        when {
+            e is CompanionClient.RemoteExecutionException ->
+                ProcessorFailure(
+                    module,
+                    operation,
+                    profileId,
+                    e.error.optString("code", "unknown"),
+                    e.error.optString("message", "Remote execution failed"),
+                )
+            e is CompanionClient.HttpException ->
+                if (e.status in UNREACHABLE_STATUS) ServerUnreachable(server, e)
+                else {
+                    val error = e.response.optJSONObject("error")
+                    ProcessorFailure(
+                        module,
+                        operation,
+                        profileId,
+                        error?.optString("code")?.takeIf { it.isNotEmpty() } ?: "http_${e.status}",
+                        e.message ?: "Companion HTTP ${e.status}",
+                    )
+                }
+            e is java.net.ConnectException ||
+                e is java.net.SocketTimeoutException ||
+                e is java.net.UnknownHostException ||
+                e is java.net.SocketException ||
+                e is javax.net.ssl.SSLException -> ServerUnreachable(server, e)
+            else -> e
+        }
 }

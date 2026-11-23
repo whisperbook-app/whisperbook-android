@@ -15,6 +15,7 @@ import org.junit.runner.RunWith
 class StagesRoutingTest {
     private class Fake(val result: JSONObject = done(), val failure: Exception? = null) : Stages {
         var calls = 0
+        var lastCall: StageCall? = null
 
         override fun execute(
             module: String,
@@ -23,6 +24,7 @@ class StagesRoutingTest {
             call: StageCall,
         ): JSONObject {
             calls++
+            lastCall = call
             failure?.let { throw it }
             return result
         }
@@ -140,6 +142,125 @@ class StagesRoutingTest {
             runCatching { run("voice", remoteAll, voiceSystem, Fake(), Fake(flagged)) }
                 .exceptionOrNull()
         assertTrue("$failure", failure?.message?.startsWith("audio_quality:") == true)
+    }
+
+    @Test
+    fun no_route_never_asks_routing_or_builds_client() {
+        // The Supertonic pack is not installed on the test emulator: a book with no route must
+        // still reach the local stages.
+        assumeFalse(ModelPacks(composition.context).installed("voice"))
+        val local = Fake()
+        composition.localStages = local
+        composition.invoke(
+            "voice",
+            "voice.synthesize",
+            JSONObject(),
+            pinnedProfile = profile("supertonic3-v1", "whisperbook-voice"),
+        )
+        assertEquals(1, local.calls)
+        assertEquals(0, composition.routingChecks)
+        assertEquals(0, composition.remoteClientBuilds)
+    }
+
+    @Test
+    fun prepared_remote_voice_timing_carries_the_book_scope() {
+        val local = Fake()
+        val remote = Fake()
+        composition.localStages = local
+        composition.remoteStages = remote
+        composition.preparedInvocation(
+            "voice",
+            "voice.timing",
+            JSONObject(),
+            emptyList(),
+            JSONObject(),
+            voiceSystem,
+            remoteAll,
+            "book-1",
+        )()
+        assertEquals(1, remote.calls)
+        assertEquals("book-1", remote.lastCall?.bookId)
+        assertEquals(0, local.calls)
+    }
+
+    @Test
+    fun a_local_io_failure_is_not_the_servers_and_propagates() {
+        assumeFalse(ModelPacks(composition.context).installed(CastRouting.RANKER))
+        val local = Fake()
+        val remote = Fake(failure = IOException("disk full"))
+        val failure =
+            runCatching {
+                    run(
+                        "cast",
+                        remoteAll,
+                        profile("en-speaker-ranker-v1", "whisperbook-cast"),
+                        local,
+                        remote,
+                    )
+                }
+                .exceptionOrNull()
+        assertTrue("$failure", failure is IOException && failure !is ServerUnreachable)
+        assertEquals(0, local.calls)
+    }
+
+    @Test
+    fun transport_failures_wait_when_not_capable() {
+        assumeFalse(ModelPacks(composition.context).installed(CastRouting.RANKER))
+        for (cause in
+            listOf<IOException>(
+                java.net.ConnectException("refused"),
+                java.net.SocketTimeoutException("slow"),
+            )) {
+            val mapped = RemoteErrors.map("cast", "cast.attribute", "p", "server", cause)
+            assertTrue("$mapped", mapped is ServerUnreachable)
+            val remote = Fake(failure = mapped)
+            val waiting =
+                runCatching {
+                        run(
+                            "cast",
+                            remoteAll,
+                            profile("en-speaker-ranker-v1", "whisperbook-cast"),
+                            Fake(),
+                            remote,
+                        )
+                    }
+                    .exceptionOrNull()
+            assertTrue("$waiting", waiting is WaitingForServer)
+        }
+    }
+
+    @Test
+    fun remote_errors_map_by_what_they_mean() {
+        fun map(e: IOException) = RemoteErrors.map("voice", "voice.timing", "prof", "server", e)
+        val plain = IOException("disk")
+        assertSame(plain, map(plain))
+        assertTrue(map(java.net.UnknownHostException("x")) is ServerUnreachable)
+        assertTrue(map(javax.net.ssl.SSLHandshakeException("x")) is ServerUnreachable)
+        assertTrue(map(java.net.SocketException("reset")) is ServerUnreachable)
+        for (status in listOf(502, 503, 504)) assertTrue(
+            map(CompanionClient.HttpException(status, JSONObject())) is ServerUnreachable
+        )
+        val http =
+            map(
+                CompanionClient.HttpException(
+                    400,
+                    JSONObject().put("error", JSONObject().put("code", "bad").put("message", "no")),
+                )
+            )
+                as ProcessorFailure
+        assertEquals("bad", http.code)
+        assertEquals("prof", http.profileId)
+        val remote =
+            map(
+                CompanionClient.RemoteExecutionException(
+                    JSONObject().put("code", "failed_x").put("message", "boom"),
+                    JSONObject(),
+                )
+            )
+                as ProcessorFailure
+        assertEquals("failed_x", remote.code)
+        assertEquals("boom", remote.detail)
+        assertEquals("voice", remote.module)
     }
 
     companion object {

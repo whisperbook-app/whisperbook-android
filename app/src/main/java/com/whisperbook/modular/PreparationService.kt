@@ -536,7 +536,7 @@ class PreparationService : Service() {
             return output
         }
         fun prepareVoice(operation: String, payload: JSONObject, voiceSettings: JSONObject = settings): () -> List<JSONObject> =
-            composition.preparedInvocation("voice", operation, payload, composition.operationGrants(payload), voiceSettings, executionProfile, bookRoute)
+            composition.preparedInvocation("voice", operation, payload, composition.operationGrants(payload), voiceSettings, executionProfile, bookRoute, book.getString("id"))
         if (windowPath) {
             book.put("voices", JSONArray(voices.map {
                 JSONObject().put("name", it.name).put("language", it.language).put("label", it.label)

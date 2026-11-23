@@ -655,26 +655,45 @@ class NativeComposition(val context: Context) {
     internal fun preparedInvocation(module: String, operation: String, payload: JSONObject,
                                     inputs: List<JSONObject>, settings: JSONObject,
                                     pinnedProfile: JSONObject,
-                                    route: StageRoute = StageRoute.LOCAL): () -> List<JSONObject> {
+                                    route: StageRoute = StageRoute.LOCAL,
+                                    localScope: String? = null): () -> List<JSONObject> {
         val frozenPayload = payload.toString()
         val frozenInputs = JSONArray(inputs).toString()
         val frozenSettings = settings.toString()
         val frozenProfile = pinnedProfile.toString()
         return {
             invoke(module, operation, JSONObject(frozenPayload), ReaderLibrary.objects(JSONArray(frozenInputs)),
-                JSONObject(frozenSettings), pinnedProfile = JSONObject(frozenProfile), route = route)
+                JSONObject(frozenSettings), pinnedProfile = JSONObject(frozenProfile), route = route,
+                localScope = localScope)
         }
     }
 
     /** The stages this app can run itself, and the ones a paired server runs; tests replace them. */
     internal var localStages: Stages = LocalStages(this)
-    internal var remoteStages: Stages = RemoteStages(this, CompanionClient(context))
+    private var remoteOverride: Stages? = null
+    internal var remoteClientBuilds = 0
+    private val realRemoteStages by lazy {
+        remoteClientBuilds++
+        RemoteStages(this, CompanionClient(context))
+    }
+    /** Built on first remote use, so a book with no route never touches the companion's folder. */
+    internal var remoteStages: Stages
+        get() = remoteOverride ?: realRemoteStages
+        set(value) {
+            remoteOverride = value
+        }
+    /** How many times routing asked about capability or the server; none for a book with no route. */
+    internal var routingChecks = 0
 
     /** Whether the paired server holds what [profileId] needs. Always true until Task C3 asks the server. */
-    private fun serverHolds(stage: Stage, profileId: String): Boolean = true
+    private fun serverHolds(stage: Stage, profileId: String): Boolean {
+        routingChecks++
+        return true
+    }
 
     /** Whether this phone can run [module] with [pinnedProfile] today (its pack, if any, is installed). */
     private fun localCapable(module: String, pinnedProfile: JSONObject?): Boolean {
+        routingChecks++
         val id = pinnedProfile?.optString("profile_id")?.takeIf { it.isNotEmpty() } ?: return true
         val pack =
             when (module) {
@@ -699,11 +718,17 @@ class NativeComposition(val context: Context) {
         onNativeStart: ((Int) -> Unit)? = null,
     ): List<JSONObject> = NativeTiming.measure(context, "stage", operation = operation) {
         val stage = Stage.values().firstOrNull { it.module == module }
-        val capable = localCapable(module, pinnedProfile)
         val profileId = pinnedProfile?.optString("profile_id") ?: ""
         fun decide(reachable: Boolean): Where =
-            if (stage == null) Where.LOCAL
-            else StageRouting.where(stage, route, capable, reachable, serverHolds(stage, profileId))
+            if (stage == null || stage !in route.remote) Where.LOCAL
+            else
+                StageRouting.where(
+                    stage,
+                    route,
+                    localCapable(module, pinnedProfile),
+                    reachable,
+                    serverHolds(stage, profileId),
+                )
         fun execute(where: Where): JSONObject {
             val local = where == Where.LOCAL
             val executionProfile =
