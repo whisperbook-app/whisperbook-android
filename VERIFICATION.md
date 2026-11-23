@@ -1,5 +1,31 @@
 # Verification — 2026-11-23
 
+## 1.5.39 / code 63 — voices by gender with Voice 1.1.5, which also stores a passage once, 2026-11-23
+
+**Branch:** `feature/gendered-voices-rebased`, on 1.5.38. The owner's "Yes, combine them": 1.5.38 carried Voice 1.1.3, which still stored every 0.2 s of a passage as its own object, while the phone already runs Voice 1.1.4 (1.5.36, `fix/voice-1.1.4-no-chunks`), which does not.
+
+**Changed:**
+- **Voice 1.1.5** `4660917` (whisperbook-voice `feature/gendered-voices-rebased`): 1.1.3's `voice.suggest` by gender (`9eb613c`) replayed on 1.1.4 (`fix/no-chunk-objects` `12d1587`). Only the version lines, the release paragraphs and one test's formatting conflicted. `PRIOR_VERSIONS` stays 1.1.0 to 1.1.2, as on both parents.
+- README: the Voice paragraph says what 1.1.4 and 1.1.5 change, as 1.5.36's did for 1.1.4.
+- No app code changes since 1.5.38.
+
+**Checked here:**
+- **Voice 1.1.5 on the host:** 70 tests pass, 7 ignored. That includes `tests/gender.rs` (5).
+  - The ignored storage test (`tests/chapter_storage.rs`, macOS `say`, `CHAPTER_PASSAGES=30`) passes: 30 passages added 150 objects (take, WAV, timing and two preparation artifacts each), and the chunk share is 0.0 of bytes and of objects.
+- **The Voice library:** `libwhisperbook_voice.so` `1f8862bba0c7dc91`, built with `scripts/build-native.sh`'s toolchain, NDK and settings. It has the same three exports (`wb_voice_call`, `wb_voice_free`, `wb_voice_release_models`), the same NEEDED libraries (`libdl`, `libm`, `libc`) and the same 16 KiB LOAD alignment as 1.5.36's 1.1.4 (`160cf46324d3adfa`).
+  - Rebuilding 1.1.4 here gave `a9a7957e6cf608b5`, not 1.5.36's hash. Rust writes the source path into the library, and this build ran from another folder, so the hashes do not prove the two builds alike. Only the comparison above does.
+- `testDebugUnitTest`: **284 tests, 0 failures**. `lintDebug`: 0 errors and 15 warnings, as 1.5.38.
+- **APKs**, signed with the queue's debug key (`d296b24a…`, the phone's): `app-debug.apk` `5b5e7fdf1a28f6a1…` and `app-debug-androidTest.apk` `696e5bd2c2af399b…`, frozen in `wb-worktrees/.targets/app-1.5.39-apk/`.
+
+| Library | Built from | SHA-256 prefix |
+|---|---|---|
+| Conductor | 1.4.7 `ea3bba8` | `1739c95500c74ae3` |
+| Cast | 1.6.0 `f901562` | `e47aeb5abe4a3a92` |
+| Voice | **1.1.5 `4660917`** | `1f8862bba0c7dc91` |
+| Document | 1.5.0 `71a0c46` | `e4e7c41c658139f0` |
+
+**Not checked:** the phone and the emulator. No preparation has run with Voice 1.1.5 on a device, and the voices were not heard.
+
 ## 1.5.38 / code 62 — a version-2 artifact the app writes is referenced as version 2; voices by gender measured on the phone, 2026-11-23
 
 **Branch:** `feature/gendered-voices-rebased`, on 1.5.37. This is 1.5.32 (`91bcfdf` on `feature/gendered-voices`) replayed and renumbered on `develop` 1.5.35. The phone run below was made with 1.5.31/1.5.32 on 1.5.30, at the owner's "Yes, run on phone". The checks of this rebuilt build are under "Rebuilt on develop".
