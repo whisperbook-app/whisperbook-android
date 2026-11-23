@@ -33,8 +33,9 @@ internal object BookMetadata {
         if (stored == null) return incoming + ("metadata_revision" to 1L)
         require(stored["id"] == incoming["id"]) { "Book metadata identity changed." }
         val result = stored.toMutableMap()
-        for ((key, value) in incoming) if (key !in requestFields && key !in result)
-            result[key] = value
+        // `route` is written once, at import (stored == null above), and never added later.
+        for ((key, value) in incoming)
+            if (key !in requestFields && key != "route" && key !in result) result[key] = value
         val stale = number(incoming["metadata_revision"]) < number(stored["metadata_revision"])
         val fresherScript = number(incoming["script_revision"]) > number(stored["script_revision"])
         if (!stale || fresherScript)

@@ -1,0 +1,58 @@
+package com.whisperbook.modular
+
+import org.junit.Assert.*
+import org.junit.Test
+
+class StageRoutingTest {
+    private val remoteRoute = StageRoute(setOf(Stage.CAST, Stage.VOICE), "pairing")
+
+    @Test
+    fun where_table() {
+        var rows = 0
+        for (stage in Stage.values()) for (remote in listOf(false, true)) for (capable in
+            listOf(false, true)) for (reachable in listOf(false, true)) for (holds in
+            listOf(false, true)) {
+            val route = if (remote) StageRoute(setOf(stage), "p") else StageRoute.LOCAL
+            val expected =
+                when {
+                    !remote -> Where.LOCAL
+                    reachable && holds -> Where.REMOTE
+                    capable -> Where.LOCAL
+                    else -> Where.WAIT
+                }
+            assertEquals(
+                "$stage remote=$remote capable=$capable reachable=$reachable holds=$holds",
+                expected,
+                StageRouting.where(stage, route, capable, reachable, holds),
+            )
+            rows++
+        }
+        assertEquals(48, rows)
+        // The 16 rows of a remote stage; a stage outside the route is always LOCAL.
+        assertEquals(
+            Where.LOCAL,
+            StageRouting.where(Stage.DOCUMENT, remoteRoute, false, true, true),
+        )
+        assertEquals(Where.REMOTE, StageRouting.where(Stage.CAST, remoteRoute, false, true, true))
+        assertEquals(Where.WAIT, StageRouting.where(Stage.VOICE, remoteRoute, false, true, false))
+    }
+
+    @Test
+    fun backoff_doubles_and_caps() {
+        assertEquals(5_000L, StageRouting.backoffMillis(0))
+        assertEquals(10_000L, StageRouting.backoffMillis(1))
+        assertEquals(20_000L, StageRouting.backoffMillis(2))
+        assertEquals(300_000L, StageRouting.backoffMillis(10))
+        assertEquals(300_000L, StageRouting.backoffMillis(1000))
+    }
+
+    @Test
+    fun route_is_written_once_and_never_merged_over() {
+        val stored = mapOf<String, Any?>("id" to "b", "metadata_revision" to 1L)
+        val incoming = mapOf<String, Any?>("id" to "b", "metadata_revision" to 1L, "route" to "R")
+        assertFalse("route" in BookMetadata.merge(stored, incoming))
+        val routed = stored + ("route" to "old")
+        assertEquals("old", BookMetadata.merge(routed, incoming)["route"])
+        assertEquals("R", BookMetadata.merge(null, incoming)["route"])
+    }
+}
