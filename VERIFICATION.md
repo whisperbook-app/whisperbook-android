@@ -1,5 +1,62 @@
 # Verification — 2026-11-23
 
+## 1.5.38 / code 62 — a version-2 artifact the app writes is referenced as version 2; voices by gender measured on the phone, 2026-11-23
+
+**Branch:** `feature/gendered-voices-rebased`, on 1.5.37. This is 1.5.32 (`91bcfdf` on `feature/gendered-voices`) replayed and renumbered on `develop` 1.5.35. The phone run below was made with 1.5.31/1.5.32 on 1.5.30, at the owner's "Yes, run on phone". The checks of this rebuilt build are under "Rebuilt on develop".
+
+**Found on the phone with 1.5.31:** preparation of a newly imported book failed right after `voice.suggest`, with `invalid_artifact: Schema envelope mismatch`.
+- `NativeComposition.put` gave every artifact the app writes a version-1 reference. The voice library is version 2 since 1.5.31, so its reference named version 1, and Voice refused it, as it should.
+- The host tests did not catch this: the engines' tests and the host chain write their own references.
+
+**Changed:** `putJson` references a JSON artifact under the version it states (`NativeComposition.jsonVersion`). Bytes from a companion are stored under the version their reference names. A unit test covers the version rule.
+
+**Checked here:**
+- `testDebugUnitTest`: 272 tests, 0 failures.
+- `lintDebug`: 0 errors and the same 8 warnings.
+- APKs: `app-debug.apk` `6845eabfc6e68e93…` and `app-debug-androidTest.apk` `05d61af48a36668f…`, in `wb-worktrees/.targets/app-1.5.32-apk/`. They hold the same native libraries as 1.5.31.
+
+**Measured on the phone** (A024, wireless adb, on battery at 87 %, screen woken every 10 s, never unlocked), 16:20–16:35:
+- **Before**, read from the phone without changing it: the queue's measured copy of the owner's Amber PDF (`ab1213a8`, 201 chapters, imported and prepared under 1.5.x).
+  - Candidates version 1 (25,402); the storyteller is on preset 0.
+  - Each of the 20 leads below is on female presets in 30 % to 62 % of their chapters, men and women alike. For example, Random 28 of 73, Corwin 29 of 75, Flora 10 of 25 and Deirdre 13 of 21.
+- **The app's data was backed up on the phone first** (7.47 GB, `bak-gender`).
+- **A fresh import** of the same PDF, staged in `files/verification` (`ImportAcceptanceTest#measureExplicitlyStagedLargePdf`, 1.5.31): 50 s, 201 chapters, cast profile `en-speaker-ranker-v1-htp`.
+  - `cast.reconcile`, with the gender pass, took 3.06 s. The queue measured 3.2 s for 1.5.21's reconcile after an import, without the pass.
+  - Candidates version 2: `storyteller_gender` `male`. Of 25,402 candidates, 4,251 are male, 724 female and 20,427 unknown.
+  - Every one of the 20 leads has the right gender. Male: Random, Eric, Corwin, Bleys, Julian, Caine, Benedict, Gerard, Brand, Oberon, Merlin, Luke. Female: Flora, Deirdre, Fiona, Llewella, Moire, Dara, Julia, Coral.
+- **Two minutes of preparation** (`measurePreparationRateOfExplicitLargeBook`, `prep_minutes` 2):
+  - Under 1.5.31 it failed as above.
+  - Under 1.5.32 it passed: 8 passages and 18.2 s of audio; `voice.suggest` took 1.25 s.
+  - The narrator is preset 5 (Hugo), and the book records voice "5".
+  - Each of the 12 male leads is on M presets in every one of their chapters, and each of the 8 female leads on F presets.
+  - The four newest render requests use preset 5.
+- **Afterwards:**
+  - The app's data was put back from the backup: 117,479 files, equal in names and sizes. 1.5.30 was reinstalled from the APK that was installed (`8cafc28acb8f92db…`), and the backup removed. The phone is as before the run: 1.5.30, the owner's current book, and the queue's measured book.
+  - At the owner's word ("you can delete the parsed books if we dont need them"), three test copies of the import measurement are archived with the app's own marker: `611af07b`, `69e9157c` and `98cd11e4`. Their files stay, and they can be restored from the shelf.
+  - Kept: the queue's measured copy `ab1213a8`, which `prep_rate.sh` uses, and `e09618f7`, an older 36-chapter import under the book's own name.
+
+**Not checked:**
+- **Listening:** the voices were not heard.
+- **The owner's own book (`e16ada25`):** not touched. It keeps its voices, and the owner's chosen storyteller voice "1".
+
+**Rebuilt on develop** (this build, 1.5.38 on 1.5.35):
+- `testDebugUnitTest`: **284 tests, 0 failures**. That is 1.5.35's 279 plus the 5 of `VoiceGendersTest`.
+- `lintDebug`: 0 errors and 15 warnings: the 8 of 1.5.30 plus the 7 version checks lint adds when it can reach the network, as in 1.5.33.
+- Only `VERIFICATION.md` and the version conflicted. In `NativeComposition`, the gendered `requiredFeatures` and the versioned `put`/`putJson` merged beside Delete's `put` (the touch of a reused object) without conflict.
+- **Native libraries** (not in git): 1.5.32's set with the Conductor rebuilt.
+
+| Library | Built from | SHA-256 prefix |
+|---|---|---|
+| Conductor | 1.4.7 `ea3bba8` (`feature/gendered-voices-rebased`: 1.4.5's change on 1.4.6), with `scripts/build-native.sh`'s toolchain and NDK | `1739c95500c74ae3` |
+| Cast | 1.6.0 `f901562`, unchanged from 1.5.32 | `e47aeb5abe4a3a92` |
+| Voice | 1.1.3 `9eb613c`, unchanged from 1.5.32 (without 1.1.4's single store of a passage) | `19093657730cc9eb` |
+| Document | 1.5.0 `71a0c46`, unchanged | `e4e7c41c658139f0` |
+
+- Conductor 1.4.7 on the host: 320 tests pass, 4 ignored. That is 1.4.6's 318 plus 1.4.5's 2.
+- **APKs**, signed with the queue's debug key (`d296b24a…`, `wb-worktrees/.android-user-home`, the same as the phone's): `app-debug.apk` `fac463af62128e2e…` and `app-debug-androidTest.apk` `696e5bd2c2af399b…`, frozen in `wb-worktrees/.targets/app-1.5.38-apk/`.
+- **Not checked with this build:** the phone and the emulator. The gender measurements above are 1.5.31/1.5.32's. Delete's are 1.5.33–1.5.35's.
+- **Voice:** this build carries Voice 1.1.3, so it saves the 0.2 s chunks again. Voice 1.1.4 (`fix/no-chunk-objects`) is a separate commit on `release/1.1`; joining the two means a Voice with both changes.
+
 ## 1.5.37 / code 61 — voices follow the characters' gender and the storyteller's, 2026-11-23
 
 **Branch:** `feature/gendered-voices-rebased`, on `develop` 1.5.35 (Delete, with Conductor 1.4.6). This is 1.5.31 (`74736f6` on `feature/gendered-voices`) replayed and renumbered at the owner's "rebase gendered voices onto develop": 1.5.31 to 1.5.36 are taken. Only the version and this file conflicted. The checks below were made on the 1.5.31 build, on 1.5.30. The rebuilt checks are in 1.5.38.

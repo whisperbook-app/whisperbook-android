@@ -624,7 +624,7 @@ class NativeComposition(val context: Context) {
 
     internal fun closure(roots: List<JSONObject>): List<JSONObject> = NativeTiming.measure(context, "closure") { grantDiscovery.discover(roots) }
 
-    fun put(bytes: ByteArray, schema: String, media: String): JSONObject {
+    fun put(bytes: ByteArray, schema: String, media: String, version: Int = 1): JSONObject {
         val sha = digest(bytes)
         val file = File(store, "objects/$sha")
         if (!file.exists()) atomic(file, bytes)
@@ -635,14 +635,15 @@ class NativeComposition(val context: Context) {
         }
         return JSONObject()
             .put("schema_id", schema)
-            .put("schema_version", 1)
+            .put("schema_version", version)
             .put("sha256", sha)
             .put("media_type", media)
             .put("byte_length", bytes.size)
     }
 
+    /** Writes a JSON artifact under the version it states, which its reference must name too. */
     fun putJson(value: JSONObject): JSONObject =
-        put(canonical(value).toByteArray(), value.getString("schema_id"), "application/json")
+        put(canonical(value).toByteArray(), value.getString("schema_id"), "application/json", jsonVersion(value))
 
     /** Freeze one stage before a parallel region; execution performs no grant/catalog discovery. */
     internal fun preparedInvocation(module: String, operation: String, payload: JSONObject,
@@ -731,7 +732,7 @@ class NativeComposition(val context: Context) {
                     expectedTarget = target,
                     storeBytes = { ref, bytes ->
                         val actual =
-                            put(bytes, ref.getString("schema_id"), ref.getString("media_type"))
+                            put(bytes, ref.getString("schema_id"), ref.getString("media_type"), ref.getInt("schema_version"))
                         require(canonical(actual) == canonical(ref)) {
                             "Companion artifact identity changed."
                         }
@@ -1657,6 +1658,20 @@ class NativeComposition(val context: Context) {
 
         fun envelope(schema: String) =
             JSONObject().put("schema_id", "whisperbook.$schema").put("schema_version", 1)
+
+        /**
+         * The version a JSON artifact states, 1 when it states none. Its reference must name the same
+         * one: a processor refuses a version-2 voice library behind a version-1 reference ("Schema
+         * envelope mismatch", seen on the phone with 1.5.31).
+         */
+        fun jsonVersion(value: JSONObject): Int = statedVersion(value.opt("schema_version"))
+
+        /** [jsonVersion] of the `schema_version` member's value, null when there is none. */
+        fun statedVersion(stated: Any?): Int {
+            if (stated == null) return 1
+            require(stated is Int && stated >= 1) { "An artifact's schema_version must be a positive integer" }
+            return stated
+        }
 
         private fun quote(value: String): String = buildString {
             append('"')
