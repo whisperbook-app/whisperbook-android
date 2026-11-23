@@ -106,16 +106,22 @@ internal class LibraryDeletion(
             sweepNow(dryRun = false)
         }
 
-    /** Finishes every deletion that was cut short, then the sweep it still owes. */
+    /**
+     * Finishes every deletion that was cut short, then the sweep it still owes. A finished book
+     * owes one even when its first sweep ran: that sweep kept what the book's leftover files named.
+     */
     fun resume(): Sweep? =
         synchronized(ONE_AT_A_TIME) {
-            books
-                .listFiles()
-                .orEmpty()
-                .filter { it.name.endsWith(TOMBSTONE) }
-                .map { it.name.removeSuffix(TOMBSTONE) }
-                .filter { File(books, "$it.json").exists() || File(books, "$it.archived").exists() }
-                .forEach { finish(it) }
+            val unfinished =
+                books
+                    .listFiles()
+                    .orEmpty()
+                    .filter { it.name.endsWith(TOMBSTONE) }
+                    .map { it.name.removeSuffix(TOMBSTONE) }
+                    .filter { File(books, "$it.json").exists() || File(books, "$it.archived").exists() }
+            if (unfinished.isNotEmpty())
+                host.locked { if (!pendingSweep.exists()) atomicWrite(pendingSweep, ByteArray(0)) }
+            unfinished.forEach { finish(it) }
             if (pendingSweep.exists()) sweepNow(dryRun = false) else null
         }
 
@@ -126,7 +132,10 @@ internal class LibraryDeletion(
     private fun finish(bookId: String) {
         host.forget(bookId)
         host.locked {
-            if (field(File(home, CURRENT_BOOK), "id") == bookId)
+            // The open book's id as the app reads it, at any size. [field] reads only small files,
+            // and a long book's open-book file is not one (12.6 MB on the phone): with it, deleting
+            // the open long book left that file, and the book stayed open without its rows.
+            if (host.currentBookId() == bookId)
                 listOf(CURRENT_BOOK, "playlist.json", "preparation.json").forEach {
                     File(home, it).delete()
                 }
@@ -251,7 +260,7 @@ internal class LibraryDeletion(
         private val ID = Regex("[A-Za-z0-9_-]+")
         private val DIGEST = Regex("[a-f0-9]{64}")
 
-        /** One top-level string field of a small JSON file the app wrote, or null. */
+        /** One top-level string field of a small JSON file the app wrote (1 MiB at most), or null. */
         internal fun field(file: File, name: String): String? {
             if (!file.isFile || file.length() > 1 shl 20) return null
             val text = runCatching { file.readText() }.getOrNull() ?: return null

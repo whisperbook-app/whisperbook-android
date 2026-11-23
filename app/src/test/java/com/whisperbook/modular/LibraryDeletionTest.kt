@@ -256,6 +256,63 @@ class LibraryDeletionTest {
         library.closure("copy-2", host).forEach { assertTrue(it, library.exists(it)) }
     }
 
+    /**
+     * The open book's record as the app keeps it, over 1 MiB as a long book's is (12.6 MB on the
+     * phone, 2026-11-23), with an id nested before its own.
+     */
+    private fun writeLongOpenBook(library: Library, id: String) {
+        val record = library.record(id).readText()
+        val padding = "x".repeat(3 shl 19)
+        library.write(
+            "current-book.json",
+            "{\"chapters\":[{\"id\":\"chapter-1\"}],\"padding\":\"$padding\"," + record.trim().removePrefix("{"),
+        )
+        assertTrue(File(library.home, "current-book.json").length() > 1 shl 20)
+    }
+
+    @Test
+    fun deletingAnOpenLongBookRemovesItsOpenBookFiles() {
+        // On the phone, deleting the open 201-chapter book left current-book.json, so the home
+        // screen kept a book the Conductor no longer knew (book_not_found) and the next start
+        // wrote its record back.
+        val library = Library()
+        val host = FakeHost(library)
+        val copies = twoCopies(library, host)
+        host.current = "copy-1"
+        writeLongOpenBook(library, "copy-1")
+        library.write("preparation.json", """{"state":"preparing","book_id":"copy-1"}""")
+        library.write("playlist.json", """[{"take":${library.ref(copies.firstOnly[0])}}]""")
+
+        val sweep = LibraryDeletion(library.home, host) { now }.delete("copy-1")
+
+        listOf("current-book.json", "preparation.json", "playlist.json")
+            .forEach { assertFalse(it, File(library.home, it).exists()) }
+        assertFalse(library.record("copy-1").exists())
+        assertFalse(sweep.deferred)
+        copies.firstOnly.forEach { assertFalse(it, library.exists(it)) }
+        library.closure("copy-2", host).forEach { assertTrue(it, library.exists(it)) }
+    }
+
+    @Test
+    fun anOpenLongBookLeftBehindByAnEarlierDeleteIsRemovedOnResume() {
+        // The phone's state after 1.5.39: the tombstone, the open-book file, and the record that
+        // the next start copied back from it.
+        val library = Library()
+        val host = FakeHost(library)
+        val copies = twoCopies(library, host)
+        host.current = "copy-1"
+        writeLongOpenBook(library, "copy-1")
+        library.write("books/copy-1${LibraryDeletion.TOMBSTONE}", "")
+        // That delete's sweep already ran, so no sweep is pending: finishing the book owes one.
+
+        val sweep = LibraryDeletion(library.home, host) { now }.resume()!!
+
+        assertFalse(File(library.home, "current-book.json").exists())
+        assertFalse(library.record("copy-1").exists())
+        assertFalse(sweep.deferred)
+        copies.firstOnly.forEach { assertFalse(it, library.exists(it)) }
+    }
+
     @Test
     fun aPreparationThatDoesNotStopLeavesTheBookWhole() {
         val library = Library()

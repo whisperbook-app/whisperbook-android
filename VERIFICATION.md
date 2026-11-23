@@ -1,5 +1,31 @@
 # Verification — 2026-11-23
 
+## 1.5.40 / code 64 — deleting the open long book removes it from the screen too, 2026-11-23
+
+**Branch:** `fix/delete-open-long-book`, on `develop` 1.5.39. The owner: "there is a bug when we try to delete a non existing book".
+
+**Seen on the phone, 1.5.39 (read only):**
+- At 20:07:35 the owner opened their own book `e16ada25` (201 chapters). At 20:07:42 they deleted it, and then the three other books by 20:08:09.
+- `books/e16ada25.json` was removed and the Conductor forgot the book. But `current-book.json` (12,613,780 bytes) stayed.
+- After the app restarted (20:08:25), the home screen showed the book as "Not ready yet", with `book_not_found: e16ada25-…`. At 20:08:27, `ensureCurrentBookSaved` had copied `current-book.json` back to `books/e16ada25.json`.
+- The store kept 482 objects (1.4 GB), with no sweep pending.
+
+**Cause:** `LibraryDeletion.finish` decided whether the book was the open one with `field(current-book.json, "id")`. `field` reads only files up to 1 MiB, and a long book's open-book file is larger (12.6 MB here). So `current-book.json`, `playlist.json` and `preparation.json` stayed. The host tests and the 1.5.33–1.5.35 runs deleted small or archived books, never an open long one. `delete` itself already stopped the preparation through `host.currentBookId()`, which reads the file at any size.
+
+**Changed:**
+- `finish` asks `host.currentBookId()` (the app's streaming `JsonReader`) whether the book is the open one.
+- `resume` owes a sweep whenever it finishes a book. Before, it swept only if a sweep was still pending, and the earlier sweep had kept what the leftover files named.
+- On start, `MainActivity.sweepIfPending` drops the book shown when `resume` finished it. Before, the first screen kept it until the next start.
+
+**Checked here:**
+- Two new tests in `LibraryDeletionTest` failed before the change and pass after:
+  - `deletingAnOpenLongBookRemovesItsOpenBookFiles`: an open book whose file is over 1 MiB, with a nested `id` before its own.
+  - `anOpenLongBookLeftBehindByAnEarlierDeleteIsRemovedOnResume`: the phone's state, with no sweep pending. It first failed on `current-book.json`, then on the missing sweep.
+- `testDebugUnitTest`: **286 tests, 0 failures**. `lintDebug`: 0 errors and 15 warnings, as 1.5.39, none in the changed files.
+- **APKs**, signed with the queue's debug key (`d296b24a…`): `app-debug.apk` `dace7cbb27249411…` and `app-debug-androidTest.apk` `696e5bd2c2af399b…`, in `wb-worktrees/.targets/app-1.5.40-apk/`. Native libraries: 1.5.39's.
+
+**Not checked:** the phone. Installing 1.5.40 there waits for the owner's go-ahead. On its first start, `resume` should remove `current-book.json` and `books/e16ada25.json`, then sweep, and the home screen should show no open book.
+
 ## 1.5.39 / code 63 — voices by gender with Voice 1.1.5, which also stores a passage once, 2026-11-23
 
 **Branch:** `feature/gendered-voices-rebased`, on 1.5.38. The owner's "Yes, combine them": 1.5.38 carried Voice 1.1.3, which still stored every 0.2 s of a passage as its own object, while the phone already runs Voice 1.1.4 (1.5.36, `fix/voice-1.1.4-no-chunks`), which does not.
