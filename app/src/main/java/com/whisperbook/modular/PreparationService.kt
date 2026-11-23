@@ -1242,19 +1242,19 @@ class PreparationService : Service() {
                                 if (attempt != null) {
                                     placeOf(fresh, chapterId)?.let { noticePlace = it }
                                     status("preparing", "Understanding who speaks in the next chosen chapter", operation = "host.chapter_import")
-                                    // Meanwhile this worker checks the files the chapter's first acceptance reads, and has
+                                    // Meanwhile this worker checks the files the chapter's first acceptance reads, then has
                                     // Cast read what its reconciliation will, each of which it would otherwise do only once
-                                    // the import is done. Both leave warm caches only, side by side; a failure here is the
-                                    // acceptance's to report. They run at background priority: on a 4-core emulator, at
-                                    // normal priority, they made the import itself 7–9 s slower. The worker does not wait
+                                    // the import is done. Both leave warm caches only, one after the other; a failure here
+                                    // is the acceptance's to report. They run at background priority: on a 4-core emulator,
+                                    // at normal priority, they made the import itself 7–9 s slower. The worker does not wait
                                     // for them once the chapter is attributed, only before it accepts new characters
-                                    // (WarmUps; whisperbook-speaker-model, phase 4, step 5, and the merge queue's P5).
+                                    // (WarmUps; whisperbook-speaker-model, phase 4, step 5, and the merge queue's P5, P7).
                                     val roots = ChapterHandover.warmRoots(fresh.optJSONObject("candidates"),
                                         head.optLong("cast_revision"), head.optJSONObject("cast_snapshot_ref"))
                                     val warming = warmUps.start(
                                         {
                                             val started = SystemClock.elapsedRealtime()
-                                            val checked = runCatching { atBackgroundPriority { composition.closure(roots).size } }
+                                            val checked = runCatching { composition.closure(roots).size }
                                             val ms = SystemClock.elapsedRealtime() - started
                                             android.util.Log.i("WhisperbookPreparation", checked.fold(
                                                 { "Checked $it files for the chapter's characters in $ms ms, while it was attributed" },
@@ -1262,7 +1262,7 @@ class PreparationService : Service() {
                                         },
                                         {
                                             val started = SystemClock.elapsedRealtime()
-                                            val warmed = runCatching { atBackgroundPriority { composition.warmCastReconcile(id) } }
+                                            val warmed = runCatching { composition.warmCastReconcile(id) }
                                             val ms = SystemClock.elapsedRealtime() - started
                                             android.util.Log.i("WhisperbookPreparation", warmed.fold(
                                                 { answer -> if (answer.optBoolean("ok"))
@@ -1273,11 +1273,12 @@ class PreparationService : Service() {
                                     )
                                     if (!warming) android.util.Log.i("WhisperbookPreparation", "The last chapter's warm-ups still run; none started for this one")
                                     awaitChapter(attempt, chapterId)
-                                    // The import no longer needs the cores: what is left of the warm-ups is in this
-                                    // worker's way now, so it runs at normal priority (the merge queue's P5).
+                                    // The import no longer needs the cores, and this worker's next check waits for the
+                                    // closure check: the warm-up running now goes on at normal priority (the merge queue's
+                                    // P5). Cast's, if it is still to come, starts at background priority.
                                     val hurried = warmUps.hurry()
                                     android.util.Log.i("WhisperbookPreparation", "Chapter $chapterId attributed; preparation goes on in this process" +
-                                        if (hurried > 0) "; $hurried warm-ups still running, now at normal priority" else "")
+                                        if (hurried) "; the warm-up still running is now at normal priority" else "")
                                     restartBookId = id
                                     nextVoice = requestedVoice
                                     restartRequested = true
@@ -1498,17 +1499,6 @@ class PreparationService : Service() {
 }
 
 private fun NativeComposition.cacheDir() = File(home, "temporary").apply { mkdirs() }
-
-/** Runs [work] at background priority on this (pooled) thread, then gives the thread its priority back. */
-private inline fun <T> atBackgroundPriority(work: () -> T): T {
-    val previous = android.os.Process.getThreadPriority(android.os.Process.myTid())
-    android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
-    try {
-        return work()
-    } finally {
-        android.os.Process.setThreadPriority(previous)
-    }
-}
 
 data class WavInfo(val sampleRate: Int, val channels: Int, val bits: Int, val frames: Long) {
     companion object {

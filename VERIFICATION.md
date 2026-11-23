@@ -1,5 +1,40 @@
 # Verification — 2026-11-23
 
+## 1.5.28 / code 52 — Cast's warm-up starts once the closure check has ended, not beside it, 2026-11-23
+
+**Branch:** `perf/cast-warm-up-after-closure`, on `develop` 1.5.27. The merge queue's P7.
+
+**1.5.27 on the phone,** recorded here as promised. The runs were on 2026-11-23 with the screen woken, on battery. Each run started from 31 °C and from the same copy of the app's data (the state after chapter 17). The three builds ran in order, then in reverse, so a phone warming from run to run favours neither. Details are in `whisperbook-speaker-model` `docs/merge-queue.md`.
+
+| Chapter 18, no new character (forward / reverse) | 1.5.20 (`main`) | 1.5.26 | 1.5.27 |
+|---|---|---|---|
+| From the import's end to the first take | **17.7 / 17.7 s** | 20.3 / 21.0 s | 20.0 / 19.7 s |
+| The closure warm-up takes | 19.1 / 18.9 s | 23.3 / 24.4 s | 23.2 / 22.5 s |
+| The worker's first closure check (waits on `GrantDiscovery`'s lock) | 0.2 / 0.2 s | 4.2 / 5.3 s | 3.8 / 3.2 s |
+
+- All six takes are byte-identical.
+- **1.5.27 is a little quicker than 1.5.26,** in both orders (0.3 and 1.3 s), and `develop` was fast-forwarded to it.
+- **The 1.5.21 line is still 2.0–3.3 s behind 1.5.20.** In 1.5.20 the closure check runs alone beside the import and takes 19 s. Here Cast's warm-up runs beside it, and it takes 22.5–24.4 s. The worker's first check then waits 3.2–5.3 s for it. That the two warm-ups slow each other is inferred from these times, not traced.
+
+**Changed:**
+- **`WarmUps` runs its tasks one after the other,** in the order given: the closure check, then Cast's warm-up. A task is now a blocking `() -> Unit`, since its priority is its thread's.
+- **`WarmUps` sets the priorities itself,** in place of `atBackgroundPriority`, now removed.
+  - Each task runs at background priority and gives its thread its own priority back when it ends.
+  - `hurry()` raises only the one running: at the chapter's attribution that is the closure check, which the worker's next check waits for. Cast's warm-up, if it is still to come, still starts at background priority, since a chapter with no new character never needs it.
+  - `await()`, called only before accepting new characters, raises the one running and starts the rest at normal priority.
+- **`PreparationService`:** the two tasks no longer set their own priority, and the attribution log says whether the warm-up running was raised.
+
+**Expected, not measured:**
+- At a chapter with no new character, the closure check should end about when 1.5.20's does.
+- At a chapter with new characters, Cast's warm-up starts only after it, so the acceptance may wait longer for it than in 1.5.27.
+
+**Checked here:**
+- `testDebugUnitTest`: **253 tests, 0 failures.** `WarmUpsTest` has 10 tests, 4 of them on the order and the priorities. It also passed 5 more times on its own.
+- `lintDebug`: 0 errors and 8 warnings, none in the files this changes. 1.5.27's entry says 15; the difference was not looked into.
+- The APKs build: 1.5.28, code 52, `app-debug.apk` `cb1d4bed0aa445ea…`. They hold Voice `b794413044fe3a84…`, Cast `31e5111e864ec780…`, Conductor `ac77abe469af103f…` and Document `e4e7c41c658139f0…`, the same as 1.5.27.
+
+**Not checked:** the phone. P7 compares 1.5.28 with 1.5.20 and 1.5.27 at chapter 18 and at a chapter with new characters, each from one copy of the app's data.
+
 ## 1.5.27 / code 51 — once the import has ended, the warm-ups still running get normal priority, 2026-11-23
 
 **Branch:** `perf/warm-ups-on-demand`, on 1.5.26. The merge queue's P5, continued.
