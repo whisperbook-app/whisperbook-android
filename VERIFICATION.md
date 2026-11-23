@@ -1,5 +1,33 @@
 # Verification — 2026-11-23
 
+## 1.5.41 / code 65 — a book being deleted is never the open one, 2026-11-23
+
+**Branch:** `fix/delete-open-long-book`, on 1.5.40.
+
+**1.5.40 on the phone** (the owner's "Yes, install it"; installed over 1.5.39 with the data kept, `app-debug.apk` `dace7cbb27249411…`):
+- On its first start, `resume` finished the leftover delete: `current-book.json` and `books/e16ada25.json` are gone, and no sweep is pending.
+- The store went from 482 objects (1,418,340 KB) to 22 (1,310,172 KB). No crash was logged.
+- But the home screen still showed `book_not_found: e16ada25-…`. The activity had opened the leftover book at start, before `resume` removed it, and kept the error from reading it. The book itself was no longer shown.
+
+**Changed:**
+- `LibraryDeletion.openBookDeleted()`: the open book's id, read as `delete` reads it, has a tombstone.
+- `NativeComposition.current()` returns null for such a book, so nothing opens a book being deleted. That covers the start-up after any deletion cut short.
+- `ensureCurrentBookSaved` no longer writes a tombstoned book's record back from its open-book file.
+- 1.5.40's start-up refresh in `MainActivity.sweepIfPending` is reverted. With `current()` above it is not needed, and `MainActivity` is `develop`'s again.
+
+**Checked here:**
+- New `LibraryDeletionTest.aBookBeingDeletedIsNoLongerTheOpenOne`. It did not compile before the change, and passes after.
+- `testDebugUnitTest`: **287 tests, 0 failures**. `lintDebug`: 0 errors and 15 warnings, as before.
+- **On the emulator** (`emulator-5554`, test data):
+  - Its app data was backed up first (15,265 files, 650,375,050 bytes), then 1.5.41 installed over 1.5.35.
+  - Its open book `cf819b65`, also a long one (12,645,536-byte open-book file), was given a tombstone by hand, as a delete cut short right after its tombstone would leave it.
+  - On start, the home screen showed no open book and no error, at 3 s and at 23 s.
+  - `resume` removed `current-book.json` and the record and swept the store (15,187 → 5,778 objects). 35 books stayed listed, and no crash was logged.
+  - Then 1.5.35 was reinstalled and the data restored: the same 15,265 file names and 650,375,050 bytes. The backup was removed.
+- **APKs**, signed with the queue's debug key (`d296b24a…`): `app-debug.apk` `d95b3187a6be7570…` and `app-debug-androidTest.apk` `696e5bd2c2af399b…`, in `wb-worktrees/.targets/app-1.5.41-apk/`.
+
+**Not checked:** 1.5.41 on the phone. The phone's leftover is already gone, so it would only show that 1.5.41 starts.
+
 ## 1.5.40 / code 64 — deleting the open long book removes it from the screen too, 2026-11-23
 
 **Branch:** `fix/delete-open-long-book`, on `develop` 1.5.39. The owner: "there is a bug when we try to delete a non existing book".

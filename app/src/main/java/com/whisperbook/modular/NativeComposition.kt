@@ -62,7 +62,9 @@ class NativeComposition(val context: Context) {
         ReadingViews.reading(objectFile(ref!!).bufferedReader())
     }
 
-    fun current(): JSONObject? = if (bookFile.exists()) readBook(bookFile) else null
+    /** The open book, or null; a book being deleted is not open ([LibraryDeletion.openBookDeleted]). */
+    fun current(): JSONObject? =
+        if (bookFile.exists() && !deletion.openBookDeleted()) readBook(bookFile) else null
 
     fun currentBookId(): String? {
         if (!bookFile.exists()) return null
@@ -86,6 +88,8 @@ class NativeComposition(val context: Context) {
 
     private fun ensureCurrentBookSaved() = withLibraryLock {
         val id = currentBookId() ?: return@withLibraryLock
+        // A deleted book's record is never written back from its leftover open-book file.
+        if (deletion.deleted(id)) return@withLibraryLock
         val saved = File(booksHome, "$id.json")
         if (!saved.exists()) {
             val temp = File(booksHome, ".$id.${UUID.randomUUID()}.tmp")

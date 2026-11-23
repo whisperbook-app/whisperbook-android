@@ -605,22 +605,9 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /**
-     * Finishes a deletion cut short, and a store sweep put off while a worker ran. When that
-     * deletion was of the open book, the book shown is dropped too, so the first screen after the
-     * start does not keep a book the Conductor no longer knows.
-     */
+    /** Finishes a deletion cut short, and a store sweep put off while a worker ran. */
     internal fun sweepIfPending() {
-        activityScope.launch {
-            val opened = book?.optString("id")
-            val open =
-                withContext(Dispatchers.IO) {
-                    runCatching { composition.sweepIfPending() }
-                    runCatching { composition.currentBookId() }.getOrNull()
-                }
-            if (opened != null && open != opened && book?.optString("id") == opened)
-                book = withContext(Dispatchers.IO) { runCatching { composition.current() }.getOrNull() }
-        }
+        activityScope.launch(Dispatchers.IO) { runCatching { composition.sweepIfPending() } }
     }
 
     private var samplePlayer: MediaPlayer? = null

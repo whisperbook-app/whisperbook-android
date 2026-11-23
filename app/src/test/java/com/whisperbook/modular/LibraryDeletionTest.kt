@@ -314,6 +314,24 @@ class LibraryDeletionTest {
     }
 
     @Test
+    fun aBookBeingDeletedIsNoLongerTheOpenOne() {
+        // On the phone, the first start after the fix opened the leftover book before resume()
+        // removed it, and kept its book_not_found on screen. A tombstoned book is not opened.
+        val library = Library()
+        val host = FakeHost(library)
+        twoCopies(library, host)
+        val deletion = LibraryDeletion(library.home, host) { now }
+        host.current = "copy-1"
+        assertFalse(deletion.openBookDeleted())
+        library.write("books/copy-1${LibraryDeletion.TOMBSTONE}", "")
+        assertTrue(deletion.openBookDeleted())
+        host.current = "copy-2"
+        assertFalse(deletion.openBookDeleted())
+        host.current = null
+        assertFalse(deletion.openBookDeleted())
+    }
+
+    @Test
     fun aPreparationThatDoesNotStopLeavesTheBookWhole() {
         val library = Library()
         val host = FakeHost(library)

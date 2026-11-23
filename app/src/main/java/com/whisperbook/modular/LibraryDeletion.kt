@@ -88,6 +88,12 @@ internal class LibraryDeletion(
     fun deleted(bookId: String) = File(books, "$bookId$TOMBSTONE").exists()
 
     /**
+     * Whether the open book is being deleted: its tombstone is there and its open-book file not yet
+     * gone (a deletion cut short, finished by [resume]). Such a book is not opened.
+     */
+    fun openBookDeleted(): Boolean = host.currentBookId()?.let { deleted(it) } ?: false
+
+    /**
      * Deletes [bookId] for good: stops its preparation when it is the open book, and the import
      * that targets it, then removes its files and its Conductor rows, then sweeps the store. A
      * tombstone is written first, so a deletion cut short is finished by [resume], and a late write
