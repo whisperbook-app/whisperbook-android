@@ -3,10 +3,14 @@ package com.whisperbook.modular
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
+import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -75,7 +79,8 @@ class BookDeletionAcceptanceTest {
                 otherBooks.flatMap { closure(host, it.nameWithoutExtension) }.toSet() + namedBefore
 
             // Which other books the Conductor can read now (head reads and checks each reading).
-            val readableBefore = otherBooks.map { it.nameWithoutExtension }.filter { readable(host, it) }
+            val readableBefore =
+                otherBooks.map { it.nameWithoutExtension }.filter { readable(host, it) }
             val sweep = host.deleteBook(first)
 
             // The first copy is gone: its record, its Conductor rows.
@@ -144,6 +149,98 @@ class BookDeletionAcceptanceTest {
                 if (bytes == null) file.delete() else NativeComposition.atomic(file, bytes)
             }
         }
+    }
+
+    /**
+     * Opt-in, for a device run the owner approved: deletes, through the app's own delete, the
+     * archived books whose ids start with the comma-separated prefixes of
+     * `delete_archived_prefixes`. Only archived books, never the open one, one book per prefix.
+     * Every other book the Conductor read before, it must still read, and every object another book
+     * or a remaining Conductor row named must still be there. Writes what it did to
+     * `files/verification/delete-archived-result.json`.
+     */
+    @Test(timeout = 3_600_000)
+    fun deleteExplicitArchivedBooks() {
+        val prefixes = InstrumentationRegistry.getArguments().getString("delete_archived_prefixes")
+        assumeTrue("Deleting books on a device requires explicit opt-in", !prefixes.isNullOrBlank())
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val host = NativeComposition(context)
+        val objects = File(host.store, "objects")
+        val summaries = host.bookSummaries(includeArchived = true)
+        val targets =
+            prefixes!!
+                .split(",")
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .map { prefix ->
+                    val matches = summaries.filter { it.getString("id").startsWith(prefix) }
+                    assertEquals("one book for $prefix", 1, matches.size)
+                    assertTrue(
+                        "only an archived book: $prefix",
+                        matches.single().getBoolean("archived"),
+                    )
+                    matches.single().getString("id")
+                }
+        assertFalse(host.currentBookId() in targets)
+        val others = summaries.map { it.getString("id") }.filter { it !in targets }
+        fun storeBytes() = objects.listFiles().orEmpty().sumOf { it.length() }
+        val countBefore = objects.list().orEmpty().size
+        val bytesBefore = storeBytes()
+        val readableBefore = others.filter { readable(host, it) }
+        val namedBefore = digests(host).filter { File(objects, it).exists() }.toSet()
+        val othersNamed = others.flatMap { closure(host, it) }.toSet()
+        val started = System.currentTimeMillis()
+        val sweeps =
+            targets.map { id ->
+                val began = System.currentTimeMillis()
+                val sweep = host.deleteBook(id)
+                JSONObject()
+                    .put("book_id", id)
+                    .put("ms", System.currentTimeMillis() - began)
+                    .put("deferred", sweep.deferred)
+                    .put("deleted", sweep.deleted)
+                    .put("freed_bytes", sweep.freedBytes)
+                    .put("marked", sweep.marked)
+                    .put("kept_recent", sweep.keptRecent)
+            }
+        val elapsed = System.currentTimeMillis() - started
+        targets.forEach { id ->
+            assertFalse(id, File(host.home, "books/$id.json").exists())
+            assertTrue(
+                id,
+                runCatching { host.windowHead(id) }
+                    .exceptionOrNull()
+                    ?.message
+                    .orEmpty()
+                    .contains("book_not_found"),
+            )
+        }
+        assertTrue(sweeps.none { it.getBoolean("deferred") })
+        val stillReadable = readableBefore.filter { readable(host, it) }
+        assertEquals(readableBefore, stillReadable)
+        val namedAfter = digests(host)
+        val missing =
+            (othersNamed + namedAfter.filter { it in namedBefore }).filter {
+                !File(objects, it).exists()
+            }
+        assertEquals(emptyList<String>(), missing)
+        val result =
+            JSONObject()
+                .put("targets", JSONArray(targets))
+                .put("others", JSONArray(others))
+                .put("readable_before", JSONArray(readableBefore))
+                .put("readable_after", JSONArray(stillReadable))
+                .put("objects_before", countBefore)
+                .put("objects_after", objects.list().orEmpty().size)
+                .put("store_bytes_before", bytesBefore)
+                .put("store_bytes_after", storeBytes())
+                .put("elapsed_ms", elapsed)
+                .put("sweeps", JSONArray(sweeps))
+        NativeComposition.atomic(
+            File(context.filesDir, "verification/delete-archived-result.json"),
+            result.toString().toByteArray(),
+        )
+        println("DELETE_ARCHIVED $result")
     }
 
     /** The Conductor reads [id]'s head, which loads and checks its reading from the store. */

@@ -1,5 +1,34 @@
 # Verification — 2026-11-23
 
+## 1.5.34 / code 58 — the three archived Amber copies deleted on the phone, 2026-11-23
+
+**Branch:** `feature/delete-book`, on 1.5.33. The owner's "Yes, run on phone".
+
+**Changed:** one opt-in instrumentation test, `BookDeletionAcceptanceTest#deleteExplicitArchivedBooks`. It runs only with `delete_archived_prefixes`, deletes through the app's own `deleteBook` only books that are archived, one per prefix, never the open one, and checks every other book before and after. The app's code is 1.5.33's.
+
+**On the phone** (A024, wireless adb, on battery at 63 %, never unlocked; nothing was playing and no Whisperbook process ran), 18:00–18:15:
+- **Before:** 1.5.30. Seven books: the three archived copies `611af07b`, `69e9157c`, `98cd11e4`; `e09618f7` (open), `ab1213a8`, `e16ada25`, `41f052f4`. 121,870 objects, 7.08 GB in the store; the library 7.6 GB.
+- **Backup:** the app's library was copied whole on the phone to `files/bak-delete-1534`: 121,951 files, equal in names and sizes (one digest over the sorted name-and-size lists). Hard links were tried first; Android refuses them in app storage, so that attempt left only empty folders, which were removed.
+- **Installed:** `app-debug.apk` `0422f5eac0b54b94…` and `app-debug-androidTest.apk` `e3f9c821e4b9c107…` (queue key), over 1.5.30, data kept. Frozen in `wb-worktrees/.targets/app-1.5.34-apk/`.
+- **Run:** `-e delete_archived_prefixes 611af07b,69e9157c,98cd11e4`, 305 s, passed.
+  - The three copies are gone: no record, a tombstone each, `book_not_found` from the Conductor.
+  - The four other books: the Conductor read each before and after. Every object their records name (followed through JSON) and every object the remaining Conductor rows named before is still there.
+  - Sweeps: the first, 171 s, deleted 93,730 objects (3.41 GB) and kept 40,729 marked; the second and third, 34 s and 14 s, deleted 407 and 414 (89 MB and 91 MB). None was put off, none kept for being recent.
+  - **After:** 27,323 objects, 3.49 GB in the store; the library 3.8 GB. 1.5.34 installed.
+- **What was swept**, from a sample of 316 of the 94,547 deleted objects, read from the backup into the scratchpad and removed after:
+  - 264 raw PCM blocks, nearly all 17,640 bytes. Voice's `voice.synthesize` commits each 0.2 s of a passage as its own `audio/pcm` object, announced only in the execution's events, and then writes the whole WAV and the take, which names only the WAV (Voice `release/1.1` `src/lib.rs`, the chunk loop). So each prepared passage was stored twice, and the chunks were never referenced afterwards.
+  - 44 `command_receipt` artifacts, the copies `command_bounded` publishes for its reply. The Conductor keeps each receipt in its own table and publishes it again on a replay.
+  - 8 unadopted Cast results (segmentation, mentions, attribution).
+  - None of the deleted digests appears in `files/verification`.
+
+**Not checked:**
+- **Listening:** no book was played after the run.
+- **The UI on the phone:** the phone stayed locked; the screens were checked on the emulator (1.5.33).
+
+**Left on the phone:** the backup `files/bak-delete-1534` (7.6 GB), so the run can be undone; it holds the space the delete gave back until it is removed.
+
+**Seen, not changed:** Voice's PCM chunks will keep accumulating with every preparation; this delete's sweep only runs after a book is deleted.
+
 ## 1.5.33 / code 57 — Delete instead of Archive: a book goes for good and gives its storage back, 2026-11-23
 
 **Branch:** `feature/delete-book`, on `develop` 1.5.30. With Conductor 1.4.6 (`feature/delete-book`, `a27fd50`, on Conductor `develop` 1.4.4). 1.5.31/1.5.32 and Conductor 1.4.5 are `feature/gendered-voices`; this branch has neither.
