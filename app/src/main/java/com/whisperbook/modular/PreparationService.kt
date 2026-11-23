@@ -460,6 +460,7 @@ class PreparationService : Service() {
                 ?: error(
                     "The book’s assigned offline voice is unavailable. Restore it before preparing this book."
                 )
+        val bookRoute = StageRoute.parse(book.optJSONObject("route"))
         val grants = book.getJSONArray("grants")
         val all = (0 until grants.length()).map { grants.getJSONObject(it) }.toMutableList()
         // Version 2 states each voice's gender, so Voice can suggest by gender.
@@ -526,6 +527,8 @@ class PreparationService : Service() {
                     inputs,
                     if (module == "voice") voiceSettings else JSONObject(),
                     pinnedProfile = if (module == "voice") executionProfile else null,
+                    route = bookRoute,
+                    localScope = book.getString("id"),
                     requiredFeatures = features,
                     onNativeStart = if (windowPath) ({ grantCount -> operationStatus(message ?: "Preparing the next part", "native.$operation", grantCount) }) else null,
                 )
@@ -533,7 +536,7 @@ class PreparationService : Service() {
             return output
         }
         fun prepareVoice(operation: String, payload: JSONObject, voiceSettings: JSONObject = settings): () -> List<JSONObject> =
-            composition.preparedInvocation("voice", operation, payload, composition.operationGrants(payload), voiceSettings, executionProfile)
+            composition.preparedInvocation("voice", operation, payload, composition.operationGrants(payload), voiceSettings, executionProfile, bookRoute)
         if (windowPath) {
             book.put("voices", JSONArray(voices.map {
                 JSONObject().put("name", it.name).put("language", it.language).put("label", it.label)

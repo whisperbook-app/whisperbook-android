@@ -322,6 +322,7 @@ class ImportService : Service() {
                     request.getString("language"),
                     remote,
                     importAttempt = id,
+                    route = StageRoute.parse(request.optJSONObject("route")),
                 )
             } catch (e: Exception) {
                 val request =

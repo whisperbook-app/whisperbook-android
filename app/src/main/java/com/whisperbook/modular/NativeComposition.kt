@@ -534,6 +534,8 @@ class NativeComposition(val context: Context) {
                         reconcilePayload(originalRef, accepted),
                         grants,
                         pinnedProfile = baselineProfile("cast", JSONObject()),
+                        route = StageRoute.parse(book.optJSONObject("route")),
+                        localScope = bookId,
                         // The same version as the book's candidates: with genders only if they have them.
                         requiredFeatures =
                             if (originalRef.optInt("schema_version") == 2) listOf(VoiceGenders.FEATURE) else emptyList(),
@@ -652,15 +654,35 @@ class NativeComposition(val context: Context) {
     /** Freeze one stage before a parallel region; execution performs no grant/catalog discovery. */
     internal fun preparedInvocation(module: String, operation: String, payload: JSONObject,
                                     inputs: List<JSONObject>, settings: JSONObject,
-                                    pinnedProfile: JSONObject): () -> List<JSONObject> {
+                                    pinnedProfile: JSONObject,
+                                    route: StageRoute = StageRoute.LOCAL): () -> List<JSONObject> {
         val frozenPayload = payload.toString()
         val frozenInputs = JSONArray(inputs).toString()
         val frozenSettings = settings.toString()
         val frozenProfile = pinnedProfile.toString()
         return {
             invoke(module, operation, JSONObject(frozenPayload), ReaderLibrary.objects(JSONArray(frozenInputs)),
-                JSONObject(frozenSettings), pinnedProfile = JSONObject(frozenProfile))
+                JSONObject(frozenSettings), pinnedProfile = JSONObject(frozenProfile), route = route)
         }
+    }
+
+    /** The stages this app can run itself, and the ones a paired server runs; tests replace them. */
+    internal var localStages: Stages = LocalStages(this)
+    internal var remoteStages: Stages = RemoteStages(this, CompanionClient(context))
+
+    /** Whether the paired server holds what [profileId] needs. Always true until Task C3 asks the server. */
+    private fun serverHolds(stage: Stage, profileId: String): Boolean = true
+
+    /** Whether this phone can run [module] with [pinnedProfile] today (its pack, if any, is installed). */
+    private fun localCapable(module: String, pinnedProfile: JSONObject?): Boolean {
+        val id = pinnedProfile?.optString("profile_id")?.takeIf { it.isNotEmpty() } ?: return true
+        val pack =
+            when (module) {
+                "cast" -> CastRouting.moduleForProfile(id)
+                "voice" -> VoiceRouting.moduleForProfile(id)
+                else -> null
+            }
+        return pack == null || ModelPacks(context).installed(pack)
     }
 
     fun invoke(
@@ -669,128 +691,75 @@ class NativeComposition(val context: Context) {
         payload: JSONObject,
         inputs: List<JSONObject> = emptyList(),
         settings: JSONObject = JSONObject(),
-        offload: OffloadTarget? = null,
+        route: StageRoute = StageRoute.LOCAL,
         localScope: String? = null,
         pinnedProfile: JSONObject? = null,
         documentObserver: NativeDocumentObserver? = null,
         requiredFeatures: List<String> = emptyList(),
         onNativeStart: ((Int) -> Unit)? = null,
     ): List<JSONObject> = NativeTiming.measure(context, "stage", operation = operation) {
-        // A companion choice never replaces a selected local neural profile.
-        val target =
-            if (
-                module == "cast" &&
-                    (pinnedProfile?.optString("profile_id")?.let { it != "default" }
-                        ?: ModelPacks(context).localCastSelected())
-            )
-                null
-            else offload
-        val executionProfile =
-            if (pinnedProfile != null)
-                JSONObject(pinnedProfile.toString()).apply {
-                    val merged = JSONObject(getJSONObject("settings").toString())
-                    settings.keys().forEach { merged.put(it, settings.get(it)) }
-                    put("settings", merged)
-                }
-            else if (target == null) profile(module, settings)
-            else baselineProfile(module, settings)
-        // The library folder can move when the app is updated: name it again before the first
-        // NPU or GPU call of this process.
-        executionProfile.optString("profile_id").let {
-            if (it == CastRouting.NPU_PROFILE || it == CastRouting.GPU_PROFILE)
-                ModelPacks(context).ensureCastRuntime(it)
-        }
-        val granted =
-            (inputs +
-                    (executionProfile.getJSONArray("model_assets").let { array ->
-                        (0 until array.length()).map { array.getJSONObject(it) }
-                    }))
-                .distinctBy { canonical(it) }
-        val invocation =
-            JSONObject()
-                .put("execution_id", UUID.randomUUID().toString())
-                .put("attempt_id", UUID.randomUUID().toString())
-                .put(
-                    "request",
-                    JSONObject()
-                        .put("operation_id", operation)
-                        .put("operation_version", 1)
-                        .put("payload", payload)
-                        .put("input_artifacts", JSONArray(granted))
-                        .put("required_features", JSONArray(requiredFeatures))
-                        .put("execution_profile", executionProfile),
-                )
-        if (target != null) {
-            require(module == "document" || module == "cast") {
-                "Only document and cast stages can use a companion."
-            }
-            val client = CompanionClient(context)
-            target.requireMatching(client)
-            val request = invocation.getJSONObject("request")
-            val scope = localScope ?: error("A local book scope is required for companion work.")
-            val result =
-                client.execute(
-                    "$scope:$operation:${digest(canonical(request).toByteArray())}",
-                    request,
-                    inputBytes = { objectFile(it).readBytes() },
-                    expectedTarget = target,
-                    storeBytes = { ref, bytes ->
-                        val actual =
-                            put(bytes, ref.getString("schema_id"), ref.getString("media_type"), ref.getInt("schema_version"))
-                        require(canonical(actual) == canonical(ref)) {
-                            "Companion artifact identity changed."
-                        }
-                    },
-                )
-            val refs = result.getJSONArray("output_refs")
-            return@measure (0 until refs.length()).map { refs.getJSONObject(it) }
-        }
-        val events =
-            if (module == "conductor") {
-                val wrapper =
-                    JSONObject()
-                        .put("schema_version", 1)
-                        .put("action", "execute")
-                        .put("store_path", store.path)
-                        .put("invocation", invocation)
-                NativeTiming.measure(context, "conductor", action = "execute", operation = operation) { NativeBridge.conductorRoundTrip {
-                    onNativeStart?.invoke(granted.size)
-                    val response = JSONObject(NativeTiming.measure(context, "conductor_native", action = "execute", operation = operation) {
-                        NativeBridge.call(module, database, wrapper.toString())
-                    })
-                    check(response.optBoolean("ok")) {
-                        response.optJSONObject("error")?.optString("message") ?: "Planning failed"
+        val stage = Stage.values().firstOrNull { it.module == module }
+        val capable = localCapable(module, pinnedProfile)
+        val profileId = pinnedProfile?.optString("profile_id") ?: ""
+        fun decide(reachable: Boolean): Where =
+            if (stage == null) Where.LOCAL
+            else StageRouting.where(stage, route, capable, reachable, serverHolds(stage, profileId))
+        fun execute(where: Where): JSONObject {
+            val local = where == Where.LOCAL
+            val executionProfile =
+                if (pinnedProfile != null)
+                    JSONObject(pinnedProfile.toString()).apply {
+                        val merged = JSONObject(getJSONObject("settings").toString())
+                        settings.keys().forEach { merged.put(it, settings.get(it)) }
+                        put("settings", merged)
                     }
-                    val array = response.getJSONArray("result")
-                    (0 until array.length()).map { array.getJSONObject(it) }
-                } }
-            } else {
-                val response = NativeTiming.measure(context, "stage_native", operation = operation) { NativeDeadline.run(this, module) {
-                        onNativeStart?.invoke(granted.size)
-                        if (module == "document" && documentObserver != null)
-                            NativeBridge.callDocument(store.path, invocation.toString(), documentObserver)
-                        else NativeBridge.call(module, store.path, invocation.toString())
-                    } }
-                val parsed = response
-                    .lineSequence()
-                    .filter { it.isNotBlank() }
-                    .map { JSONObject(it) }
-                    .toList()
-                parsed
-            }
-        events
-            .firstOrNull { it.optString("type") == "failed" || it.has("error") }
-            ?.let {
-                val error = it.optJSONObject("error")
-                throw ProcessorFailure(module, operation, executionProfile.getString("profile_id"),
-                    error?.optString("code") ?: "unknown", error?.optString("message") ?: "Preparation failed")
-            }
-        val completed =
-            events.lastOrNull { it.optString("type") == "completed" }
-                ?: error("Processor did not complete")
+                else if (local) profile(module, settings)
+                else baselineProfile(module, settings)
+            // The library folder can move when the app is updated: name it again before the first
+            // NPU or GPU call of this process.
+            if (local)
+                executionProfile.optString("profile_id").let {
+                    if (it == CastRouting.NPU_PROFILE || it == CastRouting.GPU_PROFILE)
+                        ModelPacks(context).ensureCastRuntime(it)
+                }
+            val granted =
+                (inputs +
+                        (executionProfile.getJSONArray("model_assets").let { array ->
+                            (0 until array.length()).map { array.getJSONObject(it) }
+                        }))
+                    .distinctBy { canonical(it) }
+            val invocation =
+                JSONObject()
+                    .put("execution_id", UUID.randomUUID().toString())
+                    .put("attempt_id", UUID.randomUUID().toString())
+                    .put(
+                        "request",
+                        JSONObject()
+                            .put("operation_id", operation)
+                            .put("operation_version", 1)
+                            .put("payload", payload)
+                            .put("input_artifacts", JSONArray(granted))
+                            .put("required_features", JSONArray(requiredFeatures))
+                            .put("execution_profile", executionProfile),
+                    )
+            val call =
+                StageCall(localScope, executionProfile.getString("profile_id"), documentObserver, onNativeStart)
+            return (if (local) localStages else remoteStages).execute(module, invocation, granted, call)
+        }
+        var where = decide(reachable = true)
+        if (where == Where.WAIT) throw WaitingForServer("the server")
+        val result =
+            if (where == Where.REMOTE)
+                try {
+                    execute(where)
+                } catch (e: ServerUnreachable) {
+                    where = decide(reachable = false)
+                    if (where == Where.WAIT) throw WaitingForServer(e.server)
+                    execute(where)
+                }
+            else execute(where)
         if (module == "voice" && operation == "voice.synthesize") {
-            val observations =
-                completed.getJSONObject("result").optJSONArray("quality_observations")
+            val observations = result.optJSONArray("quality_observations")
             val flagged =
                 ReaderLibrary.objects(observations).firstOrNull {
                     it.optString("code") in
@@ -802,7 +771,7 @@ class NativeComposition(val context: Context) {
                 }
             check(flagged == null) { "audio_quality: ${flagged?.optString("message")}" }
         }
-        val refs = completed.getJSONObject("result").getJSONArray("output_refs")
+        val refs = result.getJSONArray("output_refs")
         (0 until refs.length()).map { refs.getJSONObject(it) }
     }
 
@@ -1064,6 +1033,7 @@ class NativeComposition(val context: Context) {
         language: String,
         offload: OffloadTarget? = null,
         importAttempt: String? = null,
+        route: StageRoute = StageRoute.LOCAL,
     ): JSONObject {
         requireStorage(bytes.size.toLong() * 2)
         val attemptFile = File(home, "pending-import.json")
@@ -1098,7 +1068,7 @@ class NativeComposition(val context: Context) {
         }
         // Candidates with genders (cast.candidate_gender.v1), so voices follow them, whenever this
         // app's own Cast reconciles; a companion's Cast may not know the feature.
-        val gendered = VoiceGenders.castRunsLocally(castProfile.getString("profile_id"), offload != null)
+        val gendered = VoiceGenders.castRunsLocally(castProfile.getString("profile_id"), Stage.CAST in route.remote)
         fun run(module: String, operation: String, payload: JSONObject, chapter: Pair<Int, Int>? = null): JSONObject {
             requireActiveImport()
             importAttempt?.let { reportDocumentImport(it, operation, chapter = chapter) }
@@ -1108,7 +1078,7 @@ class NativeComposition(val context: Context) {
                     operation,
                     payload,
                     all,
-                    offload = offload,
+                    route = route,
                     localScope = bookId,
                     pinnedProfile = if (module == "cast") castProfile else null,
                     requiredFeatures =
@@ -1297,6 +1267,7 @@ class NativeComposition(val context: Context) {
                 .put("cast_profile", castProfile)
                 .put("grants", JSONArray(all))
         offload?.let { book.put("companion", it.json()) }
+        if (route != StageRoute.LOCAL) book.put("route", route.json())
         persist(book, importAttempt = importAttempt)
         attemptFile.delete()
         return book
@@ -1533,6 +1504,8 @@ class NativeComposition(val context: Context) {
                     .put("cast_candidates", book.getJSONObject("candidates")),
                 grants,
                 pinnedProfile = profile,
+                route = StageRoute.parse(book.optJSONObject("route")),
+                localScope = bookId,
             )
         grants.addAll(output)
         val attribution = output.first { it.getString("schema_id") == "whisperbook.attribution" }

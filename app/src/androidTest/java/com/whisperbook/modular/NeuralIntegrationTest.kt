@@ -185,17 +185,13 @@ class NeuralIntegrationTest {
             document("document.prepare", JSONObject().put("raw_book", raw).put("language", "en"))
         val chapter =
             host.artifact(reading).getJSONArray("chapters").getJSONObject(0).getString("chapter_id")
-        // An unpaired companion would reject before any request. Selected neural Cast must stay
-        // local.
-        val unpaired =
-            OffloadTarget("https://unpaired.invalid", "a".repeat(64), "route-test", "remote-book")
+        // A book with no route runs selected neural Cast locally.
         val result =
             host.invoke(
                 "cast",
                 "cast.segment",
                 JSONObject().put("reading_book", reading).put("chapter_id", chapter),
                 all,
-                offload = unpaired,
                 localScope = "route-test",
             )
         assertEquals("whisperbook.segmentation", result.single().getString("schema_id"))
