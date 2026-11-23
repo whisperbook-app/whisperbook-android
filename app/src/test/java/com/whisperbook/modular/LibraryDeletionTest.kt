@@ -1,0 +1,408 @@
+package com.whisperbook.modular
+
+import java.io.File
+import java.security.MessageDigest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+/**
+ * Deleting a book for good (1.5.33): the book's own files and Conductor rows go, then the shared
+ * store is swept of what nothing remaining names. The Conductor here is a fake that keeps, per
+ * book, the digests its rows name, as `referenced_digests` reports them; the real one's
+ * `forget_book` is tested in whisperbook-conductor (tests/forget_book.rs).
+ */
+class LibraryDeletionTest {
+    @get:Rule val folder = TemporaryFolder()
+
+    private val now = 1_800_000_000_000L
+    private val old = now - 24 * 3_600_000L
+
+    private class FakeHost(val library: Library) : LibraryDeletion.Host {
+        var current: String? = null
+        var preparing = false
+        var otherWorker = false
+        var preparationStops = true
+        val calls = mutableListOf<String>()
+        /** Per book, the digests its Conductor rows name. */
+        val rows = mutableMapOf<String, MutableSet<String>>()
+        var models = emptySet<String>()
+
+        override fun <T> locked(action: () -> T): T = synchronized(this) { action() }
+
+        override fun currentBookId() = current
+
+        override fun stopPreparation() {
+            calls +=
+                "stopPreparation, record " +
+                    (if (library.record(current!!).exists()) "kept" else "gone")
+            check(preparationStops) { "still stopping" }
+            preparing = false
+        }
+
+        override fun stopImport() {
+            calls += "stopImport"
+        }
+
+        override fun workersRunning() = preparing || otherWorker
+
+        override fun forget(bookId: String) {
+            calls += "forget $bookId"
+            rows.remove(bookId)
+        }
+
+        override fun conductorDigests() = rows.values.flatten().toSet()
+
+        override fun modelDigests() = models
+
+        var outside = emptyList<File>()
+
+        override fun outsideFiles() = outside
+    }
+
+    /** A library home on disk, with objects named by their digest and aged as asked. */
+    private inner class Library {
+        val home = folder.newFolder("library")
+        val objects = File(home, "store/objects").apply { mkdirs() }
+
+        fun record(id: String) = File(home, "books/$id.json")
+
+        fun put(bytes: ByteArray, at: Long = old): String {
+            val sha =
+                MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") {
+                    "%02x".format(it)
+                }
+            File(objects, sha).apply {
+                writeBytes(bytes)
+                setLastModified(at)
+            }
+            return sha
+        }
+
+        fun putJson(text: String, at: Long = old) = put(text.toByteArray(), at)
+
+        fun ref(sha: String) =
+            """{"schema_id":"whisperbook.x","schema_version":1,"sha256":"$sha","media_type":"application/json","byte_length":1}"""
+
+        fun write(path: String, text: String) =
+            File(home, path).apply {
+                parentFile?.mkdirs()
+                writeText(text)
+            }
+
+        fun exists(sha: String) = File(objects, sha).exists()
+
+        /**
+         * Every object a book needs, from its record and its Conductor rows, following JSON
+         * objects: what playing it reads. Each must exist for the book to stay playable.
+         */
+        internal fun closure(id: String, host: FakeHost): Set<String> {
+            val marks = HashSet<String>()
+            LibraryDeletion.digestsInJson(record(id), marks)
+            marks += host.rows[id].orEmpty()
+            val queue = ArrayDeque(marks)
+            while (queue.isNotEmpty()) {
+                val found = HashSet<String>()
+                LibraryDeletion.digestsInJson(File(objects, queue.removeFirst()), found)
+                found.forEach { if (marks.add(it)) queue.addLast(it) }
+            }
+            return marks
+        }
+    }
+
+    /** Two copies of the same book (same source, reading and voices), each with its own takes. */
+    private class TwoCopies(
+        val shared: List<String>,
+        val firstOnly: List<String>,
+        val secondOnly: List<String>,
+    )
+
+    private fun twoCopies(library: Library, host: FakeHost): TwoCopies {
+        val source = library.put("%PDF-1.7 the same book".toByteArray())
+        val snapshot =
+            library.putJson(
+                """{"schema_id":"whisperbook.source_snapshot","content":${library.ref(source)}}"""
+            )
+        val reading =
+            library.putJson(
+                """{"schema_id":"whisperbook.reading_book","source_snapshot":${library.ref(snapshot)},"blocks":[]}"""
+            )
+        val voices =
+            library.putJson("""{"schema_id":"whisperbook.voice_library","voices":[{"name":"0"}]}""")
+        val sharedAudio = library.put("RIFF same first line".toByteArray())
+        val sharedTake =
+            library.putJson(
+                """{"schema_id":"whisperbook.take","audio":${library.ref(sharedAudio)}}"""
+            )
+        val takes =
+            (1..2).map { copy ->
+                val audio = library.put("RIFF copy $copy line two".toByteArray())
+                listOf(
+                    library.putJson(
+                        """{"schema_id":"whisperbook.take","audio":${library.ref(audio)}}"""
+                    ),
+                    audio,
+                )
+            }
+        for (copy in 1..2) {
+            library.write(
+                "books/copy-$copy.json",
+                """{"id":"copy-$copy","name":"Amber.pdf","reading_ref":${library.ref(reading)},"voice_library":${library.ref(voices)}}""",
+            )
+            host.rows["copy-$copy"] =
+                mutableSetOf(reading, snapshot, sharedTake, takes[copy - 1][0])
+        }
+        return TwoCopies(
+            shared = listOf(source, snapshot, reading, voices, sharedAudio, sharedTake),
+            firstOnly = takes[0],
+            secondOnly = takes[1],
+        )
+    }
+
+    @Test
+    fun deletingOneOfTwoCopiesKeepsTheOtherCopyPlayable() {
+        val library = Library()
+        val host = FakeHost(library)
+        val copies = twoCopies(library, host)
+        library.write("books/copy-1.archived", "")
+        library.write("sessions/copy-1.json", """{"book_id":"copy-1"}""")
+        library.write("sessions/copy-2.json", """{"book_id":"copy-2"}""")
+        library.write("imports/a1/status.json", """{"state":"ready","book_id":"copy-1"}""")
+        library.write("imports/a1/source", "%PDF-1.7 the same book")
+        library.write("imports/a2/status.json", """{"state":"ready","book_id":"copy-2"}""")
+        val playable = library.closure("copy-2", host)
+        assertTrue(playable.containsAll(copies.shared + copies.secondOnly))
+        val firstOnlyBytes = copies.firstOnly.sumOf { File(library.objects, it).length() }
+
+        val sweep = LibraryDeletion(library.home, host) { now }.delete("copy-1")
+
+        assertFalse(sweep.deferred)
+        assertEquals(listOf("forget copy-1"), host.calls)
+        // The deleted copy's files are gone, and it is remembered as deleted.
+        listOf("books/copy-1.json", "books/copy-1.archived", "sessions/copy-1.json", "imports/a1")
+            .forEach { assertFalse(it, File(library.home, it).exists()) }
+        assertTrue(LibraryDeletion(library.home, host).deleted("copy-1"))
+        // The other copy keeps its record, its session, its import and every object it plays from.
+        listOf("books/copy-2.json", "sessions/copy-2.json", "imports/a2/status.json").forEach {
+            assertTrue(it, File(library.home, it).exists())
+        }
+        assertEquals(playable, library.closure("copy-2", host))
+        playable.forEach { assertTrue(it, library.exists(it)) }
+        // What only the deleted copy used is given back.
+        copies.firstOnly.forEach { assertFalse(it, library.exists(it)) }
+        assertEquals(copies.firstOnly.size, sweep.deleted)
+        assertEquals(firstOnlyBytes, sweep.freedBytes)
+        assertFalse(File(library.home, LibraryDeletion.SWEEP_PENDING).exists())
+    }
+
+    @Test
+    fun modelObjectsSurvive() {
+        val library = Library()
+        val host = FakeHost(library)
+        twoCopies(library, host)
+        // A catalog's file, installed; a voice runtime's profile names its asset, which names
+        // another.
+        val weights = library.put(ByteArray(4096) { 7 })
+        val tokens = library.put("binary tokens".toByteArray())
+        val config = library.putJson("""{"tokens":"${tokens}"}""")
+        host.models = setOf(weights)
+        library.write("store/profiles/voice.json", """{"model_assets":[${library.ref(config)}]}""")
+        library.write("models/selection.json", """{"voice":true}""")
+        library.write("models/$weights.part", "a download in progress")
+        val orphanOld = library.put("left by an import that failed".toByteArray())
+        val orphanNew = library.put("written a minute ago".toByteArray(), at = now - 60_000)
+
+        val deletion = LibraryDeletion(library.home, host) { now }
+        deletion.delete("copy-1")
+        val sweep = deletion.delete("copy-2")
+
+        assertFalse(sweep.deferred)
+        listOf(weights, config, tokens).forEach { assertTrue(it, library.exists(it)) }
+        assertTrue(File(library.home, "models/$weights.part").exists())
+        assertFalse(library.exists(orphanOld))
+        // Within the grace period an object is kept, named or not.
+        assertTrue(library.exists(orphanNew))
+        assertEquals(1, sweep.keptRecent)
+        // Only the model objects and the recent one are left.
+        assertEquals(setOf(weights, config, tokens, orphanNew), library.objects.list()!!.toSet())
+    }
+
+    @Test
+    fun deletingTheOpenBookStopsItsPreparationFirst() {
+        val library = Library()
+        val host = FakeHost(library)
+        val copies = twoCopies(library, host)
+        host.current = "copy-1"
+        host.preparing = true
+        library.write("current-book.json", """{"id":"copy-1","name":"Amber.pdf"}""")
+        library.write("preparation.json", """{"state":"preparing","book_id":"copy-1"}""")
+        library.write("playlist.json", """[{"take":${library.ref(copies.firstOnly[0])}}]""")
+        library.write("paused-preparation.json", """{"book_id":"copy-1"}""")
+
+        val sweep = LibraryDeletion(library.home, host) { now }.delete("copy-1")
+
+        // Stopped before anything was removed, and before the Conductor forgot the book.
+        assertEquals(listOf("stopPreparation, record kept", "forget copy-1"), host.calls)
+        assertFalse(host.preparing)
+        listOf("current-book.json", "preparation.json", "playlist.json", "paused-preparation.json")
+            .forEach { assertFalse(it, File(library.home, it).exists()) }
+        // The preparation had stopped, so the sweep ran: the playlist no longer kept its take.
+        assertFalse(sweep.deferred)
+        copies.firstOnly.forEach { assertFalse(it, library.exists(it)) }
+        library.closure("copy-2", host).forEach { assertTrue(it, library.exists(it)) }
+    }
+
+    @Test
+    fun aPreparationThatDoesNotStopLeavesTheBookWhole() {
+        val library = Library()
+        val host = FakeHost(library)
+        twoCopies(library, host)
+        host.current = "copy-1"
+        host.preparing = true
+        host.preparationStops = false
+        library.write("current-book.json", """{"id":"copy-1"}""")
+        val before = library.objects.list()!!.toSet()
+
+        val failure =
+            runCatching { LibraryDeletion(library.home, host) { now }.delete("copy-1") }
+                .exceptionOrNull()
+
+        assertEquals("still stopping", failure?.message)
+        assertEquals(listOf("stopPreparation, record kept"), host.calls)
+        assertTrue(library.record("copy-1").exists())
+        assertTrue(File(library.home, "current-book.json").exists())
+        assertTrue("copy-1" in host.rows)
+        assertFalse(LibraryDeletion(library.home, host).deleted("copy-1"))
+        assertEquals(before, library.objects.list()!!.toSet())
+    }
+
+    @Test
+    fun aDeletedBooksIdIsGoneFromTheConductor() {
+        val library = Library()
+        val host = FakeHost(library)
+        twoCopies(library, host)
+
+        LibraryDeletion(library.home, host) { now }.delete("copy-2")
+
+        assertEquals(listOf("forget copy-2"), host.calls)
+        assertEquals(setOf("copy-1"), host.rows.keys)
+    }
+
+    @Test
+    fun whileAnotherWorkerRunsTheSweepWaitsAndDeletesNoObject() {
+        val library = Library()
+        val host = FakeHost(library)
+        val copies = twoCopies(library, host)
+        host.otherWorker = true
+        val deletion = LibraryDeletion(library.home, host) { now }
+
+        val sweep = deletion.delete("copy-1")
+
+        // The book is deleted; its objects wait for the sweep.
+        assertTrue(sweep.deferred)
+        assertFalse(library.record("copy-1").exists())
+        assertEquals(setOf("copy-2"), host.rows.keys)
+        copies.firstOnly.forEach { assertTrue(it, library.exists(it)) }
+        assertTrue(File(library.home, LibraryDeletion.SWEEP_PENDING).exists())
+        assertTrue(deletion.resume()!!.deferred)
+
+        host.otherWorker = false
+        val later = deletion.resume()!!
+        assertFalse(later.deferred)
+        copies.firstOnly.forEach { assertFalse(it, library.exists(it)) }
+        library.closure("copy-2", host).forEach { assertTrue(it, library.exists(it)) }
+        assertNull(deletion.resume())
+    }
+
+    @Test
+    fun aDeletionCutShortIsFinishedOnResume() {
+        val library = Library()
+        val host = FakeHost(library)
+        val copies = twoCopies(library, host)
+        // As if the app stopped right after the tombstone: the record and the rows are still there.
+        library.write("books/copy-1${LibraryDeletion.TOMBSTONE}", "")
+        library.write(LibraryDeletion.SWEEP_PENDING, "")
+        val deletion = LibraryDeletion(library.home, host) { now }
+        assertTrue(deletion.deleted("copy-1"))
+
+        val sweep = deletion.resume()!!
+
+        assertEquals(listOf("forget copy-1"), host.calls)
+        assertFalse(library.record("copy-1").exists())
+        assertFalse(sweep.deferred)
+        copies.firstOnly.forEach { assertFalse(it, library.exists(it)) }
+    }
+
+    @Test
+    fun theImportThatMakesTheBookIsStoppedAndForgotten() {
+        val library = Library()
+        val host = FakeHost(library)
+        twoCopies(library, host)
+        library.write("requested-import.json", """{"id":"c3"}""")
+        library.write("active-import.json", """{"id":"c3","pid":42}""")
+        library.write(
+            "imports/c3/request.json",
+            """{"mode":"chapter","book_id":"copy-1","chapter_id":"c3"}""",
+        )
+        library.write("imports/c3/status.json", """{"state":"preparing"}""")
+        library.write("pending-import.json", """{"fingerprint":"f","book_id":"copy-1"}""")
+
+        LibraryDeletion(library.home, host) { now }.delete("copy-1")
+
+        assertEquals(listOf("stopImport", "forget copy-1"), host.calls)
+        listOf("imports/c3", "requested-import.json", "active-import.json", "pending-import.json")
+            .forEach { assertFalse(it, File(library.home, it).exists()) }
+    }
+
+    @Test
+    fun anObjectTheCompanionCacheNamesSurvives() {
+        val library = Library()
+        val host = FakeHost(library)
+        twoCopies(library, host)
+        val fetched = library.put("an output fetched from the companion".toByteArray())
+        // A SQLite file: binary, with the digest in a text column.
+        val cache = folder.newFile("remote-executions.sqlite")
+        cache.writeBytes(
+            "SQLite format 3\u0000".toByteArray() +
+                byteArrayOf(0, 1, 2) +
+                """{"outputs":[{"sha256":"$fetched"}]}""".toByteArray()
+        )
+        host.outside = listOf(cache)
+
+        val deletion = LibraryDeletion(library.home, host) { now }
+        deletion.delete("copy-1")
+        deletion.delete("copy-2")
+
+        assertTrue(library.exists(fetched))
+        assertEquals(setOf(fetched), library.objects.list()!!.toSet())
+    }
+
+    @Test
+    fun digestsAreLoneRunsOf64LowercaseHexCharactersInJson() {
+        fun found(text: String, jsonOnly: Boolean = false) =
+            HashSet<String>().also { LibraryDeletion.digests(text.byteInputStream(), it, jsonOnly) }
+
+        val a = "a".repeat(64)
+        val b = "0".repeat(63) + "1"
+        assertEquals(setOf(a, b), found("""{"sha256":"$a","x":["$b"]}"""))
+        assertEquals(setOf(a), found("""\"sha256\":\"$a\""""))
+        assertEquals(setOf(a), found("sha256:$a"))
+        assertEquals(setOf(a), found(a))
+        assertEquals(emptySet<String>(), found("a".repeat(63)))
+        assertEquals(emptySet<String>(), found("a".repeat(65)))
+        assertEquals(emptySet<String>(), found("A".repeat(64)))
+        assertEquals(emptySet<String>(), found("x$a"))
+        assertEquals(emptySet<String>(), found("${a}g"))
+        assertEquals(setOf(b), found("${a}g $b"))
+        // Only what opens as JSON is read when asked.
+        assertEquals(setOf(a), found("  \n[\"$a\"]", jsonOnly = true))
+        assertEquals(emptySet<String>(), found("RIFF $a", jsonOnly = true))
+        // Across the read buffer's edge.
+        val long = " ".repeat((1 shl 16) - 10) + a
+        assertEquals(setOf(a), found("[$long]", jsonOnly = true))
+    }
+}

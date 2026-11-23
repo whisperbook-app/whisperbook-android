@@ -14,7 +14,7 @@ import androidx.compose.runtime.Composable
  *
  * `adb shell am start -n com.whisperbook.modular.debug/com.whisperbook.modular.ui.PreviewActivity
  * --es screen home|home-many|home-preparing|arriving|reading|preparing|speaker|contents|people|book|
- * settings|settings-nostory|voices|home-long-title`
+ * settings|settings-nostory|settings-archived|settings-archived-shown|settings-delete|voices|home-long-title`
  */
 class PreviewActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -287,6 +287,18 @@ private object SampleState {
             offload = null,
         )
 
+    /** Books archived before 1.5.33 stay listed under "Show archived books" until restored or deleted. */
+    val settingsArchived =
+        settings.copy(
+            books =
+                settings.books +
+                    listOf(
+                        LibraryBook("d", "Nine Princes in Amber", archived = true, current = false),
+                        LibraryBook("e", "Nine Princes in Amber", archived = true, current = false, deleting = true),
+                        LibraryBook("f", "Nine Princes in Amber", archived = true, current = false),
+                    )
+        )
+
     val speaker = SpeakerSheet.build(PICKED, lines, people.take(2))!!
 
     /** The ten Supertonic voices as a book records them (labels "Supertonic F1" to "M5"). */
@@ -351,6 +363,16 @@ private fun Sample(screen: String) {
                 SettingsActions({}, {}, {}, {}, {}, {}, {}, {}),
                 none,
             )
+        "settings-archived", "settings-archived-shown" ->
+            SettingsScreen(
+                SampleState.settingsArchived.copy(showArchived = screen == "settings-archived-shown"),
+                SettingsActions({}, {}, {}, {}, {}, {}, {}, {}),
+                none,
+            )
+        "settings-delete" -> {
+            SettingsScreen(SampleState.settings, SettingsActions({}, {}, {}, {}, {}, {}, {}, {}), none)
+            DeleteBookDialog("Winter Letters", onConfirm = {}, onDismiss = {})
+        }
         "home-many" -> HomeScreen(SampleState.homeMany, HomeActions({}, {}, {}, {}, {}, {}), none)
         "home-long-title" ->
             HomeScreen(

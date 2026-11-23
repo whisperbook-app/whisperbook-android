@@ -47,7 +47,21 @@ internal data class LibraryBook(
     val title: String,
     val archived: Boolean,
     val current: Boolean,
+    /** Being deleted now: no action until it is gone. */
+    val deleting: Boolean = false,
 )
+
+/**
+ * What "Your library" lists: every book that is not archived, then the archived ones while they
+ * are shown. The switch to show them is offered only when there is an archived book (since 1.5.33
+ * a book is deleted, not archived; books archived before stay until restored or deleted).
+ */
+internal object LibraryRows {
+    fun visible(model: SettingsModel): List<LibraryBook> =
+        model.books.filter { !it.archived } + if (model.showArchived) model.books.filter { it.archived } else emptyList()
+
+    fun offersArchived(model: SettingsModel): Boolean = model.books.any { it.archived }
+}
 
 /** The companion chosen for the next import. */
 internal data class OffloadNote(val endpoint: String, val remoteBook: String, val neuralCast: Boolean)
@@ -60,8 +74,10 @@ internal class SettingsActions(
     val onCompanion: () -> Unit,
     val onKeepLocal: () -> Unit,
     val onToggleArchived: () -> Unit,
+    /** Opens a book; an archived one is restored first. */
     val onOpenBook: (LibraryBook) -> Unit,
-    val onArchive: (LibraryBook) -> Unit,
+    /** Asks to delete a book for good ([DeleteBookDialog]). */
+    val onDelete: (LibraryBook) -> Unit,
 )
 
 @Composable
@@ -186,10 +202,11 @@ private fun Library(model: SettingsModel, actions: SettingsActions) {
             style = Type.Secondary,
             color = wb.soft,
         )
-        model.books.forEach { book ->
+        LibraryRows.visible(model).forEach { book ->
             val state =
                 stringResource(
                     when {
+                        book.deleting -> R.string.deleting
                         book.archived -> R.string.archived_restore
                         book.current -> R.string.book_current
                         else -> R.string.book_saved
@@ -205,7 +222,7 @@ private fun Library(model: SettingsModel, actions: SettingsActions) {
                     Column(
                         Modifier.weight(1f)
                             .heightIn(min = Measure.Touch)
-                            .clickable(role = Role.Button) { actions.onOpenBook(book) }
+                            .clickable(enabled = !book.deleting, role = Role.Button) { actions.onOpenBook(book) }
                             .padding(vertical = Measure.GapSmall),
                         verticalArrangement =
                             Arrangement.spacedBy(Measure.GapHair, Alignment.CenterVertically),
@@ -219,11 +236,11 @@ private fun Library(model: SettingsModel, actions: SettingsActions) {
                         )
                         Text(state, style = Type.Secondary, color = wb.soft)
                     }
-                    if (!book.archived) {
-                        val label = stringResource(R.string.archive_named, book.title)
+                    if (!book.deleting) {
+                        val label = stringResource(R.string.delete_named, book.title)
                         QuietLink(
-                            stringResource(R.string.archive),
-                            { actions.onArchive(book) },
+                            stringResource(R.string.delete),
+                            { actions.onDelete(book) },
                             Modifier.semantics { contentDescription = label },
                             style = Type.Secondary,
                         )
@@ -231,12 +248,27 @@ private fun Library(model: SettingsModel, actions: SettingsActions) {
                 }
             }
         }
-        Hairline()
-        QuietLink(
-            stringResource(
-                if (model.showArchived) R.string.hide_archived else R.string.show_archived
-            ),
-            actions.onToggleArchived,
-        )
+        if (LibraryRows.offersArchived(model)) {
+            Hairline()
+            QuietLink(
+                stringResource(
+                    if (model.showArchived) R.string.hide_archived else R.string.show_archived
+                ),
+                actions.onToggleArchived,
+            )
+        }
     }
+}
+
+/** Deleting a book is for good and gives its storage back; the dialog says both. */
+@Composable
+internal fun DeleteBookDialog(title: String, onConfirm: () -> Unit, onDismiss: () -> Unit) {
+    ConfirmDialog(
+        title = stringResource(R.string.delete_title),
+        text = stringResource(R.string.delete_text, title),
+        confirm = stringResource(R.string.delete_confirm),
+        dismiss = stringResource(R.string.delete_keep),
+        onConfirm = onConfirm,
+        onDismiss = onDismiss,
+    )
 }

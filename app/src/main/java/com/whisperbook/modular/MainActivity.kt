@@ -226,6 +226,7 @@ class MainActivity : ComponentActivity() {
         )
         setContent { WhisperbookTheme { ReaderHost() } }
         openFromNotice(intent)
+        sweepIfPending()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -585,15 +586,28 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** Archives a book, as the earlier library did after its confirmation. */
-    internal fun archiveBook(id: String) {
+    /**
+     * Deletes a book for good after its confirmation, and gives its storage back. The open book's
+     * player stops here; its preparation is stopped, and awaited, before anything is removed.
+     * [onDone] runs on the main thread, after the deletion or its failure.
+     */
+    internal fun deleteBook(id: String, onDone: () -> Unit) {
         if (book?.optString("id") == id) {
-            stopService(Intent(this@MainActivity, PreparationService::class.java))
             controller?.stop()
             controller?.clearMediaItems()
         }
-        composition.archiveBook(id)
-        book = composition.current()
+        activityScope.launch {
+            runCatching { withContext(Dispatchers.IO) { composition.deleteBook(id) } }
+                .onSuccess { message = null }
+                .onFailure { message = it.message ?: getString(R.string.delete_failed) }
+            book = withContext(Dispatchers.IO) { composition.current() }
+            onDone()
+        }
+    }
+
+    /** Finishes a deletion cut short, and a store sweep put off while a worker ran. */
+    internal fun sweepIfPending() {
+        activityScope.launch(Dispatchers.IO) { runCatching { composition.sweepIfPending() } }
     }
 
     private var samplePlayer: MediaPlayer? = null

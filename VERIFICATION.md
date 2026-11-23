@@ -1,5 +1,47 @@
 # Verification — 2026-11-23
 
+## 1.5.33 / code 57 — Delete instead of Archive: a book goes for good and gives its storage back, 2026-11-23
+
+**Branch:** `feature/delete-book`, on `develop` 1.5.30. With Conductor 1.4.6 (`feature/delete-book`, `a27fd50`, on Conductor `develop` 1.4.4). 1.5.31/1.5.32 and Conductor 1.4.5 are `feature/gendered-voices`; this branch has neither.
+
+**Why:** the owner asked for "add delete option instead of archive" after a phone run left three archived test copies of the Amber book. Archive only wrote `books/<id>.archived`; it freed nothing.
+
+**Changed:**
+- **Settings → Your library:** each book has **Delete** in place of Archive. A dialog says the book leaves the phone for good, that its space is given back except what another book or a voice still uses, and that it cannot be undone ("Delete for good" / "Keep book"). The row reads "Deleting…" until it is gone.
+- **Archived books** (archived before 1.5.33) stay under **Show archived books**, which shows only when one exists. Tap restores as before; each also has Delete. `NativeComposition.archiveBook` stays for the instrumentation tests that use it; nothing in the app calls it.
+- **What a delete removes** (`LibraryDeletion`, pure file work, host-tested):
+  - the open book's player stops, and its preparation is stopped and awaited (15 s, else the delete is refused and nothing is removed);
+  - an import that makes or prepares this book is cancelled and awaited;
+  - a tombstone `books/<id>.deleted` is written first, then the Conductor forgets the book (`forget_book`), then the files go: `current-book.json`, `playlist.json`, `preparation.json` (open book), `paused-preparation.json`, `sessions/<id>.json`, `pending-import.json`, the `imports/<attempt>/` folders whose `status.json` or `request.json` names the book (and `requested-import.json`/`active-import.json` if they name one of those), `books/<id>.archived` and, last, `books/<id>.json`. A delete cut short is finished on the next start. `persist` refuses to write a tombstoned book again, and the library never lists one.
+- **The store sweep** (mark and sweep of `store/objects`):
+  - Marks: every lone run of 64 lowercase hex characters in every JSON file under `library/` except the objects (other books' records, archived ones included, the open book, preparation, playlist, sessions, imports, model selection, store profiles); in the companion's job cache (`no_backup/companion`, read raw); every digest the Conductor's remaining rows name (`referenced_digests`); every file of every model catalog, installed or not. Marks are followed through every marked object that is JSON.
+  - Deleted: only files in `store/objects` named by a digest, unmarked, and older than 15 minutes. `NativeComposition.put` now touches an object it reuses, so the grace period covers reuse too.
+  - Not while a preparation, an import or a model setup runs, or was asked for in the last two minutes: the sweep is then put off (`sweep-pending`) and runs at the next start of the app or visit to Settings. Workers are checked again, under the library lock, every 256 deletions. One deletion or sweep runs at a time in a process.
+- **Conductor 1.4.6** (`libwhisperbook_conductor.so` `a7d7073236a0b196`, built here from `a27fd50` with the toolchain and NDK of `scripts/build-native.sh`; 16 KB LOAD alignment, the same two exported symbols): `forget_book` and `referenced_digests`, advertised as `conductor.forget_book.v1`. The app checks the token before either call. Document, Cast and Voice are the 1.5.30 APK's, byte for byte.
+- **README:** the storage paragraph describes Delete and the sweep; "no automatic eviction or destructive garbage collection" is gone.
+
+**Checked here:**
+- `testDebugUnitTest`: **279 tests, 0 failures** (267 on `develop`). New: `LibraryDeletionTest` (10) and `LibraryRowsTest` (2):
+  - deleting one of two copies of the same book keeps every object the other plays from (its record and its Conductor rows, followed through JSON), and frees exactly what only the first used;
+  - model objects survive: a catalog's file, an asset a store profile names and what that asset names; a partial download is untouched; an object nothing names within the grace period stays;
+  - deleting the open book stops its preparation before anything is removed and before the Conductor forgets it; a preparation that does not stop leaves the book whole;
+  - the deleted book's id is gone from the (fake) Conductor; the real Conductor's side is `whisperbook-conductor` `tests/forget_book.rs`;
+  - while another worker runs, the book is deleted and the sweep waits; a delete cut short is finished on resume; the import that makes the book is stopped and its files go; an object the companion cache names survives; the digest scan's rule.
+- `lintDebug`: 0 errors. The 8 warnings of 1.5.30, plus 7 version checks (`GradleDependency` ×5, `NewerVersionAvailable`, `AndroidGradlePluginVersion`) that lint reports only when it can reach the network; Gradle ran online because its offline cache lacked `kotlin-stdlib` 2.0.21.
+- **APKs**, signed with the queue's debug key (`d296b24a…`, `wb-worktrees/.android-user-home`, the same as 1.5.30's): `app-debug.apk` `46f5d4d06a531949…`, `app-debug-androidTest.apk` `632bcd352cad0fc7…`, in `wb-worktrees/.targets/app-1.5.33-apk/`.
+- **Emulator** (Pixel_10_API_37, headless; the phone was not used):
+  - `PreviewActivity` screens `settings`, `settings-archived`, `settings-archived-shown` (top and scrolled) and `settings-delete`, looked at: no switch without an archived book; the switch with one; archived rows "Archived · tap to restore" with Delete; a "Deleting…" row without an action; the dialog's text and two buttons. Screenshots in `wb-worktrees/.targets/app-1.5.33-screens/`.
+  - `BookDeletionAcceptanceTest` (new), real Conductor 1.4.6, Document and structural Cast, no speech, on the emulator's own library (36 test books, 15,187 objects, backed up first): two imports of the same text share their reading; the first is deleted. It is then `book_not_found` to the Conductor and gone from the library; the second's head reads back byte for byte the same; every object the second, every other book and every remaining Conductor row named is still there; installed model objects are still there; **all 37 other books the Conductor could read before, it still reads**. The sweep deleted 7,888 objects nothing named (89 MB, left by earlier test runs) and kept 8,547 marked ones. A third, different book was then deleted: the 8 objects only it named were swept. Passed three times (17–18 s), the last with the APKs above. The emulator's library was put back from its backup afterwards (15,187 objects, 36 books), and the backup removed.
+
+**Not checked:**
+- **The phone:** nothing was installed or run there. The first delete on the phone also sweeps every object nothing names, as the emulator's first sweep did (there, 89 MB of 600 MB); a backup of the app's data before that first delete, as for the gender run, is the owner's call.
+- **Deleting the open book while it prepares,** on a device: covered by the host tests only.
+- **Listening** to the other copy after a delete: its head, objects and readability were checked, not its playback.
+
+**Known limits:**
+- A worker that starts between the sweep's last check and a deletion could rely on an old object nothing named yet; the window is one batch of at most 256 unlinks, under the library lock that `beginImportAttempt` takes.
+- Exact copies share everything except their Conductor rows and records, so deleting one of two exact copies frees little; the space comes back when the last copy goes.
+
 ## 1.5.30 / code 54 — the drawn cover no longer splits a word, and its title stays clear of the ribbon, 2026-11-23
 
 **Branch:** `ui/settings-and-preparation`, on 1.5.29.

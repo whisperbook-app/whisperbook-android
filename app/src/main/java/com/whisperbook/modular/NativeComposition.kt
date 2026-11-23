@@ -104,7 +104,7 @@ class NativeComposition(val context: Context) {
     /** Library presentation only. Opening a book still loads its complete private metadata. */
     fun bookSummaries(includeArchived: Boolean = false): List<JSONObject> {
         ensureCurrentBookSaved()
-        return booksHome.listFiles().orEmpty().filter { it.extension == "json" }
+        return booksHome.listFiles().orEmpty().filter { it.extension == "json" && !deletion.deleted(it.nameWithoutExtension) }
             .mapNotNull { runCatching { ReadingViews.summary(it.bufferedReader()) }.getOrNull() }
             .map { it.put("archived", File(booksHome, "${it.getString("id")}.archived").exists()) }
             .filter { includeArchived || !it.optBoolean("archived") }
@@ -116,7 +116,7 @@ class NativeComposition(val context: Context) {
         return booksHome
             .listFiles()
             .orEmpty()
-            .filter { it.extension == "json" }
+            .filter { it.extension == "json" && !deletion.deleted(it.nameWithoutExtension) }
             .mapNotNull { runCatching { ReadingViews.book(it.bufferedReader()) }.getOrNull() }
             .map { it.put("archived", File(booksHome, "${it.getString("id")}.archived").exists()) }
             .filter { includeArchived || !it.optBoolean("archived") }
@@ -139,6 +139,8 @@ class NativeComposition(val context: Context) {
             val id = book.getString("id")
             require(id.matches(Regex("[A-Za-z0-9_-]+")))
             if (File(booksHome, "$id.archived").exists()) return@withLibraryLock
+            // A late worker of a deleted book does not write it back.
+            if (deletion.deleted(id)) return@withLibraryLock
             if (importAttempt != null)
                 check(
                     importAttemptActive(importAttempt) &&
@@ -346,6 +348,89 @@ class NativeComposition(val context: Context) {
         }
     }
 
+    /** Deleting books for good and sweeping the store ([LibraryDeletion]). */
+    internal val deletion: LibraryDeletion by lazy { LibraryDeletion(home, deletionHost) }
+
+    private val deletionHost =
+        object : LibraryDeletion.Host {
+            override fun <T> locked(action: () -> T): T = withLibraryLock(action)
+
+            override fun currentBookId(): String? = this@NativeComposition.currentBookId()
+
+            override fun stopPreparation() {
+                context.stopService(android.content.Intent(context, PreparationService::class.java))
+                awaitExit("preparation", "This story is still stopping its preparation. Try again in a moment.")
+            }
+
+            override fun stopImport() {
+                ChapterPipeline.cancelImport(this@NativeComposition)
+                awaitExit("import", "This story's import is still stopping. Try again in a moment.")
+            }
+
+            private fun awaitExit(worker: String, message: String) {
+                try {
+                    kotlinx.coroutines.runBlocking { ChapterPipeline.awaitExit(context, worker) }
+                } catch (_: kotlinx.coroutines.TimeoutCancellationException) {
+                    error(message)
+                }
+            }
+
+            override fun workersRunning(): Boolean = this@NativeComposition.workersRunning()
+
+            override fun forget(bookId: String) {
+                requireFeature(LibraryDeletion.CONDUCTOR_FEATURE)
+                conductor(JSONObject().put("action", "forget_book").put("book_id", bookId))
+            }
+
+            override fun conductorDigests(): Set<String> {
+                requireFeature(LibraryDeletion.CONDUCTOR_FEATURE)
+                val list = conductor(JSONObject().put("action", "referenced_digests")).getJSONArray("sha256")
+                return (0 until list.length()).map { list.getString(it) }.toSet()
+            }
+
+            override fun outsideFiles(): List<File> =
+                File(context.noBackupFilesDir, "companion").walkTopDown().filter { it.isFile }.toList()
+
+            override fun modelDigests(): Set<String> {
+                val packs = ModelPacks(context)
+                return ModelPacks.MODULES.flatMap { module -> packs.refs(module).map { it.getString("sha256") } }.toSet()
+            }
+        }
+
+    /**
+     * Whether a preparation, an import or a model setup runs in its worker now, or was just asked
+     * for: a requested import still queued or preparing, or a preparation reported in the last two
+     * minutes, whose worker may not have started yet.
+     */
+    internal fun workersRunning(): Boolean {
+        if (listOf("preparation", "import", "modelsetup").any { ChapterPipeline.running(context, it) }) return true
+        val recent = System.currentTimeMillis() - 2 * 60_000L
+        val requested = runCatching { JSONObject(File(home, "requested-import.json").readText()).getString("id") }.getOrNull()
+        if (requested != null && importAttemptActive(requested)) {
+            val status = File(home, "imports/$requested/status.json")
+            val state = runCatching { JSONObject(status.readText()).optString("state") }.getOrDefault("")
+            if (state in setOf("queued", "preparing") && status.lastModified() > recent) return true
+        }
+        val preparation = File(home, "preparation.json")
+        val preparing = runCatching { JSONObject(preparation.readText()).optString("state") == "preparing" }.getOrDefault(false)
+        return preparing && preparation.lastModified() > recent
+    }
+
+    /**
+     * Deletes [id] for good and gives its storage back ([LibraryDeletion.delete]). Its preparation
+     * is stopped first when it is the open book. Blocking: call it off the main thread.
+     */
+    internal fun deleteBook(id: String): LibraryDeletion.Sweep {
+        require(id.matches(Regex("[A-Za-z0-9_-]+")))
+        return deletion.delete(id).also { presentationChanges.incrementAndGet() }
+    }
+
+    /** Every digest the Conductor's rows name (`referenced_digests`), as a sweep reads them. */
+    internal fun deletionDigests(): Set<String> = deletionHost.conductorDigests()
+
+    /** Finishes a deletion cut short and a sweep put off while a worker ran. Blocking. */
+    internal fun sweepIfPending(): LibraryDeletion.Sweep? = deletion.resume()
+
     private fun <T> withLibraryLock(action: () -> T): T =
         synchronized(libraryLock) {
             java.io.RandomAccessFile(File(home, "library.lock"), "rw").use { file ->
@@ -539,7 +624,12 @@ class NativeComposition(val context: Context) {
     fun put(bytes: ByteArray, schema: String, media: String): JSONObject {
         val sha = digest(bytes)
         val file = File(store, "objects/$sha")
-        if (!file.exists()) atomic(file, bytes) else require(file.readBytes().contentEquals(bytes))
+        if (!file.exists()) atomic(file, bytes)
+        else {
+            require(file.readBytes().contentEquals(bytes))
+            // Reused now: a sweep's grace period ([LibraryDeletion.GRACE_MS]) keeps it.
+            file.setLastModified(System.currentTimeMillis())
+        }
         return JSONObject()
             .put("schema_id", schema)
             .put("schema_version", 1)

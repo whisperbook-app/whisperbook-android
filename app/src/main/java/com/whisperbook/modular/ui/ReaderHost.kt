@@ -117,7 +117,8 @@ internal fun MainActivity.ReaderHost() {
     var address by remember { mutableStateOf("") }
     var modelsPanel by remember { mutableStateOf(false) }
     var companionPanel by remember { mutableStateOf(false) }
-    var archiveCandidate by remember { mutableStateOf<LibraryBook?>(null) }
+    var deleteCandidate by remember { mutableStateOf<LibraryBook?>(null) }
+    var deletingId by remember { mutableStateOf<String?>(null) }
     var revealCharacters by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf<Notice?>(null) }
     var closedProblemAt by remember { mutableLongStateOf(-1) }
@@ -150,10 +151,11 @@ internal fun MainActivity.ReaderHost() {
     val latestAuxiliary by rememberUpdatedState(auxiliaryCollection)
     var jumpToTop by remember { mutableStateOf(false) }
 
-    LaunchedEffect(nav.current, bookId, showArchived, libraryChanges) {
+    LaunchedEffect(nav.current, bookId, libraryChanges) {
         if (nav.current == Screen.Home || nav.current == Screen.Settings)
             withContext(Dispatchers.IO) {
-                val books = composition.bookSummaries(showArchived)
+                // Archived books too: Settings offers them only when there is one.
+                val books = composition.bookSummaries(includeArchived = true)
                 savedBooks = books
                 storageBytes = composition.storageBytes()
                 shelf =
@@ -161,6 +163,13 @@ internal fun MainActivity.ReaderHost() {
                         .filter { !it.optBoolean("archived") && it.optString("id") != bookId }
                         .map { shelfFact(it) }
             }
+    }
+    // A sweep put off while a worker ran is done when the library is looked at again.
+    LaunchedEffect(nav.current == Screen.Settings) {
+        if (nav.current == Screen.Settings && deletingId == null) {
+            val swept = withContext(Dispatchers.IO) { runCatching { composition.sweepIfPending() }.getOrNull() }
+            if (swept != null && !swept.deferred && swept.deleted > 0) libraryChanges++
+        }
     }
 
     // The reader's polling, as the earlier interface had it.
@@ -745,6 +754,7 @@ internal fun MainActivity.ReaderHost() {
                                 title = storyTitle(it.optString("name"), it.optString("title")),
                                 archived = it.optBoolean("archived"),
                                 current = it.optString("id") == bookId,
+                                deleting = it.optString("id") == deletingId,
                             )
                         },
                     offload =
@@ -767,7 +777,7 @@ internal fun MainActivity.ReaderHost() {
                         if (saved.archived) composition.restoreBook(saved.id)
                         openLibraryBook(saved.id)
                     },
-                    onArchive = { archiveCandidate = it },
+                    onDelete = { if (deletingId == null) deleteCandidate = it },
                 ),
                 noticeBar,
             )
@@ -1150,18 +1160,18 @@ internal fun MainActivity.ReaderHost() {
             onDismiss = { revealCharacters = false },
         )
 
-    archiveCandidate?.let { saved ->
-        ConfirmDialog(
-            title = stringResource(R.string.archive_title),
-            text = stringResource(R.string.archive_text),
-            confirm = stringResource(R.string.archive_confirm),
-            dismiss = stringResource(R.string.archive_keep),
+    deleteCandidate?.let { saved ->
+        DeleteBookDialog(
+            saved.title,
             onConfirm = {
-                archiveBook(saved.id)
-                archiveCandidate = null
-                libraryChanges++
+                deleteCandidate = null
+                deletingId = saved.id
+                deleteBook(saved.id) {
+                    deletingId = null
+                    libraryChanges++
+                }
             },
-            onDismiss = { archiveCandidate = null },
+            onDismiss = { deleteCandidate = null },
         )
     }
 
