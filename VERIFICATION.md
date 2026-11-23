@@ -1,5 +1,28 @@
 # Verification — 2026-11-23
 
+## 1.5.25 / code 49 — Voice back to 1.1.2, after the phone's A/B of 1.5.21, 1.5.22 and 1.5.23, 2026-11-23
+
+**Branch:** `develop`. 1.5.24 with the Voice library of 1.5.22.
+
+**Measured on the phone** (merge queue P2/P3, `whisperbook-speaker-model` `docs/merge-queue.md`; screen woken, charging at 100 %, 15 min each, every build started from the same copy of the app's data):
+
+| Build (Voice) | From 31 °C, newest first | Forward order, from 27.7 / 33.9 / 33.9 °C | `voice.prepare` + `voice.synthesize` + `voice.timing` per take |
+|---|---|---|---|
+| 1.5.21 (1.1.1 `2098948`) | 1.38 s of audio per second, 334 takes | 1.54, 379 | 0.15 + 1.48 + 0.085 s |
+| 1.5.22 (1.1.2 `1db4f74`) | 1.40, 337 takes | 1.26, 296 | 0.15 + 1.47 + 0.084 s |
+| 1.5.23 (1.2.0 `80e15b2`) | 1.21, 275 takes | 1.10, 248 | 0.57 + 1.96 + 0.022 s |
+
+- Every utterance two builds both recorded has byte-identical audio (334 of 334, 275 of 275, 296 of 296, 248 of 248).
+- No take was flagged or recorded again: each build made one `voice.synthesize` call per recording.
+- The forward order ran 1.5.21 first on a cool phone, so its speed is not comparable. From the same start, 1.1.2 is as fast as 1.1.1, and 1.2.0 is 12 % slower in both orders, from its own calls.
+- `:preparation`'s peak is 1.66 to 1.71 GB, with thermal status at most 1. At its first plateau, 1.1.2 holds 861 MB against 871 MB for 1.1.1, so the 320 MB saving claimed on the host does not show on the phone.
+
+**Changed:** the Voice library is 1.1.2 again, sha256 `b794413044fe3a84…`, the same file as 1.5.22's. No app code changes.
+
+**Checked here:** `testDebugUnitTest` 243 tests, 0 failures; the debug and test APKs build; the APK's Voice library is `b794413044fe3a84…`.
+
+**Not checked:** 1.5.25 itself on the phone. Its 15 min against 1.5.22 is P4's run for regressions.
+
 ## 1.5.24 / code 48 — a story's own page, and long steps say how far they are, ported from 1.2.7, 2026-11-23
 
 **Branch:** `port/book-settings-progress`, from `develop` at 1.5.23. It ports `7a44245` (1.2.7 / code 18 on `handoff/book-settings-progress`, written on 1.2.5 and never merged). That commit's own entry is not carried here: it records a 1.2.5-based build, and its number collides with 1.3.0 / code 18. It stays on its branch.
