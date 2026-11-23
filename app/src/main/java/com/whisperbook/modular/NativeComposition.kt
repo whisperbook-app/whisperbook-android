@@ -530,6 +530,9 @@ class NativeComposition(val context: Context) {
                         reconcilePayload(originalRef, accepted),
                         grants,
                         pinnedProfile = baselineProfile("cast", JSONObject()),
+                        // The same version as the book's candidates: with genders only if they have them.
+                        requiredFeatures =
+                            if (originalRef.optInt("schema_version") == 2) listOf(VoiceGenders.FEATURE) else emptyList(),
                     )
                     .first { it.getString("schema_id") == "whisperbook.cast_candidates" }
             grants.addAll(closure(proposal))
@@ -1088,6 +1091,9 @@ class NativeComposition(val context: Context) {
             if (importAttempt != null)
                 check(importAttemptActive(importAttempt)) { "This import request has ended." }
         }
+        // Candidates with genders (cast.candidate_gender.v1), so voices follow them, whenever this
+        // app's own Cast reconciles; a companion's Cast may not know the feature.
+        val gendered = VoiceGenders.castRunsLocally(castProfile.getString("profile_id"), offload != null)
         fun run(module: String, operation: String, payload: JSONObject, chapter: Pair<Int, Int>? = null): JSONObject {
             requireActiveImport()
             importAttempt?.let { reportDocumentImport(it, operation, chapter = chapter) }
@@ -1100,6 +1106,8 @@ class NativeComposition(val context: Context) {
                     offload = offload,
                     localScope = bookId,
                     pinnedProfile = if (module == "cast") castProfile else null,
+                    requiredFeatures =
+                        if (operation == "cast.reconcile" && gendered) listOf(VoiceGenders.FEATURE) else emptyList(),
                     documentObserver =
                         if (module == "document" && importAttempt != null)
                             object : NativeDocumentObserver {

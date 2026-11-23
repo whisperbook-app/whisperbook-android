@@ -320,6 +320,8 @@ class PreparationService : Service() {
             val language: String,
             val label: String,
             val license: String = "",
+            /** What the app knows of the voice's gender (VoiceGenders). */
+            val gender: String = "unknown",
         )
         val voices: List<Choice>
         val settings: JSONObject
@@ -344,6 +346,7 @@ class PreparationService : Service() {
                             language,
                             if (it < 5) "Supertonic F${it + 1}" else "Supertonic M${it - 4}",
                             voiceCatalog!!.getString("license"),
+                            VoiceGenders.supertonic(it.toString()),
                         )
                     }
             if (voiceModule == "voice-fr")
@@ -393,7 +396,9 @@ class PreparationService : Service() {
                     .filter { !it.isNetworkConnectionRequired && it.locale.language == language }
                     .sortedBy { it.name }
             voices =
-                installed.map { Choice(it.name, it.locale.toLanguageTag(), it.locale.displayName) }
+                installed.map {
+                    Choice(it.name, it.locale.toLanguageTag(), it.locale.displayName, gender = VoiceGenders.system(it.name))
+                }
             val packageInfo = packageManager.getPackageInfo(engine.defaultEngine, 0)
             val engineVersion =
                 androidx.core.content.pm.PackageInfoCompat.getLongVersionCode(packageInfo)
@@ -448,7 +453,8 @@ class PreparationService : Service() {
                 ?.takeIf { it.isNotBlank() && it != "null" }
         val wantedVoice =
             requestedVoice ?: narratorOverride ?: book.optString("voice").takeIf { it.isNotEmpty() }
-        val selected =
+        // Until Voice suggests one, the first voice; the listener's own choice always wins.
+        var selected =
             (if (wantedVoice == null) voices.firstOrNull()
             else voices.firstOrNull { it.name == wantedVoice })
                 ?: error(
@@ -456,8 +462,10 @@ class PreparationService : Service() {
                 )
         val grants = book.getJSONArray("grants")
         val all = (0 until grants.length()).map { grants.getJSONObject(it) }.toMutableList()
+        // Version 2 states each voice's gender, so Voice can suggest by gender.
         val library =
             NativeComposition.envelope("voice_library")
+                .put("schema_version", 2)
                 .put(
                     "voices",
                     JSONArray(
@@ -481,6 +489,7 @@ class PreparationService : Service() {
                                     "model_assets",
                                     if (neural) pinned.getJSONArray("model_assets") else JSONArray(),
                                 )
+                                .put("gender", it.gender)
                         }
                     ),
                 )
@@ -530,8 +539,8 @@ class PreparationService : Service() {
                 JSONObject().put("name", it.name).put("language", it.language).put("label", it.label)
                     .put("engine", if (voiceModule == "voice-fr") "Piper" else if (neural) "Supertonic 3" else "Android system")
             }))
-            prepareWindows(book, libraryRef, selected.name, requestedVoice, settings,
-                neural, engine, voiceModule, ::run, ::prepareVoice)
+            prepareWindows(book, libraryRef, selected.name, wantedVoice != null, requestedVoice, settings,
+                neural, engine, voiceModule, voices.map { it.name }, ::run, ::prepareVoice)
             return
         }
         val chapterPlans = book.getJSONArray("chapter_plans")
@@ -560,9 +569,10 @@ class PreparationService : Service() {
                                         .put("voice_library", libraryRef),
                                 )
                                 .first()
-                        composition.putJson(
-                            composition.artifact(proposal).put("narrator_voice_id", selected.name)
-                        )
+                        val suggested = composition.artifact(proposal)
+                        VoiceGenders.narrator(wantedVoice, suggested.optString("narrator_voice_id").takeIf { it.isNotEmpty() },
+                            voices.map { it.name })?.let { narrator -> selected = voices.first { it.name == narrator } }
+                        composition.putJson(suggested.put("narrator_voice_id", selected.name))
                     }
             planningStatus("Checking saved voice information", "host.closure.assignment")
             all.addAll(composition.closure(assignmentRef))
@@ -1049,11 +1059,13 @@ class PreparationService : Service() {
 
     /** Window mode keeps only one Script and one work item live, including after process restart. */
     private suspend fun prepareWindows(
-        book: JSONObject, libraryRef: JSONObject, voice: String, requestedVoice: String?,
+        book: JSONObject, libraryRef: JSONObject, selectedVoice: String, voiceWanted: Boolean, requestedVoice: String?,
         settings: JSONObject, neural: Boolean, engine: TextToSpeech?,
-        voiceModule: String?, run: (String, String, JSONObject, JSONObject) -> List<JSONObject>,
+        voiceModule: String?, available: List<String>, run: (String, String, JSONObject, JSONObject) -> List<JSONObject>,
         prepareVoice: (String, JSONObject, JSONObject) -> (() -> List<JSONObject>),
     ) {
+        // The storyteller's voice: the listener's, else the one Voice suggests below.
+        var voice = selectedVoice
         val id = book.getString("id")
         val order = ReaderLibrary.objects(book.getJSONObject("reading").getJSONArray("chapters")).map { it.getString("chapter_id") }
         // An explicitly completed step in this invocation's DAG, never an authority cache.
@@ -1080,7 +1092,10 @@ class PreparationService : Service() {
             currentCoroutineContext().ensureActive()
             check(composition.currentBookId() == id) { "A different book is now open." }
             val proposal = outputs.first()
-            composition.putJson(composition.artifact(proposal).put("narrator_voice_id", voice))
+            val suggested = composition.artifact(proposal)
+            VoiceGenders.narrator(if (voiceWanted) voice else null,
+                suggested.optString("narrator_voice_id").takeIf { it.isNotEmpty() }, available)?.let { voice = it }
+            composition.putJson(suggested.put("narrator_voice_id", voice))
         }
         // The immutable basis must survive a death between fragment adoption and the first take.
         book.put("voice_assignment", assignment).put("voice_library", book.optJSONObject("voice_library") ?: libraryRef)

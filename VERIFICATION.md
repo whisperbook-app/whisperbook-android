@@ -1,5 +1,65 @@
 # Verification — 2026-11-23
 
+## 1.5.37 / code 61 — voices follow the characters' gender and the storyteller's, 2026-11-23
+
+**Branch:** `feature/gendered-voices-rebased`, on `develop` 1.5.35 (Delete, with Conductor 1.4.6). This is 1.5.31 (`74736f6` on `feature/gendered-voices`) replayed and renumbered at the owner's "rebase gendered voices onto develop": 1.5.31 to 1.5.36 are taken. Only the version and this file conflicted. The checks below were made on the 1.5.31 build, on 1.5.30. The rebuilt checks are in 1.5.38.
+
+**Why:** the owner asked whether characters get voices by gender; they did not. `voice.suggest` gave the storyteller the library's first voice, Supertonic preset 0 (a female voice), and the characters the other presets in turn, by candidate id. So the male first-person narrator of *Nine Princes in Amber* was read by a woman, and men and women of the cast got voices of either gender.
+
+**What changed, across four repositories (each on `feature/gendered-voices`, pushed):**
+- **whisperbook-contracts** `62dc49e` (on `main` `f39bc90`): `cast.candidate_gender.v1`. cast_candidates version 2 gives each candidate a `gender` (female, male or unknown) and the book a `storyteller_gender`, from the book's text only. voice_library version 2 gives each voice a `gender`. `protocol.md`, "Voices by gender", states the `voice.suggest` rule; `conformance/candidate-gender.json` holds its vectors.
+- **whisperbook-cast** 1.6.0 `f901562` (on `develop` 1.5.4): `cast.reconcile` emits version 2 when the request requires the feature. Cues: titles and kin nouns before a name ("Mrs.", "my brother"), appositions ("Flora, his sister,"), and subject pronouns after a name that opens its sentence. Cues are pooled per written name, so a name has one gender in every chapter. Mixed explicit cues give unknown.
+- **whisperbook-voice** 1.1.3 `9eb613c` (on `release/1.1` 1.1.2): `voice.suggest` reads the genders.
+  - The storyteller gets the first voice of their gender, else preset 0 as before.
+  - Women and men take voices of their own gender in turn.
+  - Everyone else takes the other voices in turn.
+  - With every gender unknown, the output is 1.1.2's byte for byte.
+- **whisperbook-conductor** 1.4.5 `1463008` (on `develop` 1.4.4): accepts version 2 of both artifacts, a window book included; it reads no gender.
+
+**Changed in the app:**
+- **The voice library is version 2** (`PreparationService`, `VoiceGenders`):
+  - Supertonic presets 0–4 are `female` and 5–9 `male`: Supertonic's own F/M labels, which the pitch measured for 1.5.29 confirms (`VoiceNames`).
+  - Piper's French voices are `unknown`: their catalog states no gender and none was measured.
+  - An Android system voice has a gender only where its name says `#female`/`#male`.
+- **Candidates with genders:** the import's `cast.reconcile` requires `cast.candidate_gender.v1` whenever the app's own Cast runs it. A companion's Cast may predate the feature, so an import offloaded to one keeps version-1 candidates and the old voices. Accepting characters later reconciles at the same version as the book's candidates.
+- **The storyteller's voice:**
+  - The listener's own choice still wins (a requested voice, the narrator's voice in This story, or the book's recorded voice).
+  - Without one, the book takes the voice Voice suggests instead of always preset 0, in both the whole-Script and the window path.
+  - Per-character voices the listener sets are the Conductor's overrides, as before.
+- **Books already prepared keep their voices:** their stored library and assignment are reused. A book imported before this but not yet prepared has version-1 candidates, so it gets the old assignment.
+
+**Checked here:**
+- `testDebugUnitTest`: **271 tests, 0 failures** (267 before). The 4 new ones are in `VoiceGendersTest`: preset genders, system voice names, the listener's choice winning over the suggestion, and companion imports keeping version 1.
+- `lintDebug`: 0 errors, the same 8 warnings as 1.5.30.
+- **Engines, host tests:**
+  - Contracts: 3,215 checks (3,139 before).
+  - Cast: 132 tests, 2 ignored.
+  - Voice: 70 tests, 6 ignored (the speech-model ones).
+  - Conductor: 314 tests, 4 ignored.
+- **The chain on the host, on a copy of the owner's *Nine Princes in Amber*:** Cast's and Voice's own CLIs, 10 chapters, whole-book import path. The PDF's text was read into the scratchpad only, and nothing of it is in git.
+  - **Before:** the storyteller had preset 0 (Claire, female). Random was on female presets in 3 of his 6 chapters, and Flora on male ones in 3 of 4.
+  - **After:** the storyteller is `male` and has preset 5 (Hugo).
+    - Random, Eric, Corwin, Bleys, Julian, Caine and Benedict are `male` and on M presets in every chapter.
+    - Flora, Deirdre and Moire are `female` and on F presets in every chapter.
+  - The gender pass adds about 6 ms to a 64 ms reconcile on the host.
+- **The same Cast on 87 LitBank excerpts** (`whisperbook-speaker-model/data/litbank`): 3 storytellers are gendered, all male first-person narrators (*King Solomon's Mines*, *Allan Quatermain*, *To Have and to Hold*). No third-person excerpt gets one.
+- **The APKs build:** `app-debug.apk` `34d6cd257d360661…` and `app-debug-androidTest.apk` `712365f8da294589…`, frozen in `wb-worktrees/.targets/app-1.5.31-apk/`. Native libraries (not in git), the 1.5.30 set with three replaced:
+
+| Library | Built from | SHA-256 prefix |
+|---|---|---|
+| Cast | 1.6.0 `f901562`, with `htp` and `gpu` against QAIRT 2.52's headers, as `bench/cast/build_android.sh` builds it | `e47aeb5abe4a3a92` |
+| Voice | 1.1.3 `9eb613c` | `19093657730cc9eb` |
+| Conductor | 1.4.5 `1463008` | `8f26e154955dc0ae` |
+| Document | unchanged, 1.5.0 `71a0c46` | `e4e7c41c658139f0` |
+
+**Not checked:**
+- **The phone:** a chapter-start run (`bench/android/queue_ab.sh`) comparing 1.5.30 and 1.5.31 on the Amber book needs the owner's go-ahead.
+- **Not heard:** the voices themselves.
+
+**Known limits:**
+- **Per-chapter voices:** whole-book mode keeps one candidate per chapter and name, and the app binds each to its own character. So a character's voice can change from chapter to chapter, now always within their gender. That was so before.
+- **Setting nouns:** whole-book mode takes some setting nouns for names, and those can get a gender ("Amber", "Shadow").
+
 ## 1.5.35 / code 59 — after the delete, the remaining books open and the current book plays, 2026-11-23
 
 **Branch:** `feature/delete-book`, on 1.5.34. The merge queue asked for the space freed, that the owner's remaining books still open, and that the current book still plays.
