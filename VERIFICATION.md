@@ -1,5 +1,25 @@
 # Verification — 2026-11-23
 
+## 1.6.9 / code 76 — choosing the server at import, the book page, deleting the server's copy, 2026-11-24
+
+**Branch:** `feature/remote-stages`, on 1.6.8 (36c44c1). Android only; the last Android task of the remote-engine work (C6).
+
+**Changed:**
+- `RemoteImport`: the Cast model a remote route pins is taken from what the server holds (English: `en-speaker-ranker-v1` / `cast-ranker`, else Qwen `cast`, else none and the rules stay local; the NPU and GPU rankers never). A French route never contains Voice.
+- `NativeComposition.remoteOffer` / `settleRoute`: the server is offered only when it lists `client_books`, this phone cannot run the models and the server holds them; at import the server is asked again, stages it cannot run are dropped, and a changed pairing or an unreachable server stops the import before anything is sent. `importDocument` takes `chosenRoute`; the route is in the book's first persisted record.
+- Add-story sheet and companion panel: the switch “Run character and voice models on SERVER”, off until tapped, naming the server and what is sent. The legacy configured-book chips, “Use for the next import”, `OffloadTarget`, `importDocument`'s `offload` and `MainActivity.nextImportOffload` are removed (now `nextImportRoute: StageRoute?`, in the import request and fingerprint).
+- Book page: “Voices come from SERVER” or “Characters come from SERVER”, only for a book with a route.
+- `LibraryDeletion.Host.forgetRemote`: deleting a routed book deletes the server's copy; a failure is kept in `pending-remote-deletions` and retried at the next `resume()` (`sweepIfPending`).
+- `CompanionClient`: a failed capabilities ask is kept for 60 s (then asked again); each import with a route also asks again.
+
+**Checked here:**
+- New JVM tests `LibraryDeletionTest.delete_calls_forget_remote_once` and `forget_remote_failure_is_retried_on_resume` did not compile before the change and pass after; `RemoteImportRulesTest` (5 tests) covers the Cast choice and `french_route_never_contains_voice`.
+- `testDebugUnitTest`: **310 tests, 0 failures**. `lintDebug`: 0 errors, 15 warnings. `assembleDebug assembleDebugAndroidTest`: built.
+- **Emulator** (`emulator-5580`, `ANDROID_SERIAL` pinned), classes `RemoteImportTest` (5 tests: `server_offer_only_after_tap_writes_route`, `french_route_never_contains_voice`, a server that cannot own books, a server that holds nothing, the 60 s failure time-to-live), `RemotePreparationTest`, `StagesRoutingTest`, `StageRouteJsonTest`, `CompanionClientTest`: 31 tests, 0 failures. The server there is a fake (`ServerFacts` and a stand-in `Stages`).
+- Not a regression: `BookTitleAcceptanceTest` fails on that emulator with `cast.candidate_gender.v1 is not honoured` at the base commit too (its native library predates the feature); `RemoteImportTest` clears that required feature for its local rules.
+
+**Not run:** the rest of the emulator suite; anything on a phone; anything against a real Companion server. No UI screenshot was taken of the new switch or the book-page line.
+
 ## 1.5.41 / code 65 — a book being deleted is never the open one, 2026-11-23
 
 **Branch:** `fix/delete-open-long-book`, on 1.5.40.

@@ -48,7 +48,12 @@ internal data class StorySettings(
     val longBook: Boolean,
     val hasNextPart: Boolean,
     val allPeopleShown: Boolean,
+    /** Where this story's characters or voices come from, when a server runs them. */
+    val server: ServerLine? = null,
 )
+
+/** A server that runs a stage of this story; [voice] says Voice, else Cast alone. */
+internal data class ServerLine(val server: String, val voice: Boolean)
 
 internal data class ChapterToggle(val id: String, val title: String, val included: Boolean)
 
@@ -118,6 +123,17 @@ internal fun BookScreen(
                     verticalArrangement = Arrangement.spacedBy(Measure.GapSmall),
                 ) {
                     story.legacyWarning?.let { Text(it, style = Type.Secondary, color = wb.ink) }
+                    story.server?.let {
+                        Text(
+                            stringResource(
+                                if (it.voice) R.string.story_voices_from
+                                else R.string.story_characters_from,
+                                it.server,
+                            ),
+                            style = Type.Secondary,
+                            color = wb.soft,
+                        )
+                    }
                     Narration(story, actions)
                     Chapters(story, actions)
                     Changes(story, actions)

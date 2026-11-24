@@ -392,6 +392,15 @@ class NativeComposition(val context: Context) {
                 return (0 until list.length()).map { list.getString(it) }.toSet()
             }
 
+            override fun forgetRemote(bookId: String) {
+                // A book that went nowhere is left alone; one already gone from the phone is asked
+                // again only because an earlier ask failed.
+                val client = pairedClientOrNull() ?: return
+                val record = File(booksHome, "$bookId.json")
+                if (record.exists() && !wentToServer(record)) return
+                client.deleteBook(bookId)
+            }
+
             override fun outsideFiles(): List<File> =
                 File(context.noBackupFilesDir, "companion").walkTopDown().filter { it.isFile }.toList()
 
@@ -733,7 +742,106 @@ class NativeComposition(val context: Context) {
         if (remoteOverride == null) realRemoteClient.refreshCapabilities()
     }
 
+    /** What the paired server says it can do; tests replace it. */
+    internal var serverFactsOverride: ServerFacts? = null
+    private val realServerFacts by lazy { ClientFacts(realRemoteClient) }
+    internal val serverFacts: ServerFacts
+        get() = serverFactsOverride ?: realServerFacts
+
+    /**
+     * The server the listener may choose for a new import in [language], and what it would run:
+     * only when it lets this phone own books, this phone cannot run the models itself, and the
+     * server holds them. Asks the server (blocking); null when there is no offer. Sends no book.
+     */
+    internal fun remoteOffer(language: String): RemoteImport.Offer? {
+        if (serverFactsOverride == null && pairedClientOrNull() == null) return null
+        val facts = serverFacts
+        val paired = facts.paired() ?: return null
+        try {
+            facts.refresh()
+            if (!facts.ownBooks()) return null
+            val packs = ModelPacks(context)
+            val castModule =
+                CastRouting.module(
+                    language,
+                    packs::selected,
+                    packs::installed,
+                    CastRouting.npuDevice(CastRouting.deviceSoc()),
+                    CastRouting.gpuDevice(CastRouting.deviceSocManufacturer()),
+                )
+            val stages =
+                RemoteImport.stages(
+                    language,
+                    castLocal = castModule != null && packs.installed(castModule),
+                    voiceLocal = packs.installed(VoiceRouting.moduleForLanguage(language)),
+                    castHeld =
+                        RemoteImport.castModule(language) { facts.holds(packs.pinnedProfile(it, JSONObject())) } != null,
+                    voiceHeld = language == "en" && facts.holds(packs.pinnedProfile("voice", JSONObject())),
+                )
+            return RemoteImport.route(language, stages, paired.second)?.let {
+                RemoteImport.Offer(ServerName.of(paired.first), it)
+            }
+        } catch (e: java.util.concurrent.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (isInterruption(e)) throw java.util.concurrent.CancellationException("Interrupted")
+            return null
+        }
+    }
+
+    /**
+     * The route an import takes: [chosen], less each stage the server cannot run now, and the Cast
+     * pack it runs (taken from what the server holds, never from this phone's packs). The server is
+     * asked again first. Throws, with nothing sent, when the paired server is not the one chosen,
+     * cannot own books, or cannot be reached.
+     */
+    internal fun settleRoute(chosen: StageRoute, language: String): Pair<StageRoute, String?> {
+        if (chosen.remote.isEmpty()) return StageRoute.LOCAL to null
+        val facts = serverFacts
+        val paired =
+            facts.paired() ?: error("No server is paired. Pair one in Settings, or keep this import on the phone.")
+        val name = ServerName.of(paired.first)
+        check(chosen.pairingId == paired.second) {
+            "The paired server changed. Choose $name again, or keep this import on the phone."
+        }
+        try {
+            facts.refresh()
+            check(facts.ownBooks()) { "$name cannot take books from this phone." }
+            val packs = ModelPacks(context)
+            val castModule =
+                if (Stage.CAST in chosen.remote)
+                    RemoteImport.castModule(language) { facts.holds(packs.pinnedProfile(it, JSONObject())) }
+                else null
+            val voice =
+                Stage.VOICE in chosen.remote && language == "en" &&
+                    facts.holds(packs.pinnedProfile("voice", JSONObject()))
+            val stages = setOfNotNull(Stage.CAST.takeIf { castModule != null }, Stage.VOICE.takeIf { voice })
+            return (RemoteImport.route(language, stages, paired.second) ?: StageRoute.LOCAL) to castModule
+        } catch (e: java.util.concurrent.CancellationException) {
+            throw e
+        } catch (e: java.io.IOException) {
+            if (isInterruption(e)) throw java.util.concurrent.CancellationException("Interrupted")
+            throw IllegalStateException(
+                "Cannot reach $name to start this import. Try again, or keep it on the phone.",
+                e,
+            )
+        }
+    }
+
+    /** Whether the book record [record] names a server for any stage; true when it cannot be read. */
+    private fun wentToServer(record: File): Boolean =
+        runCatching { StageRoute.parse(readBook(record).optJSONObject("route")).remote.isNotEmpty() }
+            .getOrDefault(true)
+
+    /** The client of the paired server, or null when none is paired (nothing is built then). */
+    private fun pairedClientOrNull(): CompanionClient? {
+        if (!File(context.noBackupFilesDir, "companion/connection.enc").exists()) return null
+        return realRemoteClient.takeIf { it.connectionSummary() != null }
+    }
+
     /** The paired server's host, for what the listener is told, or "the server" when none is paired. */
+    internal fun serverNameForRoute(): String = pairedServerName()
+
     private fun pairedServerName(): String =
         runCatching { realRemoteClient.connectionSummary()?.endpoint }.getOrNull()
             ?.let { ServerName.of(it) } ?: "the server"
@@ -765,7 +873,7 @@ class NativeComposition(val context: Context) {
         val assets = pinnedProfile?.optJSONArray("model_assets")
         if (pinnedProfile == null || assets == null || assets.length() == 0) return true
         return try {
-            realRemoteClient.holds(pinnedProfile)
+            serverFacts.holds(pinnedProfile)
         } catch (e: java.util.concurrent.CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -1105,7 +1213,7 @@ class NativeComposition(val context: Context) {
         else baselineProfile(module, settings)
 
     /** The Cast profile for a new book in [language]: see [CastRouting.module]. */
-    fun castProfile(language: String, remote: Boolean = false): JSONObject {
+    fun castProfile(language: String): JSONObject {
         val packs = ModelPacks(context)
         val module =
             CastRouting.module(
@@ -1116,7 +1224,6 @@ class NativeComposition(val context: Context) {
                 CastRouting.gpuDevice(CastRouting.deviceSocManufacturer()),
             )
         return if (module == null) baselineProfile("cast", JSONObject())
-        else if (remote) packs.pinnedProfile(module, JSONObject())
         else packs.profile(module, JSONObject())
     }
 
@@ -1145,10 +1252,11 @@ class NativeComposition(val context: Context) {
         bytes: ByteArray,
         mediaType: String,
         language: String,
-        offload: OffloadTarget? = null,
         importAttempt: String? = null,
-        route: StageRoute = StageRoute.LOCAL,
+        chosenRoute: StageRoute = StageRoute.LOCAL,
     ): JSONObject {
+        // What the listener chose, less what the server cannot run now; nothing is sent before this.
+        val (route, remoteCast) = settleRoute(chosenRoute, language)
         RemoteProfiles.requireUnheldSupport(route) { supportsFeature(RemoteProfiles.UNHELD_MODELS_FEATURE) }
         requireStorage(bytes.size.toLong() * 2)
         val attemptFile = File(home, "pending-import.json")
@@ -1159,7 +1267,7 @@ class NativeComposition(val context: Context) {
                             .put("source_digest", digest(bytes))
                             .put("name", name)
                             .put("language", language)
-                            .put("target", offload?.json() ?: JSONObject.NULL)
+                            .put("route", if (chosenRoute == StageRoute.LOCAL) JSONObject.NULL else chosenRoute.json())
                     )
                     .toByteArray()
             )
@@ -1176,7 +1284,9 @@ class NativeComposition(val context: Context) {
                 .toByteArray(),
         )
         val all = mutableListOf<JSONObject>()
-        val castProfile = castProfile(language, RemoteProfiles.catalogOnly(route, Stage.CAST))
+        val castProfile =
+            if (remoteCast != null) ModelPacks(context).pinnedProfile(remoteCast, JSONObject())
+            else castProfile(language)
         fun requireActiveImport() {
             if (importAttempt != null)
                 check(importAttemptActive(importAttempt)) { "This import request has ended." }
@@ -1384,7 +1494,6 @@ class NativeComposition(val context: Context) {
                 .put("candidates", candidates)
                 .put("cast_profile", castProfile)
                 .put("grants", JSONArray(all))
-        offload?.let { book.put("companion", it.json()) }
         if (route != StageRoute.LOCAL) book.put("route", route.json())
         persist(book, importAttempt = importAttempt)
         attemptFile.delete()

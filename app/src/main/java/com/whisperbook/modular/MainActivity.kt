@@ -79,7 +79,8 @@ class MainActivity : ComponentActivity() {
         importModelPack.launch(arrayOf("*/*"))
     }
 
-    internal var nextImportOffload by mutableStateOf<OffloadTarget?>(null)
+    /** The server the listener chose for the next import, if any; only their tap sets it. */
+    internal var nextImportRoute by mutableStateOf<StageRoute?>(null)
 
     private val importDocument =
         registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -87,7 +88,7 @@ class MainActivity : ComponentActivity() {
                 activityScope.launch {
                     importing = true
                     askForNotices()
-                    val offload = nextImportOffload
+                    val route = nextImportRoute
                     message = null
                     stopService(Intent(this@MainActivity, PreparationService::class.java))
                     controller?.stop()
@@ -125,13 +126,13 @@ class MainActivity : ComponentActivity() {
                                         ?: if (name.endsWith(".epub", true)) "application/epub+zip"
                                         else if (name.endsWith(".pdf", true)) "application/pdf"
                                         else "text/plain"
-                                composition.importOnWorker(name, bytes, type, language, offload)
+                                composition.importOnWorker(name, bytes, type, language, route)
                             }
                         }
                         .onSuccess {
                             book = it
                             storyOpened++
-                            nextImportOffload = null
+                            nextImportRoute = null
                             File(composition.home, "playlist.json").delete()
                             File(composition.home, "preparation.json").delete()
                         }
@@ -151,7 +152,7 @@ class MainActivity : ComponentActivity() {
     internal fun importFromLink(address: String, onDone: () -> Unit) {
         importing = true
         askForNotices()
-        val offload = nextImportOffload
+        val route = nextImportRoute
         message = null
         stopService(Intent(this@MainActivity, PreparationService::class.java))
         controller?.stop()
@@ -164,14 +165,14 @@ class MainActivity : ComponentActivity() {
                             captured.bytes,
                             captured.mediaType,
                             language,
-                            offload,
+                            route,
                         )
                     }
                 }
                 .onSuccess {
                     book = it
                     storyOpened++
-                    nextImportOffload = null
+                    nextImportRoute = null
                     File(composition.home, "playlist.json").delete()
                     File(composition.home, "preparation.json").delete()
                 }

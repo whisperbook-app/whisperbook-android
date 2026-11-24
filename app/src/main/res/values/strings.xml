@@ -77,8 +77,15 @@
     <string name="link_opening">Opening page…</string>
     <string name="cancel">Cancel</string>
     <string name="close">Close</string>
-    <string name="offload_neural">Next import: document cleanup goes to %1$s · book %2$s. Neural character understanding and narration stay on this phone.</string>
-    <string name="offload_structural">Next import: document cleanup and structural speaker proposals go to %1$s · book %2$s. Narration stays on this phone.</string>
+    <string name="offload_cast_voice">Next import: character and voice models run on %1$s.</string>
+    <string name="offload_cast">Next import: character models run on %1$s. Voices stay on this phone.</string>
+    <string name="offload_voice">Next import: voices run on %1$s. Characters stay on this phone.</string>
+    <string name="server_switch">Run character and voice models on %1$s</string>
+    <string name="server_switch_cast">Run character models on %1$s</string>
+    <string name="server_switch_voice">Run voice models on %1$s</string>
+    <string name="server_switch_note">Turning this on sends this story\'s text to %1$s, which keeps a copy until you delete the story here.</string>
+    <string name="story_voices_from">Voices come from %1$s</string>
+    <string name="story_characters_from">Characters come from %1$s</string>
     <string name="offload_keep_local">Keep this import on the phone</string>
 
     <!-- A chapter being read -->
@@ -235,8 +242,8 @@
     <string name="settings_title">Settings</string>
     <string name="settings_models">Offline models</string>
     <string name="settings_models_note">Voices and character understanding, kept on this device.</string>
-    <string name="settings_companion">Prepare text on a companion</string>
-    <string name="settings_companion_note">Send the next import to a paired computer for text cleanup.</string>
+    <string name="settings_companion">Companion server</string>
+    <string name="settings_companion_note">Run character and voice models on a paired server.</string>
     <string name="settings_library">Your library</string>
     <string name="settings_storage">Local storage: %1$s · books, recordings and model packs</string>
     <string name="show_archived">Show archived books</string>

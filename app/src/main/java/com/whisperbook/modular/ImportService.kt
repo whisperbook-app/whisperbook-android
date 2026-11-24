@@ -79,9 +79,9 @@ suspend fun NativeComposition.importOnWorker(
     bytes: ByteArray,
     mediaType: String,
     language: String,
-    offload: OffloadTarget? = null,
+    route: StageRoute? = null,
 ): JSONObject =
-    importRequests.withLock { importOnWorkerLocked(name, bytes, mediaType, language, offload) }
+    importRequests.withLock { importOnWorkerLocked(name, bytes, mediaType, language, route) }
 
 /** Explicit retry reuses the staged local source; no picker or model download is required. */
 suspend fun NativeComposition.retryDocumentImport(attemptId: String): JSONObject {
@@ -89,21 +89,13 @@ suspend fun NativeComposition.retryDocumentImport(attemptId: String): JSONObject
     val directory = File(home, "imports/$attemptId")
     val request = JSONObject(File(directory, "request.json").readText())
     require(request.optString("mode") != "chapter")
-    val target =
-        request.optJSONObject("offload")?.let {
-            OffloadTarget(
-                it.getString("endpoint"),
-                it.getString("certificate_sha256"),
-                it.getString("client_id"),
-                it.getString("remote_book_id"),
-            )
-        }
+    val route = request.optJSONObject("route")?.let { StageRoute.parse(it) }
     return importOnWorker(
         request.getString("name"),
         File(directory, "source").readBytes(),
         request.getString("media_type"),
         request.getString("language"),
-        target,
+        route,
     )
 }
 
@@ -112,7 +104,7 @@ private suspend fun NativeComposition.importOnWorkerLocked(
     bytes: ByteArray,
     mediaType: String,
     language: String,
-    offload: OffloadTarget?,
+    route: StageRoute?,
 ): JSONObject {
     requireStorage(bytes.size.toLong() * 2)
     ChapterPipeline.cancelImport(this)
@@ -128,7 +120,7 @@ private suspend fun NativeComposition.importOnWorkerLocked(
             .put("name", name)
             .put("media_type", mediaType)
             .put("language", language)
-            .put("offload", offload?.json() ?: JSONObject.NULL)
+            .put("route", route?.takeIf { it != StageRoute.LOCAL }?.json() ?: JSONObject.NULL)
             .toString()
             .toByteArray(),
     )
@@ -317,23 +309,13 @@ class ImportService : Service() {
                     if (!preparationStays) ChapterPipeline.startVoiceAfterImport(host, bookId, id)
                     return@launch
                 }
-                val remote =
-                    request.optJSONObject("offload")?.let {
-                        OffloadTarget(
-                            it.getString("endpoint"),
-                            it.getString("certificate_sha256"),
-                            it.getString("client_id"),
-                            it.getString("remote_book_id"),
-                        )
-                    }
                 host.importDocument(
                     request.getString("name"),
                     File(directory, "source").readBytes(),
                     request.getString("media_type"),
                     request.getString("language"),
-                    remote,
                     importAttempt = id,
-                    route = StageRoute.parse(request.optJSONObject("route")),
+                    chosenRoute = StageRoute.parse(request.optJSONObject("route")),
                 )
             } catch (e: Exception) {
                 val request =

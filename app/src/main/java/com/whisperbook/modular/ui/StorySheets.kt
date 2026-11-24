@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -26,8 +27,17 @@ internal class AddStoryActions(
     val onFromLink: () -> Unit,
     /** Only offered in debug builds. */
     val onSample: (() -> Unit)?,
-    val onKeepLocal: () -> Unit,
+    /** The listener's tap on the server switch; the only way a route is chosen. */
+    val onServer: (Boolean) -> Unit,
     val onDismiss: () -> Unit,
+)
+
+/** A paired server that could run this story's models; [chosen] only once the listener tapped. */
+internal data class ServerChoice(
+    val server: String,
+    val cast: Boolean,
+    val voice: Boolean,
+    val chosen: Boolean,
 )
 
 /**
@@ -38,7 +48,7 @@ internal class AddStoryActions(
 internal fun AddStorySheet(
     language: String,
     busy: Boolean,
-    offload: OffloadNote?,
+    server: ServerChoice?,
     actions: AddStoryActions,
 ) {
     WbSheet(actions.onDismiss) {
@@ -72,7 +82,7 @@ internal fun AddStorySheet(
                 QuietLink(stringResource(R.string.add_sample), it, enabled = !busy)
             }
         }
-        offload?.let { OffloadLines(it, actions.onKeepLocal) }
+        server?.let { ServerSwitch(it, actions.onServer) }
         Text(stringResource(R.string.add_formats), style = Type.Secondary, color = wb.soft)
     }
 }
@@ -253,4 +263,39 @@ internal fun FieldDialog(
             }
         },
     )
+}
+
+/**
+ * "Run character and voice models on SERVER": names the server before the listener taps, and says
+ * what leaves the phone. Off until tapped.
+ */
+@Composable
+internal fun ServerSwitch(choice: ServerChoice, onChange: (Boolean) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(Measure.GapTight)) {
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                stringResource(
+                    when {
+                        choice.cast && choice.voice -> R.string.server_switch
+                        choice.cast -> R.string.server_switch_cast
+                        else -> R.string.server_switch_voice
+                    },
+                    choice.server,
+                ),
+                style = Type.RowStrong,
+                color = wb.ink,
+                modifier = Modifier.weight(1f),
+            )
+            Switch(checked = choice.chosen, onCheckedChange = onChange)
+        }
+        Text(
+            stringResource(R.string.server_switch_note, choice.server),
+            style = Type.Secondary,
+            color = wb.soft,
+        )
+    }
 }

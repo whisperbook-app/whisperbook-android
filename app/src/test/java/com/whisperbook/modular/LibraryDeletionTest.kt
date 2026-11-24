@@ -62,6 +62,15 @@ class LibraryDeletionTest {
         var outside = emptyList<File>()
 
         override fun outsideFiles() = outside
+
+        /** The books the server was asked to forget, in order; [serverDown] makes each ask fail. */
+        val remoteCalls = mutableListOf<String>()
+        var serverDown = false
+
+        override fun forgetRemote(bookId: String) {
+            remoteCalls += bookId
+            if (serverDown) throw java.io.IOException("The server did not answer")
+        }
     }
 
     /** A library home on disk, with objects named by their digest and aged as asked. */
@@ -254,6 +263,44 @@ class LibraryDeletionTest {
         assertFalse(sweep.deferred)
         copies.firstOnly.forEach { assertFalse(it, library.exists(it)) }
         library.closure("copy-2", host).forEach { assertTrue(it, library.exists(it)) }
+    }
+
+    @Test
+    fun delete_calls_forget_remote_once() {
+        val library = Library()
+        val host = FakeHost(library)
+        twoCopies(library, host)
+
+        LibraryDeletion(library.home, host) { now }.delete("copy-1")
+        LibraryDeletion(library.home, host) { now }.resume()
+
+        assertEquals(listOf("copy-1"), host.remoteCalls)
+        assertFalse(library.record("copy-1").exists())
+    }
+
+    @Test
+    fun forget_remote_failure_is_retried_on_resume() {
+        val library = Library()
+        val host = FakeHost(library)
+        twoCopies(library, host)
+        host.serverDown = true
+
+        // The book is gone from the phone even though the server could not be told.
+        LibraryDeletion(library.home, host) { now }.delete("copy-1")
+        assertFalse(library.record("copy-1").exists())
+        assertEquals(listOf("copy-1"), host.remoteCalls)
+
+        // Still down at the next resume: kept for the one after.
+        LibraryDeletion(library.home, host) { now }.resume()
+        assertEquals(listOf("copy-1", "copy-1"), host.remoteCalls)
+
+        host.serverDown = false
+        LibraryDeletion(library.home, host) { now }.resume()
+        assertEquals(listOf("copy-1", "copy-1", "copy-1"), host.remoteCalls)
+
+        // Told once: not asked again.
+        LibraryDeletion(library.home, host) { now }.resume()
+        assertEquals(3, host.remoteCalls.size)
     }
 
     /**

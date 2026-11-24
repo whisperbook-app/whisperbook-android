@@ -5,6 +5,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -12,43 +13,33 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import org.json.JSONObject
 
-/** An explicit per-import grant mapping, not a global execution preference. */
-data class OffloadTarget(
-    val endpoint: String,
-    val certificateSha256: String,
-    val clientId: String,
-    val remoteBookId: String,
-) {
-    fun json() =
-        JSONObject()
-            .put("endpoint", endpoint)
-            .put("certificate_sha256", certificateSha256)
-            .put("client_id", clientId)
-            .put("remote_book_id", remoteBookId)
+/** What the paired server can do for the next import, as the panel tells the listener. */
+private sealed interface ServerStatus {
+    data object Asking : ServerStatus
 
-    fun requireMatching(client: CompanionClient) {
-        val actual =
-            client.connectionSummary() ?: error("Pair this companion again before importing.")
-        require(
-            actual.endpoint == endpoint &&
-                actual.certificateSha256 == certificateSha256 &&
-                actual.clientId == clientId &&
-                actual.selectedBookId == remoteBookId
-        ) {
-            "The companion grant changed. Choose the destination again before importing."
-        }
-    }
+    data object Unreachable : ServerStatus
+
+    /** The server does not list `client_books`: it cannot take this phone's books. */
+    data object NoOwnBooks : ServerStatus
+
+    /**
+     * Nothing to run there for this language: the phone runs the models, or the server lacks them.
+     */
+    data object NothingToRun : ServerStatus
+
+    data class Offered(val offer: RemoteImport.Offer) : ServerStatus
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun CompanionPanel(
+internal fun CompanionPanel(
     client: CompanionClient,
-    localNeuralCast: Boolean = false,
+    language: String,
+    route: StageRoute?,
+    offer: (String) -> RemoteImport.Offer?,
+    onRoute: (StageRoute?) -> Unit,
     onDismiss: () -> Unit,
-    onSelect: (OffloadTarget?) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     var summary by remember {
@@ -60,6 +51,22 @@ fun CompanionPanel(
     var clientId by remember { mutableStateOf(summary?.clientId ?: "android-reader") }
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
+    val status by
+        produceState<ServerStatus>(ServerStatus.Asking, summary?.pairingId, language) {
+            if (summary == null) return@produceState
+            value = ServerStatus.Asking
+            value =
+                withContext(Dispatchers.IO) {
+                    // The offer asks the server afresh, so a server that came back is found.
+                    val owns = runCatching { offer(language) }
+                    owns.getOrNull()?.let { ServerStatus.Offered(it) }
+                        ?: runCatching {
+                                if (client.ownBooks()) ServerStatus.NothingToRun
+                                else ServerStatus.NoOwnBooks
+                            }
+                            .getOrDefault(ServerStatus.Unreachable)
+                }
+        }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -69,12 +76,9 @@ fun CompanionPanel(
             Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text("Prepare text on a companion", style = MaterialTheme.typography.headlineSmall)
+            Text("Companion server", style = MaterialTheme.typography.headlineSmall)
             Text(
-                if (localNeuralCast)
-                    "For your next import, send the document to a paired computer for text cleanup. Neural character understanding and narration stay on your phone."
-                else
-                    "For your next import, send the book to a paired computer for text cleanup and structural speaker proposals. Narration stays on your phone.",
+                "Pair a server to run the character and voice models this phone cannot run. Nothing is sent to it until you turn it on for an import.",
                 fontSize = 16.sp,
                 lineHeight = 24.sp,
             )
@@ -112,7 +116,7 @@ fun CompanionPanel(
                 modifier = Modifier.fillMaxWidth(),
             )
             Text(
-                "Pairing sends the device name and token to the address above. A selected import sends its document bytes and extracted text to the chosen book grant.",
+                "Pairing sends the device name and token to the address above.",
                 style = MaterialTheme.typography.bodySmall,
             )
             error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
@@ -134,6 +138,7 @@ fun CompanionPanel(
                             .onSuccess {
                                 summary = it
                                 token = ""
+                                onRoute(null)
                             }
                             .onFailure { error = it.message }
                         busy = false
@@ -143,41 +148,52 @@ fun CompanionPanel(
                 Text(if (busy) "Pairing…" else "Pair companion")
             }
             summary?.let { connection ->
-                Text(
-                    "Destination: ${connection.endpoint}",
-                    style = MaterialTheme.typography.titleSmall,
-                )
-                Text("Choose the companion book grant for this import")
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    connection.bookIds.forEach { bookId ->
-                        FilterChip(
-                            selected = connection.selectedBookId == bookId,
-                            label = { Text(bookId) },
-                            onClick = { summary = client.selectBook(bookId) },
+                val server = ServerName.of(connection.endpoint)
+                Text("Server: $server", style = MaterialTheme.typography.titleSmall)
+                when (val now = status) {
+                    ServerStatus.Asking -> Text("Asking $server what it can run…")
+                    ServerStatus.Unreachable ->
+                        Text("$server did not answer. Nothing is sent to it.")
+                    ServerStatus.NoOwnBooks ->
+                        Text(
+                            "$server cannot take books from this phone (it does not offer client_books), so there is nothing to switch on. Update the companion to use it."
+                        )
+                    ServerStatus.NothingToRun ->
+                        Text(
+                            "Nothing to run on $server for this language: this phone runs the models itself, or $server does not hold them."
+                        )
+                    is ServerStatus.Offered -> {
+                        val stages = now.offer.route.remote
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                when {
+                                    Stage.CAST in stages && Stage.VOICE in stages ->
+                                        "Run character and voice models on $server"
+                                    Stage.CAST in stages -> "Run character models on $server"
+                                    else -> "Run voice models on $server"
+                                },
+                                modifier = Modifier.weight(1f),
+                            )
+                            Switch(
+                                checked = route == now.offer.route,
+                                onCheckedChange = { onRoute(if (it) now.offer.route else null) },
+                            )
+                        }
+                        Text(
+                            "Turning this on sends the next story's text to $server, which keeps a copy until you delete the story here.",
+                            style = MaterialTheme.typography.bodySmall,
                         )
                     }
-                }
-                Button(
-                    enabled = connection.selectedBookId != null && !busy,
-                    onClick = {
-                        onSelect(
-                            OffloadTarget(
-                                connection.endpoint,
-                                connection.certificateSha256,
-                                connection.clientId,
-                                connection.selectedBookId!!,
-                            )
-                        )
-                        onDismiss()
-                    },
-                ) {
-                    Text("Use for the next import")
                 }
                 TextButton(
                     onClick = {
                         client.disconnect()
                         summary = null
-                        onSelect(null)
+                        onRoute(null)
                     }
                 ) {
                     Text("Disconnect companion")
@@ -185,7 +201,7 @@ fun CompanionPanel(
             }
             TextButton(
                 onClick = {
-                    onSelect(null)
+                    onRoute(null)
                     onDismiss()
                 }
             ) {

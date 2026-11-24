@@ -160,7 +160,15 @@ class CompanionClient(context: Context) {
     }
 
     /** What the server said it can do, or the failure of asking it: both are kept until a refresh. */
-    private class CapabilityCache(val key: String, val document: JSONObject?, val failure: IOException?)
+    private class CapabilityCache(
+        val key: String,
+        val document: JSONObject?,
+        val failure: IOException?,
+        val at: Long,
+    )
+
+    /** What time it is, for how long a failure is kept; tests move it. */
+    @Volatile internal var clock: () -> Long = System::currentTimeMillis
 
     /** How many times the server was actually asked for its capabilities. */
     @Volatile internal var capabilityAttempts = 0
@@ -174,12 +182,13 @@ class CompanionClient(context: Context) {
 
     /**
      * Capabilities of the paired server, asked once per connection. A failed ask is kept as a failure
-     * until [refreshCapabilities], so a server that is down is not asked again for every passage.
+     * until [refreshCapabilities] or [FAILURE_TTL_MS], so a server that is down is not asked again for
+     * every passage, and one that came back is found within a minute.
      */
     private fun cachedCapabilities(c: Connection): JSONObject {
         val key = sha256("${c.endpoint}\n${c.pin}\n${c.token}".toByteArray(Charsets.UTF_8))
         capabilityCache
-            ?.takeIf { it.key == key }
+            ?.takeIf { it.key == key && (it.failure == null || clock() - it.at < FAILURE_TTL_MS) }
             ?.let {
                 return it.document ?: throw it.failure!!
             }
@@ -189,10 +198,10 @@ class CompanionClient(context: Context) {
                 jsonRequest(c.endpoint, c.pin, c.token, "GET", "/v1/capabilities")
             } catch (e: IOException) {
                 // A stop is not an answer of the server's.
-                if (!isInterruption(e)) capabilityCache = CapabilityCache(key, null, e)
+                if (!isInterruption(e)) capabilityCache = CapabilityCache(key, null, e, clock())
                 throw e
             }
-        capabilityCache = CapabilityCache(key, document, null)
+        capabilityCache = CapabilityCache(key, document, null, clock())
         return document
     }
 
@@ -344,22 +353,11 @@ class CompanionClient(context: Context) {
         inputBytes: (JSONObject) -> ByteArray,
         storeBytes: (JSONObject, ByteArray) -> Unit,
         onEvent: (JSONObject) -> Unit = {},
-        expectedTarget: OffloadTarget? = null,
         bookId: String? = null,
     ): JSONObject {
         val paired = requireConnection(bookId == null)
         // With a book of its own the work runs in that book, made on the server from the local id.
         val c = paired.forBook(bookId)
-        expectedTarget?.let { expected ->
-            require(
-                c.endpoint == expected.endpoint &&
-                    c.pin == expected.certificateSha256 &&
-                    c.clientId == expected.clientId &&
-                    c.selectedBookId == expected.remoteBookId
-            ) {
-                "The companion destination changed. Select it again before sending this book."
-            }
-        }
         validateOffloadRequest(request) { adapter, shas ->
             Offload.holds(residentModelAssets()[adapter], shas)
         }
@@ -877,6 +875,9 @@ class CompanionClient(context: Context) {
 
     companion object {
         private const val MAX_BYTES = 64 * 1024 * 1024
+
+        /** How long a failed ask for capabilities is kept before the server is asked again. */
+        internal const val FAILURE_TTL_MS = 60_000L
         private const val KEY_ALIAS = "whisperbook.modular.companion.credentials.v1"
         private val credentialLock = Any()
         private val databaseLock = Any()

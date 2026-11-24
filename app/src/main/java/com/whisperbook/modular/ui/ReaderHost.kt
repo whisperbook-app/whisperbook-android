@@ -9,6 +9,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -26,7 +27,10 @@ import com.whisperbook.modular.ModelPacks
 import com.whisperbook.modular.ModelPanel
 import com.whisperbook.modular.R
 import com.whisperbook.modular.ReaderLibrary
+import com.whisperbook.modular.RemoteImport
 import com.whisperbook.modular.SessionPlanner
+import com.whisperbook.modular.Stage
+import com.whisperbook.modular.StageRoute
 import com.whisperbook.modular.UiReaderPolling
 import com.whisperbook.modular.VoiceRouting
 import com.whisperbook.modular.WindowReader
@@ -41,6 +45,10 @@ import org.json.JSONObject
 
 /** Where the listener was, so that "Undo" can take them back. */
 private class Place(val lineId: String, val positionMs: Long, val playing: Boolean)
+
+/** The settings line for the server chosen for the next import. */
+private fun MainActivity.offloadNote(route: StageRoute) =
+    OffloadNote(composition.serverNameForRoute(), Stage.CAST in route.remote, Stage.VOICE in route.remote)
 
 /** What the plumbing says about a book on the shelf that is not the open one. */
 private fun MainActivity.shelfFact(summary: JSONObject): ShelfFact {
@@ -750,21 +758,14 @@ internal fun MainActivity.ReaderHost() {
                                 deleting = it.optString("id") == deletingId,
                             )
                         },
-                    offload =
-                        nextImportOffload?.let {
-                            OffloadNote(
-                                it.endpoint,
-                                it.remoteBookId,
-                                ModelPacks(this).localCastSelected(),
-                            )
-                        },
+                    offload = nextImportRoute?.let { offloadNote(it) },
                 ),
                 SettingsActions(
                     onBack = { nav.back() },
                     onStorySettings = { nav.switchTo(Screen.Book) },
                     onModels = { modelsPanel = true },
                     onCompanion = { companionPanel = true },
-                    onKeepLocal = { nextImportOffload = null },
+                    onKeepLocal = { nextImportRoute = null },
                     onToggleArchived = { showArchived = !showArchived },
                     onOpenBook = { saved ->
                         if (saved.archived) composition.restoreBook(saved.id)
@@ -778,6 +779,14 @@ internal fun MainActivity.ReaderHost() {
             currentBook?.let { open ->
                 val readingView =
                     snapshot.optJSONObject("reading") ?: open.optJSONObject("reading")
+                val storyRoute = StageRoute.parse(open.optJSONObject("route"))
+                // A story with no route asks nothing; one with a route names the paired server.
+                val storyServer =
+                    if (storyRoute.remote.isEmpty()) null
+                    else
+                        remember(storyRoute) {
+                            ServerLine(composition.serverNameForRoute(), Stage.VOICE in storyRoute.remote)
+                        }
                 StorySettings(
                     title = storyTitle(open.optString("name"), open.optString("title")),
                     french = open.optString("language") == "fr",
@@ -837,6 +846,7 @@ internal fun MainActivity.ReaderHost() {
                     longBook = windowed,
                     hasNextPart = nextPart != null,
                     allPeopleShown = showAllCharacters,
+                    server = storyServer,
                 ).let { story ->
                     BookScreen(
                         story,
@@ -1076,17 +1086,36 @@ internal fun MainActivity.ReaderHost() {
             onDismiss = { editLine = null },
         )
 
+    // Asked when the sheet opens or the language changes; the server is told no book.
+    val serverOffer by
+        produceState<RemoteImport.Offer?>(null, addStory, language) {
+            value = null
+            if (addStory)
+                value =
+                    withContext(Dispatchers.IO) {
+                        runCatching { composition.remoteOffer(language) }.getOrNull()
+                    }
+        }
     if (addStory)
         AddStorySheet(
             language = language,
             busy = importing,
-            offload =
-                nextImportOffload?.let {
-                    OffloadNote(it.endpoint, it.remoteBookId, ModelPacks(this).localCastSelected())
+            server =
+                serverOffer?.let {
+                    ServerChoice(
+                        it.server,
+                        cast = Stage.CAST in it.route.remote,
+                        voice = Stage.VOICE in it.route.remote,
+                        chosen = nextImportRoute == it.route,
+                    )
                 },
             actions =
                 AddStoryActions(
-                    onLanguage = { language = it },
+                    // The offer depends on the language: choose the server again after changing it.
+                    onLanguage = {
+                        if (it != language) nextImportRoute = null
+                        language = it
+                    },
                     onChooseFile = {
                         addStory = false
                         chooseDocument()
@@ -1102,7 +1131,7 @@ internal fun MainActivity.ReaderHost() {
                                 importSample()
                             }
                         } else null,
-                    onKeepLocal = { nextImportOffload = null },
+                    onServer = { on -> nextImportRoute = if (on) serverOffer?.route else null },
                     onDismiss = { addStory = false },
                 ),
         )
@@ -1177,10 +1206,12 @@ internal fun MainActivity.ReaderHost() {
         )
     if (companionPanel)
         CompanionPanel(
-            CompanionClient(this),
-            localNeuralCast = ModelPacks(this).localCastSelected(),
+            remember { CompanionClient(this) },
+            language = language,
+            route = nextImportRoute,
+            offer = { composition.remoteOffer(it) },
+            onRoute = { nextImportRoute = it },
             onDismiss = { companionPanel = false },
-            onSelect = { nextImportOffload = it },
         )
 }
 

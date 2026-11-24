@@ -67,6 +67,13 @@ internal class LibraryDeletion(
          * companion's cache of remote jobs, a SQLite file.
          */
         fun outsideFiles(): List<File> = emptyList()
+
+        /**
+         * Removes the paired server's copy of [bookId], if it has one; throws when the server cannot
+         * be told, and the deletion is asked again at the next [resume]. A book that never went to a
+         * server is left alone.
+         */
+        fun forgetRemote(bookId: String) {}
     }
 
     /**
@@ -83,6 +90,7 @@ internal class LibraryDeletion(
     private val books = File(home, "books")
     private val objects = File(home, "store/objects")
     private val pendingSweep = File(home, SWEEP_PENDING)
+    private val pendingRemote = File(home, PENDING_REMOTE)
 
     /** Whether [bookId] was deleted (its tombstone is there). */
     fun deleted(bookId: String) = File(books, "$bookId$TOMBSTONE").exists()
@@ -108,9 +116,39 @@ internal class LibraryDeletion(
                 atomicWrite(File(books, "$bookId$TOMBSTONE"), ByteArray(0))
                 atomicWrite(pendingSweep, ByteArray(0))
             }
+            // Before the record goes: the host reads from it whether the book went to a server.
+            forgetRemote(bookId)
             finish(bookId)
             sweepNow(dryRun = false)
         }
+
+    /** Tells the server to forget [bookId]; a server that cannot be reached is asked again later. */
+    private fun forgetRemote(bookId: String) {
+        try {
+            host.forgetRemote(bookId)
+        } catch (e: Exception) {
+            host.locked { writePendingRemote(pendingRemote().plus(bookId)) }
+        }
+    }
+
+    /** One book id per line. */
+    private fun pendingRemote(): Set<String> =
+        runCatching { pendingRemote.readLines().filter { it.matches(ID) }.toSet() }
+            .getOrDefault(emptySet())
+
+    private fun writePendingRemote(ids: Set<String>) {
+        if (ids.isEmpty()) pendingRemote.delete()
+        else atomicWrite(pendingRemote, ids.sorted().joinToString("\n").toByteArray())
+    }
+
+    /** Asks again the servers that could not be told of a deletion. */
+    private fun retryRemote() {
+        val ids = pendingRemote()
+        if (ids.isEmpty()) return
+        val failed =
+            ids.filterNot { id -> runCatching { host.forgetRemote(id) }.isSuccess }.toSet()
+        host.locked { writePendingRemote(failed + (pendingRemote() - ids)) }
+    }
 
     /**
      * Finishes every deletion that was cut short, then the sweep it still owes. A finished book
@@ -127,7 +165,11 @@ internal class LibraryDeletion(
                     .filter { File(books, "$it.json").exists() || File(books, "$it.archived").exists() }
             if (unfinished.isNotEmpty())
                 host.locked { if (!pendingSweep.exists()) atomicWrite(pendingSweep, ByteArray(0)) }
-            unfinished.forEach { finish(it) }
+            unfinished.forEach {
+                forgetRemote(it)
+                finish(it)
+            }
+            retryRemote()
             if (pendingSweep.exists()) sweepNow(dryRun = false) else null
         }
 
@@ -256,6 +298,7 @@ internal class LibraryDeletion(
         /** An object written or reused this recently is never swept. */
         const val GRACE_MS = 15 * 60_000L
         const val SWEEP_PENDING = "sweep-pending"
+        private const val PENDING_REMOTE = "pending-remote-deletions"
         const val TOMBSTONE = ".deleted"
         private const val CHECK_EVERY = 256
         private const val CURRENT_BOOK = "current-book.json"

@@ -63,8 +63,8 @@ internal object LibraryRows {
     fun offersArchived(model: SettingsModel): Boolean = model.books.any { it.archived }
 }
 
-/** The companion chosen for the next import. */
-internal data class OffloadNote(val endpoint: String, val remoteBook: String, val neuralCast: Boolean)
+/** The server chosen for the next import, and the stages it runs. */
+internal data class OffloadNote(val server: String, val cast: Boolean, val voice: Boolean)
 
 internal class SettingsActions(
     val onBack: () -> Unit,
@@ -132,14 +132,17 @@ internal fun SettingsScreen(
     }
 }
 
-/** The companion chosen for the next import, in the earlier interface's own words. */
+/** The server chosen for the next import, and the way back to the phone. */
 @Composable
 internal fun OffloadLines(note: OffloadNote, onKeepLocal: () -> Unit) {
     Text(
         stringResource(
-            if (note.neuralCast) R.string.offload_neural else R.string.offload_structural,
-            note.endpoint,
-            note.remoteBook,
+            when {
+                note.cast && note.voice -> R.string.offload_cast_voice
+                note.cast -> R.string.offload_cast
+                else -> R.string.offload_voice
+            },
+            note.server,
         ),
         style = Type.Secondary,
         color = wb.soft,
