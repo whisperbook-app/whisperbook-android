@@ -78,4 +78,18 @@ class VoiceLicenceTest {
         assertEquals(13, VoiceLicence.pieces(restrictions).count { it is VoiceLicence.Piece.Item })
         assertTrue(VoiceLicence.pieces(restrictions).none { it is VoiceLicence.Piece.Item && it.text.length < 12 })
     }
+
+    @Test
+    fun the_full_licences_words_survive_pieces() {
+        val licence = java.io.File("src/main/assets/licences/supertonic3-openrail-m.txt").readText()
+        val joined =
+            VoiceLicence.pieces(licence).joinToString(" ") {
+                when (it) {
+                    is VoiceLicence.Piece.Heading -> it.text
+                    is VoiceLicence.Piece.Lead -> it.text
+                    is VoiceLicence.Piece.Item -> it.label + " " + it.text
+                }
+            }
+        assertEquals(licence.trim().split(Regex("\\s+")), joined.trim().split(Regex("\\s+")))
+    }
 }

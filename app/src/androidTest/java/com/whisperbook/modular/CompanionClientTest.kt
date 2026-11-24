@@ -104,6 +104,28 @@ class CompanionClientTest {
     }
 
     @Test
+    fun materialize_keeps_held_model_files_uncapped_and_still_caps_others() {
+        val model =
+            JSONObject()
+                .put("schema_id", "whisperbook.model_file")
+                .put("schema_version", 1)
+                .put("sha256", "b".repeat(64))
+                .put("media_type", "application/octet-stream")
+                .put("byte_length", 603_161_133L)
+        val call = request("cast.attribute", JSONObject(), listOf(model))
+        call.getJSONObject("execution_profile")
+            .put("profile_id", "gpu-v1")
+            .put("model_assets", JSONArray().put(model))
+        val result = JSONObject().put("input_dependencies", JSONArray().put(model))
+        val held = CompanionClient.declaredInputs(call, result) { _, _ -> true }
+        assertEquals(1, held.size)
+        // The same oversized reference that the server does not hold is refused there.
+        rejects { CompanionClient.declaredInputs(call, result) { _, _ -> false } }
+        val upload = request("cast.attribute", JSONObject(), listOf(model))
+        rejects { CompanionClient.declaredInputs(upload, result) { _, _ -> true } }
+    }
+
+    @Test
     fun pairing_id_survives_select_book() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val client = CompanionClient(context)

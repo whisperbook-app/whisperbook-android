@@ -584,15 +584,10 @@ class CompanionClient(context: Context) {
         result: JSONObject,
         writer: (JSONObject, ByteArray) -> Unit,
     ) {
-        val inputs = request.getJSONArray("input_artifacts")
         val available =
-            (0 until inputs.length()).map { referenceKey(inputs.getJSONObject(it)) }.toMutableSet()
-        val dependencies = result.getJSONArray("input_dependencies")
-        for (i in 0 until dependencies.length()) require(
-            referenceKey(dependencies.getJSONObject(i)) in available
-        ) {
-            "Result claims undeclared input"
-        }
+            declaredInputs(request, result) { adapter, shas ->
+                Offload.holds(residentModelAssets()[adapter], shas)
+            }
         var count = 0
         fun visit(reference: JSONObject, depth: Int) {
             val key = referenceKey(reference)
@@ -942,6 +937,43 @@ class CompanionClient(context: Context) {
             canonical(reference)
         }
 
+        /** The model files of the request's profile that the server holds, so never capped. */
+        private fun residentShas(
+            request: JSONObject,
+            holds: (adapter: String, shas: List<String>) -> Boolean,
+        ): Set<String> {
+            val profile = request.getJSONObject("execution_profile")
+            val assets = profile.getJSONArray("model_assets")
+            return (0 until assets.length())
+                .map { assets.getJSONObject(it).getString("sha256") }
+                .filter { holds(profile.getString("adapter_id"), listOf(it)) }
+                .toSet()
+        }
+
+        /**
+         * The references a result may rest on: the request's inputs, checked with the same resident
+         * rule as the request; every dependency the result claims must be one of them.
+         */
+        internal fun declaredInputs(
+            request: JSONObject,
+            result: JSONObject,
+            holds: (adapter: String, shas: List<String>) -> Boolean,
+        ): MutableSet<String> {
+            val resident = residentShas(request, holds)
+            val inputs = request.getJSONArray("input_artifacts")
+            val available =
+                (0 until inputs.length())
+                    .map { referenceKey(inputs.getJSONObject(it), resident) }
+                    .toMutableSet()
+            val dependencies = result.getJSONArray("input_dependencies")
+            for (i in 0 until dependencies.length()) require(
+                referenceKey(dependencies.getJSONObject(i), resident) in available
+            ) {
+                "Result claims undeclared input"
+            }
+            return available
+        }
+
         private fun referenceKey(
             reference: JSONObject,
             residentShas: Set<String> = emptySet(),
@@ -993,11 +1025,7 @@ class CompanionClient(context: Context) {
                 holds,
             )
             // Model files the server holds are never uploaded, so the upload cap does not apply.
-            val resident =
-                (0 until profile.getJSONArray("model_assets").length())
-                    .map { profile.getJSONArray("model_assets").getJSONObject(it).getString("sha256") }
-                    .filter { holds(profile.getString("adapter_id"), listOf(it)) }
-                    .toSet()
+            val resident = residentShas(request, holds)
             val inputs = request.getJSONArray("input_artifacts")
             val grants =
                 (0 until inputs.length())
