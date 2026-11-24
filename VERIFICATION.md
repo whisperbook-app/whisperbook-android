@@ -1,5 +1,20 @@
 # Verification — 2026-11-23
 
+## 1.6.22 / code 89 — documentation only: 1.6.21 on the owner's phone, 2026-11-24
+
+Same code as 1.6.21 / 88 (every commit bumps the version). Only this entry changed. It records the phone check of F-P1's fix that 1.6.21's entry lists as not run.
+
+**Setup:** the owner's A024 on **1.6.21** (`.targets/app-1.6.21-apk/`, `app-debug.apk` `c844223b…`, signed `d296b24a`), installed with `adb install -r` over 1.6.20, data, pairing (`a024-owner`) and licence acceptance kept. Companion 0.2.5 on `127.0.0.1:9443` through `adb reverse` over wireless debugging. The owner turned on "Run character and voice models on 127.0.0.1"; `book_en_12.txt` was imported (Cast on the server) and "Prepare narration" tapped at 15:55:24. The phone was charging.
+
+**Measured (logcat, the server's ledger, the phone's take records):**
+- After 20 passages voiced on the server, the server was stopped (SIGINT, 15:56:15.789) while it ran `voice.synthesize` for a passage it had prepared at 15:56:15.26.
+- 15:56:15.596: "Preparing a passage again: it was prepared at REMOTE and is voiced at LOCAL". The phone prepared that passage itself (`voice.prepare` native 499 ms) and voiced it (`voice.synthesize` native 1,769 ms), then went on with the next passages here. No `invalid_render` anywhere in the run's log; the book page said "Preparing the next passage" with no error and no tap.
+- 29 passages were voiced here. After the restart (15:56:56) the first server synthesis came at 15:57:05.7 (10 s). The interrupted server execution ended `worker_lost` and was never adopted.
+- **No duplicates:** at 15:58, 74 takes, 74 adoptions for 74 distinct passages, none with more than one take, all in book `3616f236`.
+- The owner deleted the book on the phone at 16:06:14.9; the server's copy (book row and grants) was gone 2.6 s later.
+
+**Verdict:** F-P1 fixed on the phone: check 7's phone half passes on 1.6.21 (continues here with the same profile, resumes on the server, no duplicate takes). **Not run:** the held render request case (`voiceHeld`) with real Voice; it needs a seek or correction between a passage's registration and adoption at the moment of a switch.
+
 ## 1.6.21 / code 88 — a passage the server prepared is never voiced by this phone's Voice (F-P1), 2026-11-24
 
 **Branch:** `feature/remote-stages`, on 1.6.20 (dd60bd1). Android only.
