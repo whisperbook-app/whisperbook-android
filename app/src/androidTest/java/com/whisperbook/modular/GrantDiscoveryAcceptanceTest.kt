@@ -11,6 +11,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.*
+import org.junit.Assume.assumeFalse
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -259,6 +260,72 @@ class GrantDiscoveryAcceptanceTest {
         assertEquals(expected, discovery.discover(listOf(root)).map(::key))
         assertEquals(301, fixture.resolutions.size)
         assertTrue(fixture.resolutions.values.all { it == 1 })
+    }
+
+    private fun context() = ApplicationProvider.getApplicationContext<Context>()
+
+    /** A model file of a bundled catalog, which the emulator's store must not hold for these tests. */
+    private fun catalogModel(): JSONObject {
+        val ref = ModelPacks(context()).refs("voice").first()
+        val file = File(NativeComposition(context()).store, "objects/${ref.getString("sha256")}")
+        assumeFalse("the voice pack's file is installed here", file.exists())
+        return ref
+    }
+
+    @Test
+    fun unheld_catalog_model_is_granted_without_file() {
+        val ref = catalogModel()
+        val grants = NativeComposition(context()).operationGrants(JSONObject().put("model", ref))
+        assertEquals(listOf(key(ref)), grants.map(::key))
+    }
+
+    @Test
+    fun unheld_unknown_model_still_fails() {
+        val ref =
+            JSONObject(catalogModel().toString()).put("sha256", UUID.randomUUID().toString().let {
+                MessageDigest.getInstance("SHA-256").digest(it.toByteArray()).joinToString("") { b -> "%02x".format(b) }
+            })
+        val failure =
+            runCatching { NativeComposition(context()).operationGrants(JSONObject().put("model", ref)) }
+                .exceptionOrNull()
+        assertNotNull(failure)
+        assertTrue(failure!!.message!!.contains("Artifact integrity check failed"))
+    }
+
+    @Test
+    fun present_model_file_is_still_verified() {
+        val ref = catalogModel()
+        val composition = NativeComposition(context())
+        val file = File(composition.store, "objects/${ref.getString("sha256")}")
+        file.parentFile!!.mkdirs()
+        file.writeBytes(byteArrayOf(1, 2, 3))
+        try {
+            val failure =
+                runCatching { composition.operationGrants(JSONObject().put("model", ref)) }
+                    .exceptionOrNull()
+            assertNotNull(failure)
+            assertTrue(failure!!.message!!.contains("Artifact integrity check failed"))
+        } finally {
+            file.delete()
+        }
+    }
+
+    @Test
+    fun anUnheldPredicateSkipsResolutionOfThatReferenceOnly() {
+        val fixture = Fixture(directory)
+        val model =
+            JSONObject()
+                .put("sha256", "e".repeat(64))
+                .put("byte_length", 10)
+                .put("media_type", "application/octet-stream")
+                .put("schema_id", "whisperbook.model_asset")
+                .put("schema_version", 1)
+        val root = fixture.node("root", model)
+        val discovery = GrantDiscovery(fixture::resolve, unheld = { it.getString("sha256") == "e".repeat(64) })
+        assertEquals(listOf(root, model).map(::key), discovery.discover(listOf(root)).map(::key))
+        assertNull(fixture.resolutions[key(model)])
+        // Without the predicate the same absent file fails as before.
+        assertTrue(runCatching { GrantDiscovery(fixture::resolve).discover(listOf(root)) }.isFailure)
     }
 
     private fun legacyClosure(fixture: Fixture, roots: List<JSONObject>): List<JSONObject> {

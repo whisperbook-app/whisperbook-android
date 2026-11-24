@@ -33,6 +33,14 @@ class ModelPacks(private val context: Context) {
         return (0 until files.length()).map { files.getJSONObject(it).getJSONObject("artifact") }
     }
 
+    /** Whether the pair names a model file of any bundled catalog (see `assets/models/`). */
+    fun catalogAsset(sha256: String, byteLength: Long): Boolean =
+        MODULES.any { module ->
+            refs(module).any {
+                it.getString("sha256") == sha256 && it.getLong("byte_length") == byteLength
+            }
+        }
+
     fun total(module: String) = refs(module).sumOf { it.getLong("byte_length") }
 
     fun selected(module: String) =

@@ -224,4 +224,44 @@ class CastRoutingTest {
             ModelPacks.QAIRT_LIBRARIES["libQnnSystem.so"],
         )
     }
+
+    /**
+     * A remote book pins its profile from the catalog alone (ModelPacks.pinnedProfile), so every
+     * pack file must name a pinned digest and length, and be a model asset the Conductor can take
+     * unheld: that is all the phone knows of a pack it does not hold.
+     */
+    @Test
+    fun everyCatalogFileIsAModelAssetWithADigestAndLength() {
+        for (module in listOf("voice", "voice-fr") + CastRouting.MODULES) {
+            val text = catalog(module)
+            val shas = shas(module)
+            assertTrue(module, shas.isNotEmpty())
+            assertTrue(shas.all { Regex("[a-f0-9]{64}").matches(it) })
+            assertEquals(module, shas.size, field(module, "schema_id").count { it == "whisperbook.model_asset" })
+            assertEquals(module, shas.size, Regex("\"byte_length\"\\s*:\\s*\\d+").findAll(text).count())
+        }
+    }
+
+    @Test
+    fun aStageInTheRouteIsPinnedFromTheCatalogOnly() {
+        val route = StageRoute(setOf(Stage.CAST, Stage.VOICE), "pairing")
+        assertTrue(RemoteProfiles.catalogOnly(route, Stage.CAST))
+        assertTrue(RemoteProfiles.catalogOnly(route, Stage.VOICE))
+        assertFalse(RemoteProfiles.catalogOnly(route, Stage.DOCUMENT))
+        assertFalse(RemoteProfiles.catalogOnly(StageRoute.LOCAL, Stage.VOICE))
+        assertFalse(RemoteProfiles.catalogOnly(StageRoute(setOf(Stage.CAST), null), Stage.VOICE))
+    }
+
+    @Test
+    fun aRemoteVoiceNeedsAConductorThatTakesUnheldModels() {
+        assertEquals("conductor.unheld_model_assets.v1", RemoteProfiles.UNHELD_MODELS_FEATURE)
+        val voice = StageRoute(setOf(Stage.VOICE), "pairing")
+        RemoteProfiles.requireUnheldSupport(voice) { true }
+        assertThrows(UnheldModelsUnsupported::class.java) {
+            RemoteProfiles.requireUnheldSupport(voice) { false }
+        }
+        // No route, or Cast alone: no unheld model file is ever named, so nothing is required.
+        RemoteProfiles.requireUnheldSupport(StageRoute.LOCAL) { error("asked") }
+        RemoteProfiles.requireUnheldSupport(StageRoute(setOf(Stage.CAST), null)) { error("asked") }
+    }
 }

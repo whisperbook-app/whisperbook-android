@@ -488,7 +488,10 @@ class NativeComposition(val context: Context) {
      * phase 4, step 5). Returns Cast's answer, `ok` false where the library has no warm-up.
      */
     internal fun warmCastReconcile(bookId: String): JSONObject {
-        val candidates = savedBook(bookId).getJSONObject("candidates")
+        val saved = savedBook(bookId)
+        // A server runs this book's Cast: nothing to warm in this process.
+        if (Stage.CAST in StageRoute.parse(saved.optJSONObject("route")).remote) return JSONObject().put("ok", false)
+        val candidates = saved.getJSONObject("candidates")
         val head = windowHeadOrNull(bookId)
         val accepted = head?.takeIf { it.optLong("cast_revision") > 0 }?.optJSONObject("cast_snapshot_ref")
         val request = JSONObject().put("operation_id", "cast.reconcile").put("payload", reconcilePayload(candidates, accepted))
@@ -605,7 +608,18 @@ class NativeComposition(val context: Context) {
 
     fun artifact(ref: JSONObject): JSONObject = JSONObject(objectFile(ref).readText())
 
-    private val grantDiscovery by lazy { GrantDiscovery(::objectFile) }
+    private val catalogPacks by lazy { ModelPacks(context) }
+
+    /** A catalog model file this phone does not hold (a remote stage's pack); a present file is never one. */
+    private fun unheldModel(ref: JSONObject): Boolean {
+        val sha = ref.optString("sha256")
+        return ref.optString("schema_id") == "whisperbook.model_asset" &&
+            sha.matches(Regex("[a-f0-9]{64}")) &&
+            !File(store, "objects/$sha").exists() &&
+            catalogPacks.catalogAsset(sha, ref.getLong("byte_length"))
+    }
+
+    private val grantDiscovery by lazy { GrantDiscovery(::objectFile, unheld = ::unheldModel) }
 
     internal fun operationGrants(payload: JSONObject): List<JSONObject> =
         NativeTiming.measure(context, "grants") { grantDiscovery.discover(ArtifactReferences.scan(payload.toString().reader())) }
@@ -1029,7 +1043,7 @@ class NativeComposition(val context: Context) {
         else baselineProfile(module, settings)
 
     /** The Cast profile for a new book in [language]: see [CastRouting.module]. */
-    fun castProfile(language: String): JSONObject {
+    fun castProfile(language: String, remote: Boolean = false): JSONObject {
         val packs = ModelPacks(context)
         val module =
             CastRouting.module(
@@ -1040,6 +1054,7 @@ class NativeComposition(val context: Context) {
                 CastRouting.gpuDevice(CastRouting.deviceSocManufacturer()),
             )
         return if (module == null) baselineProfile("cast", JSONObject())
+        else if (remote) packs.pinnedProfile(module, JSONObject())
         else packs.profile(module, JSONObject())
     }
 
@@ -1072,6 +1087,7 @@ class NativeComposition(val context: Context) {
         importAttempt: String? = null,
         route: StageRoute = StageRoute.LOCAL,
     ): JSONObject {
+        RemoteProfiles.requireUnheldSupport(route) { supportsFeature(RemoteProfiles.UNHELD_MODELS_FEATURE) }
         requireStorage(bytes.size.toLong() * 2)
         val attemptFile = File(home, "pending-import.json")
         val fingerprint =
@@ -1098,7 +1114,7 @@ class NativeComposition(val context: Context) {
                 .toByteArray(),
         )
         val all = mutableListOf<JSONObject>()
-        val castProfile = castProfile(language)
+        val castProfile = castProfile(language, RemoteProfiles.catalogOnly(route, Stage.CAST))
         fun requireActiveImport() {
             if (importAttempt != null)
                 check(importAttemptActive(importAttempt)) { "This import request has ended." }
@@ -1255,7 +1271,7 @@ class NativeComposition(val context: Context) {
         requireActiveImport()
         val existing = runCatching { observeForUi(bookId) }.getOrNull()
         VoiceReadingPolicy.profileToOpen(existing) {
-                if (ModelPacks(context).selected(VoiceRouting.moduleForLanguage(language)))
+                if (RemoteProfiles.catalogOnly(route, Stage.VOICE) || ModelPacks(context).selected(VoiceRouting.moduleForLanguage(language)))
                     ModelPacks(context)
                         .pinnedProfile(VoiceRouting.moduleForLanguage(language), JSONObject())
                 else baselineProfile("voice", JSONObject())
@@ -1527,7 +1543,9 @@ class NativeComposition(val context: Context) {
             }
         val profile = book.getJSONObject("cast_profile")
         val pack = CastRouting.moduleForProfile(profile.getString("profile_id"))
-        check(pack == null || ModelPacks(context).installed(pack)) {
+        val route = StageRoute.parse(book.optJSONObject("route"))
+        // A remote-Cast book's pack is on the server; if the server cannot be reached, invoke waits.
+        check(pack == null || Stage.CAST in route.remote || ModelPacks(context).installed(pack)) {
             "Install this book’s pinned character-understanding pack in Models before continuing."
         }
         val grants = ReaderLibrary.objects(book.getJSONArray("grants")).toMutableList()
@@ -1541,7 +1559,7 @@ class NativeComposition(val context: Context) {
                     .put("cast_candidates", book.getJSONObject("candidates")),
                 grants,
                 pinnedProfile = profile,
-                route = StageRoute.parse(book.optJSONObject("route")),
+                route = route,
                 localScope = bookId,
             )
         grants.addAll(output)

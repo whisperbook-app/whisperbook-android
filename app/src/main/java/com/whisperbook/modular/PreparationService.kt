@@ -325,8 +325,10 @@ class PreparationService : Service() {
         )
         val voices: List<Choice>
         val settings: JSONObject
+        val remoteVoice = Stage.VOICE in StageRoute.parse(book.optJSONObject("route")).remote
         if (neural) {
-            check(packs.installed(voiceModule!!)) {
+            // A server renders this book's voice: its pack is not on the phone.
+            check(remoteVoice || packs.installed(voiceModule!!)) {
                 "This story needs ${voiceCatalog!!.getString("title")} before more of it can be read aloud. You will find it in Settings, under Offline models. Choosing other voices there changes only the stories you add later."
             }
             voices =
@@ -349,11 +351,13 @@ class PreparationService : Service() {
                             VoiceGenders.supertonic(it.toString()),
                         )
                     }
-            if (voiceModule == "voice-fr")
+            if (voiceModule == "voice-fr" && !remoteVoice)
                 composition.requireStorage(
                     voiceCatalog!!.getLong("expanded_bytes") + 8L * 1024 * 1024
                 )
-            val availableProfile = packs.profile(voiceModule, JSONObject())
+            val availableProfile =
+                if (remoteVoice) packs.pinnedProfile(voiceModule!!, JSONObject())
+                else packs.profile(voiceModule!!, JSONObject())
             check(
                 NativeComposition.canonical(availableProfile.getJSONArray("model_assets")) ==
                     NativeComposition.canonical(pinned.getJSONArray("model_assets"))

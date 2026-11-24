@@ -7,6 +7,12 @@ import org.json.JSONObject
 /** Union traversal of immutable artifact dependencies. No accepted authority state is cached. */
 internal class GrantDiscovery(
     private val resolve: (JSONObject) -> File,
+    /**
+     * Whether the phone does not hold this reference's file and is not meant to: a model file of
+     * a bundled catalog, absent from the store. Only asked of non-JSON references; one for which it
+     * is true is granted on its pin without resolving. A file that is present is never unheld.
+     */
+    private val unheld: (JSONObject) -> Boolean = { false },
     private val maxEntries: Int = MAX_CACHED_ENTRIES,
     private val maxChildren: Int = MAX_CACHED_CHILDREN,
 ) {
@@ -70,6 +76,7 @@ internal class GrantDiscovery(
         val visited = linkedSetOf<Reference>()
         fun visit(reference: Reference) {
             if (!visited.add(reference)) return
+            if (reference.mediaType != "application/json" && unheld(reference.json())) return
             val file = resolve(reference.json())
             if (reference.mediaType != "application/json") return
             val cached = adjacency[reference]
