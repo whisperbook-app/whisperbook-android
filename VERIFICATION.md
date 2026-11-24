@@ -1,5 +1,9 @@
 # Verification — 2026-11-23
 
+## 1.6.20 / code 87 — documentation only, 2026-11-24
+
+Same code as 1.6.19 / 86 (the owner's rule is that every commit bumps the version). No code changed and nothing was re-run for it; the 1.6.19 test results below stand for this code. Only VERIFICATION.md changed: the waiting-note timing, the qualification of the full device suite's failures, what was seen on a screen, and the known open items, all in the 1.6.19 entry.
+
 ## 1.6.19 / code 86 — the final fix wave: the server offered on any phone, no orphaned server copies, re-pair errors stop, 2026-11-24
 
 **Branch:** `feature/remote-stages`, on 1.6.18 (23f68fe). Android only: the final fix wave after the whole-branch review of the remote-engine work.
@@ -20,6 +24,12 @@
 - The emulator's own state: during the runs its real pairing (`emulator-remote-4`) was moved aside, so no test could reach the real server; afterwards the pairing record (SHA-256 prefix `c96a7484a523`), the licence acceptance and the open book's files (`current-book.json`, `playlist.json`, `preparation.json` of book `7434f224…`) were put back byte for byte. `RemoteImportTest` now deletes the books it makes (by the names it gives them); the library again holds only `book_en_12` and `harness_copy`.
 
 **Not run on 1.6.19:** the live opt-in tests and any run against the real server; Companion 0.2.5's rotation and `revoke` were not met by the app (the pairing-id rule is JVM-tested and tested on the device's encrypted record, without a server). The panel's confirmation, its "pair again" line and the book page's new lines were not looked at on a screen (the project has no Compose UI tests; their decisions and the confirmation's wording are JVM-tested). Nor the full device suite (last run on 1.6.10, below).
+
+**Seen on a screen, after the 1.6.19 commit:** the controller looked at the companion panel (the server line, the "Run character and voice models on 10.0.2.2" switch, the "Supertonic 3 licence" entry, the copy-deletion note) and a routed book's page ("English · Voices on 10.0.2.2" and the copy line) on `emulator-5580`, against the real Companion 0.2.5 server. The disconnect confirmation and the "Pair SERVER again" line were not seen.
+
+**Known open** (found by the final review; not fixed in this branch):
+- Re-pairing keeps the pairing id when only the client name matches, so a different server paired under the same name inherits the previous server's routed books and owed deletions.
+- After a re-pair that keeps the pairing id, the companion panel keeps showing "Pair SERVER again" until it is closed and reopened.
 
 **What ran across this branch** (from the entries below and the controller's progress log; "not recorded" where neither says):
 
@@ -47,13 +57,13 @@
 | 1.6.19 / 86 | 354 | 58 tests, 53 passed, 5 skipped |
 
 - Lint: 0 errors wherever recorded; 15 warnings wherever a count is recorded (from 1.6.9 on).
-- **The full device suite last ran on 1.6.10:** 194 tests, 28 failures, all of the environment: `ReleaseFlowTest` 8 (asserts the emulator is offline; it was not), `NeuralIntegrationTest` 9 and `PlaybackAcceptanceTest` 4 (the neural English packs are not installed), `ProgressiveAcceptanceTest` 3 (the English Supertonic pack is not installed), `LazyPlanningAcceptanceTest` 1 (English neural voice pack), `NativeIntegrationTest` 3 (system voice engine; the same 3 fail at the base commit 36c44c1). Not run since.
+- **The full device suite last ran on 1.6.10:** 194 tests, 28 failures, attributed to the environment: `ReleaseFlowTest` 8 (asserts the emulator is offline; it was not), `NeuralIntegrationTest` 9 and `PlaybackAcceptanceTest` 4 (the neural English packs are not installed), `ProgressiveAcceptanceTest` 3 (the English Supertonic pack is not installed), `LazyPlanningAcceptanceTest` 1 (English neural voice pack), `NativeIntegrationTest` 3 (system voice engine). Only these 3 were re-run at the base commit 36c44c1 (the same failures); the other 25 were attributed to the environment from their assertion messages. Not run since.
 
 **End to end against the real server** (task D2: the debug app on `emulator-5580`, AVD `wb-remote-engine-36`, no model packs, the Mac's Companion at `https://10.0.2.2:9443`; none of these runs used 1.6.19):
 - **Run 1, 1.6.13 / 80 (`e0211c8`), Companion 0.2.3:** pairing through the panel, the offer and Supertonic's licence gate worked; the app refused every remote Cast and Voice request before sending it (F1, the 64 MiB cap on server-held model files); both live tests failed (they were Document tests, and the pinned one stale for own books).
 - **Run 2, 1.6.15 / 82 (`51e4959`), Companion 0.2.3:** 12 `cast.segment` and 12 `cast.mentions` ran on the server, byte-identical to the phone replay; Companion refused `cast.reconcile`'s version-2 candidates (F4). With the server stopped, the import said "Waiting for 10.0.2.2" and resumed 34–38 s after the restart, 25 jobs each once. A stop mid-request failed the import (F5). Both live tests failed (adapter version 0.1.0, F2b).
 - **Run 3, 1.6.17 / 84 (`b1d93a0`), Companion 0.2.4:** **check 2 at app level: 1,206 of 1,206 Cast decisions equal to Cast's `en-speaker-ranker-v1` phone replay** (489 unknown, 473 narrator, 244 candidate; 0 different, none missing). **"Delete for good" removed the server's copy in under 0.35 s** (its book row, 58 executions, 93 grants, 183 events). Voice was refused on the phone (F6), the chapter step's wait was not shown (F7), a `worker_lost` job was never retried (F8). The own-book live test passed; the pinned one failed (F2c, test-only).
-- **Run 4, 1.6.18 / 85 (`23f68fe`), Companion 0.2.4, installed over run 3's data:** Voice end to end: takes from the server, played in the reader. Check 7 passed during Voice preparation and during the chapter step: the screens said "Waiting for 10.0.2.2" (within 1.6–2 s where timed), ready audio kept playing through the Voice-phase stops, and a job cut off mid-run (`voice.synthesize`, and a chapter's `cast.attribute`) was retried as **attempt 2 of the same execution**. **Exactly one take per passage: 202 passages with a take, 0 with more than one** (203 `voice.synthesize`, one of them an attempt 2; no `render_request` sent twice). **Both live tests passed.** Run 4 did not repeat the 1,206 comparison or the deletion timing (both are run 3's).
+- **Run 4, 1.6.18 / 85 (`23f68fe`), Companion 0.2.4, installed over run 3's data:** Voice end to end: takes from the server, played in the reader. Check 7 passed during Voice preparation and during the chapter step: the screens said "Waiting for 10.0.2.2" (within 2 s (≤ 1.6 s with a job in flight)), ready audio kept playing through the Voice-phase stops, and a job cut off mid-run (`voice.synthesize`, and a chapter's `cast.attribute`) was retried as **attempt 2 of the same execution**. **Exactly one take per passage: 202 passages with a take, 0 with more than one** (203 `voice.synthesize`, one of them an attempt 2; no `render_request` sent twice). **Both live tests passed.** Run 4 did not repeat the 1,206 comparison or the deletion timing (both are run 3's).
 
 **Not run on this branch:** anything on the owner's phone, so checks 1 (unchanged when local), 3 (same voice) and 4 (speed), and the phone half of check 7.
 
