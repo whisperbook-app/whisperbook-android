@@ -392,13 +392,23 @@ class NativeComposition(val context: Context) {
                 return (0 until list.length()).map { list.getString(it) }.toSet()
             }
 
-            override fun forgetRemote(bookId: String) {
-                // A book that went nowhere is left alone; one already gone from the phone is asked
-                // again only because an earlier ask failed.
-                val client = pairedClientOrNull() ?: return
+            override fun remoteRoute(bookId: String): String? {
+                // Nothing is read, and no client built, on a phone that never paired a server.
+                if (!pairingExists()) return null
                 val record = File(booksHome, "$bookId.json")
-                if (record.exists() && !wentToServer(record)) return
-                client.deleteBook(bookId)
+                if (!record.exists()) return null
+                val route =
+                    runCatching { StageRoute.parse(readBook(record).optJSONObject("route")) }.getOrNull()
+                if (route == null || route.remote.isEmpty()) return null
+                return route.pairingId.orEmpty()
+            }
+
+            override fun forgetRemote(bookId: String, pairingId: String) {
+                if (!pairingExists()) return
+                val facts = serverFacts
+                // A server this book was not sent to is not told anything.
+                if (facts.paired()?.second != pairingId) return
+                facts.deleteBook(bookId)
             }
 
             override fun outsideFiles(): List<File> =
@@ -754,7 +764,7 @@ class NativeComposition(val context: Context) {
      * server holds them. Asks the server (blocking); null when there is no offer. Sends no book.
      */
     internal fun remoteOffer(language: String): RemoteImport.Offer? {
-        if (serverFactsOverride == null && pairedClientOrNull() == null) return null
+        if (!pairingExists()) return null
         val facts = serverFacts
         val paired = facts.paired() ?: return null
         try {
@@ -815,6 +825,15 @@ class NativeComposition(val context: Context) {
             val voice =
                 Stage.VOICE in chosen.remote && language == "en" &&
                     facts.holds(packs.pinnedProfile("voice", JSONObject()))
+            // A stage the listener chose that the server cannot run now is not quietly moved here.
+            val lacking =
+                listOfNotNull(
+                    "character".takeIf { Stage.CAST in chosen.remote && castModule == null },
+                    "voice".takeIf { Stage.VOICE in chosen.remote && language == "en" && !voice },
+                )
+            check(lacking.isEmpty()) {
+                "$name no longer holds the ${lacking.joinToString(" and ")} models for this import. Choose again, or keep it on the phone."
+            }
             val stages = setOfNotNull(Stage.CAST.takeIf { castModule != null }, Stage.VOICE.takeIf { voice })
             return (RemoteImport.route(language, stages, paired.second) ?: StageRoute.LOCAL) to castModule
         } catch (e: java.util.concurrent.CancellationException) {
@@ -828,16 +847,9 @@ class NativeComposition(val context: Context) {
         }
     }
 
-    /** Whether the book record [record] names a server for any stage; true when it cannot be read. */
-    private fun wentToServer(record: File): Boolean =
-        runCatching { StageRoute.parse(readBook(record).optJSONObject("route")).remote.isNotEmpty() }
-            .getOrDefault(true)
-
-    /** The client of the paired server, or null when none is paired (nothing is built then). */
-    private fun pairedClientOrNull(): CompanionClient? {
-        if (!File(context.noBackupFilesDir, "companion/connection.enc").exists()) return null
-        return realRemoteClient.takeIf { it.connectionSummary() != null }
-    }
+    /** Whether a server was ever paired here (a file check; builds nothing). */
+    private fun pairingExists(): Boolean =
+        serverFactsOverride != null || File(context.noBackupFilesDir, "companion/connection.enc").exists()
 
     /** The paired server's host, for what the listener is told, or "the server" when none is paired. */
     internal fun serverNameForRoute(): String = pairedServerName()

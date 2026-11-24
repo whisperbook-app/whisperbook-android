@@ -67,8 +67,16 @@ class LibraryDeletionTest {
         val remoteCalls = mutableListOf<String>()
         var serverDown = false
 
-        override fun forgetRemote(bookId: String) {
+        /** The pairing id each book's route names; a book not in it never went to a server. */
+        val routes = mutableMapOf<String, String>()
+        /** The pairing id each ask carried. */
+        val pairings = mutableListOf<String>()
+
+        override fun remoteRoute(bookId: String) = routes[bookId]
+
+        override fun forgetRemote(bookId: String, pairingId: String) {
             remoteCalls += bookId
+            pairings += pairingId
             if (serverDown) throw java.io.IOException("The server did not answer")
         }
     }
@@ -265,17 +273,34 @@ class LibraryDeletionTest {
         library.closure("copy-2", host).forEach { assertTrue(it, library.exists(it)) }
     }
 
+    private fun deletion(library: Library, host: FakeHost, background: (() -> Unit) -> Unit = { it() }) =
+        LibraryDeletion(library.home, host, background) { now }
+
     @Test
     fun delete_calls_forget_remote_once() {
         val library = Library()
         val host = FakeHost(library)
         twoCopies(library, host)
+        host.routes["copy-1"] = "pairing-1"
 
-        LibraryDeletion(library.home, host) { now }.delete("copy-1")
-        LibraryDeletion(library.home, host) { now }.resume()
+        deletion(library, host).delete("copy-1")
+        deletion(library, host).resume()
 
         assertEquals(listOf("copy-1"), host.remoteCalls)
+        assertEquals(listOf("pairing-1"), host.pairings)
         assertFalse(library.record("copy-1").exists())
+    }
+
+    @Test
+    fun a_book_that_never_went_to_a_server_is_never_sent() {
+        val library = Library()
+        val host = FakeHost(library)
+        twoCopies(library, host)
+
+        deletion(library, host).delete("copy-1")
+        deletion(library, host).resume()
+
+        assertEquals(emptyList<String>(), host.remoteCalls)
     }
 
     @Test
@@ -283,24 +308,50 @@ class LibraryDeletionTest {
         val library = Library()
         val host = FakeHost(library)
         twoCopies(library, host)
+        host.routes["copy-1"] = "pairing-1"
         host.serverDown = true
 
         // The book is gone from the phone even though the server could not be told.
-        LibraryDeletion(library.home, host) { now }.delete("copy-1")
+        deletion(library, host).delete("copy-1")
         assertFalse(library.record("copy-1").exists())
         assertEquals(listOf("copy-1"), host.remoteCalls)
 
-        // Still down at the next resume: kept for the one after.
-        LibraryDeletion(library.home, host) { now }.resume()
+        // Still down at the next resume: kept for the one after, with its pairing.
+        deletion(library, host).resume()
         assertEquals(listOf("copy-1", "copy-1"), host.remoteCalls)
 
         host.serverDown = false
-        LibraryDeletion(library.home, host) { now }.resume()
+        deletion(library, host).resume()
         assertEquals(listOf("copy-1", "copy-1", "copy-1"), host.remoteCalls)
+        assertEquals(setOf("pairing-1"), host.pairings.toSet())
 
         // Told once: not asked again.
-        LibraryDeletion(library.home, host) { now }.resume()
+        deletion(library, host).resume()
         assertEquals(3, host.remoteCalls.size)
+    }
+
+    @Test
+    fun local_deletion_never_waits_on_the_server() {
+        val library = Library()
+        val host = FakeHost(library)
+        twoCopies(library, host)
+        host.routes["copy-1"] = "pairing-1"
+        val queued = mutableListOf<() -> Unit>()
+
+        val sweep = deletion(library, host) { queued += it }.delete("copy-1")
+
+        // Deleted and swept with the server not yet asked; the entry waits in the pending list.
+        assertFalse(sweep.deferred)
+        assertFalse(library.record("copy-1").exists())
+        assertEquals(emptyList<String>(), host.remoteCalls)
+        assertEquals("copy-1\tpairing-1", File(library.home, "pending-remote-deletions").readText())
+        assertEquals(1, queued.size)
+
+        // A server that does not answer leaves the entry; the same task later sends it.
+        host.serverDown = true
+        queued.single()()
+        assertEquals(listOf("copy-1"), host.remoteCalls)
+        assertTrue(File(library.home, "pending-remote-deletions").exists())
     }
 
     /**

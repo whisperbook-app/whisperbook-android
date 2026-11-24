@@ -71,6 +71,9 @@
     <string name="add_sample">Open a short sample</string>
     <string name="add_formats">Text, EPUB &amp; text-based PDF · English &amp; French\nYour books stay on this device.</string>
     <string name="link_title">Import from a link</string>
+    <string name="add_formats_server">Text, EPUB &amp; text-based PDF · English &amp; French</string>
+    <string name="link_note_server">The page is downloaded once. Then this story\'s text goes to %1$s, as you chose.</string>
+    <string name="the_server">the server</string>
     <string name="link_note">The page is downloaded once. Reading and narration stay on this device.</string>
     <string name="link_field">HTTPS link</string>
     <string name="link_import">Import page</string>

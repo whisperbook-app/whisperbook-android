@@ -1,6 +1,6 @@
 # Verification — 2026-11-23
 
-## 1.6.9 / code 76 — choosing the server at import, the book page, deleting the server's copy, 2026-11-24
+## 1.6.10 / code 77 — choosing the server at import, the book page, deleting the server's copy, 2026-11-24
 
 **Branch:** `feature/remote-stages`, on 1.6.8 (36c44c1). Android only; the last Android task of the remote-engine work (C6).
 
@@ -13,12 +13,16 @@
 - `CompanionClient`: a failed capabilities ask is kept for 60 s (then asked again); each import with a route also asks again.
 
 **Checked here:**
-- New JVM tests `LibraryDeletionTest.delete_calls_forget_remote_once` and `forget_remote_failure_is_retried_on_resume` did not compile before the change and pass after; `RemoteImportRulesTest` (5 tests) covers the Cast choice and `french_route_never_contains_voice`.
+- New JVM tests `LibraryDeletionTest.delete_calls_forget_remote_once` and `forget_remote_failure_is_retried_on_resume` did not compile before the change and pass after; `RemoteImportRulesTest` (6 tests) covers the Cast choice and `french_route_never_contains_voice`.
 - `testDebugUnitTest`: **310 tests, 0 failures**. `lintDebug`: 0 errors, 15 warnings. `assembleDebug assembleDebugAndroidTest`: built.
 - **Emulator** (`emulator-5580`, `ANDROID_SERIAL` pinned), classes `RemoteImportTest` (5 tests: `server_offer_only_after_tap_writes_route`, `french_route_never_contains_voice`, a server that cannot own books, a server that holds nothing, the 60 s failure time-to-live), `RemotePreparationTest`, `StagesRoutingTest`, `StageRouteJsonTest`, `CompanionClientTest`: 31 tests, 0 failures. The server there is a fake (`ServerFacts` and a stand-in `Stages`).
 - Not a regression: `BookTitleAcceptanceTest` fails on that emulator with `cast.candidate_gender.v1 is not honoured` at the base commit too (its native library predates the feature); `RemoteImportTest` clears that required feature for its local rules.
 
-**Not run:** the rest of the emulator suite; anything on a phone; anything against a real Companion server. No UI screenshot was taken of the new switch or the book-page line.
+**Fix round 1 (same version):** local deletion never waits on the server (the book's route and pairing id are noted in `pending-remote-deletions`, the local delete and sweep finish, then the server is told on a background thread outside the deletion lock; a retry sends only to the pairing the book went to and drops the entry otherwise); the add-story sheet shows a chosen route (with the server's name, and without "stay on this device" lines) and drops one the server no longer offers; an import whose chosen stages the server no longer holds stops with a message naming it; the chosen server's name is read once per choice off the main thread. Checked: JVM 315 tests, 0 failures (new `LibraryDeletionTest` cases incl. `local_deletion_never_waits_on_the_server`, `ServerChoicesTest`); lint 0 errors / 15 warnings; emulator `RemoteImportTest` 9 tests, 0 failures (host `forgetRemote`: unrouted never sent, unpaired no call, failed send retried, changed pairing dropped; unheld chosen stage stops the import).
+
+**Wider emulator suite** (`emulator-5580`, full `connectedDebugAndroidTest`, 194 tests): 29 failures, none in code this version touches. 25 need what the emulator lacks (neural English Cast/Voice packs not installed, Wi-Fi/mobile data on for the offline release proofs: `NeuralIntegrationTest`, `PlaybackAcceptanceTest`, `ProgressiveAcceptanceTest`, `ReleaseFlowTest`, `LazyPlanningAcceptanceTest`); the 3 `NativeIntegrationTest` failures (system voice engine) fail identically at the base commit; `BookDeletionAcceptanceTest`, `ImportAcceptanceTest` and the remote classes pass. The add-story sheet change is covered by JVM tests of its decision function only (the project has no Compose UI tests); not looked at on a screen.
+
+**Not run:** anything on a phone; anything against a real Companion server. No UI screenshot was taken of the new switch or the book-page line.
 
 ## 1.5.41 / code 65 — a book being deleted is never the open one, 2026-11-23
 

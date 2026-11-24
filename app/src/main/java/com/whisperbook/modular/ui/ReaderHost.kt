@@ -46,10 +46,6 @@ import org.json.JSONObject
 /** Where the listener was, so that "Undo" can take them back. */
 private class Place(val lineId: String, val positionMs: Long, val playing: Boolean)
 
-/** The settings line for the server chosen for the next import. */
-private fun MainActivity.offloadNote(route: StageRoute) =
-    OffloadNote(composition.serverNameForRoute(), Stage.CAST in route.remote, Stage.VOICE in route.remote)
-
 /** What the plumbing says about a book on the shelf that is not the open one. */
 private fun MainActivity.shelfFact(summary: JSONObject): ShelfFact {
     val id = summary.getString("id")
@@ -125,6 +121,11 @@ internal fun MainActivity.ReaderHost() {
     var address by remember { mutableStateOf("") }
     var modelsPanel by remember { mutableStateOf(false) }
     var companionPanel by remember { mutableStateOf(false) }
+    // The chosen server's name, read once per choice and off the main thread (it opens the pairing).
+    val chosenServer by
+        produceState<String?>(null, nextImportRoute) {
+            value = nextImportRoute?.let { withContext(Dispatchers.IO) { composition.serverNameForRoute() } }
+        }
     var deleteCandidate by remember { mutableStateOf<LibraryBook?>(null) }
     var deletingId by remember { mutableStateOf<String?>(null) }
     var revealCharacters by remember { mutableStateOf(false) }
@@ -758,7 +759,14 @@ internal fun MainActivity.ReaderHost() {
                                 deleting = it.optString("id") == deletingId,
                             )
                         },
-                    offload = nextImportRoute?.let { offloadNote(it) },
+                    offload =
+                        nextImportRoute?.let {
+                            OffloadNote(
+                                chosenServer ?: stringResource(R.string.the_server),
+                                Stage.CAST in it.remote,
+                                Stage.VOICE in it.remote,
+                            )
+                        },
                 ),
                 SettingsActions(
                     onBack = { nav.back() },
@@ -1087,28 +1095,28 @@ internal fun MainActivity.ReaderHost() {
         )
 
     // Asked when the sheet opens or the language changes; the server is told no book.
-    val serverOffer by
-        produceState<RemoteImport.Offer?>(null, addStory, language) {
-            value = null
+    val offerState by
+        produceState(ServerChoices.Asked(false, null), addStory, language) {
+            value = ServerChoices.Asked(false, null)
             if (addStory)
                 value =
-                    withContext(Dispatchers.IO) {
-                        runCatching { composition.remoteOffer(language) }.getOrNull()
-                    }
+                    ServerChoices.Asked(
+                        true,
+                        withContext(Dispatchers.IO) {
+                            runCatching { composition.remoteOffer(language) }.getOrNull()
+                        },
+                    )
         }
+    val serverOffer = offerState.offer
+    // A route chosen earlier that the server no longer offers is dropped, not kept out of sight.
+    LaunchedEffect(addStory, offerState, nextImportRoute) {
+        if (addStory && ServerChoices.stale(nextImportRoute, offerState)) nextImportRoute = null
+    }
     if (addStory)
         AddStorySheet(
             language = language,
             busy = importing,
-            server =
-                serverOffer?.let {
-                    ServerChoice(
-                        it.server,
-                        cast = Stage.CAST in it.route.remote,
-                        voice = Stage.VOICE in it.route.remote,
-                        chosen = nextImportRoute == it.route,
-                    )
-                },
+            server = ServerChoices.choice(nextImportRoute, serverOffer, chosenServer),
             actions =
                 AddStoryActions(
                     // The offer depends on the language: choose the server again after changing it.
@@ -1139,7 +1147,9 @@ internal fun MainActivity.ReaderHost() {
     if (linkDialog)
         FieldDialog(
             title = stringResource(R.string.link_title),
-            note = stringResource(R.string.link_note),
+            note =
+                if (nextImportRoute == null) stringResource(R.string.link_note)
+                else stringResource(R.string.link_note_server, chosenServer ?: stringResource(R.string.the_server)),
             label = stringResource(R.string.link_field),
             value = address,
             onValue = { address = it },

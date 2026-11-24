@@ -22,8 +22,16 @@ class RemoteImportTest {
     private class Facts(val owns: Boolean = true, val held: Boolean = true) : ServerFacts {
         var refreshes = 0
         val asked = mutableListOf<String>()
+        @Volatile var pairing: String? = "pairing-1"
+        val deleted = java.util.Collections.synchronizedList(mutableListOf<String>())
+        @Volatile var serverDown = false
 
-        override fun paired() = "https://nas.local:8443" to "pairing-1"
+        override fun paired() = pairing?.let { "https://nas.local:8443" to it }
+
+        override fun deleteBook(bookId: String) {
+            deleted += bookId
+            if (serverDown) throw java.io.IOException("down")
+        }
 
         override fun ownBooks() = owns
 
@@ -195,19 +203,99 @@ class RemoteImportTest {
     }
 
     @Test
-    fun a_server_that_holds_nothing_is_not_offered_and_its_stages_are_dropped() {
+    fun a_server_that_holds_nothing_is_not_offered_and_a_chosen_import_stops() {
         composition.serverFactsOverride = Facts(held = false)
         assertNull(composition.remoteOffer("en"))
-        val book =
-            composition.importDocument(
-                "Empty ${UUID.randomUUID()}.txt",
+        val failure =
+            runCatching {
+                    composition.importDocument(
+                        "Empty ${UUID.randomUUID()}.txt",
+                        MainActivity.SAMPLE_EN.toByteArray(),
+                        "text/plain",
+                        "en",
+                        chosenRoute = StageRoute(setOf(Stage.CAST, Stage.VOICE), "pairing-1"),
+                    )
+                }
+                .exceptionOrNull()
+        assertTrue(failure?.message.orEmpty(), failure?.message?.contains("nas.local no longer holds") == true)
+    }
+
+    private fun waitFor(what: String, condition: () -> Boolean) {
+        val end = System.currentTimeMillis() + 10_000
+        while (!condition() && System.currentTimeMillis() < end) Thread.sleep(50)
+        assertTrue(what, condition())
+    }
+
+    private fun routedBook(): String {
+        val route = StageRoute(setOf(Stage.CAST, Stage.VOICE), "pairing-1")
+        return composition
+            .importDocument(
+                "Routed ${UUID.randomUUID()}.txt",
                 MainActivity.SAMPLE_EN.toByteArray(),
                 "text/plain",
                 "en",
-                chosenRoute = StageRoute(setOf(Stage.CAST, Stage.VOICE), "pairing-1"),
+                chosenRoute = route,
             )
-        assertNull("no route when nothing can run there", book.optJSONObject("route"))
-        assertEquals("default", book.getJSONObject("cast_profile").getString("profile_id"))
+            .getString("id")
+    }
+
+    private val pending
+        get() = File(composition.home, "pending-remote-deletions")
+
+    @Test
+    fun an_unrouted_book_is_never_sent_to_the_server() {
+        val facts = Facts()
+        composition.serverFactsOverride = facts
+        composition.remoteStages = StandIn(composition)
+        val id = composition.importText("Local ${UUID.randomUUID()}.txt", MainActivity.SAMPLE_EN, "en").getString("id")
+        composition.deleteBook(id)
+        Thread.sleep(500)
+        assertEquals(emptyList<String>(), facts.deleted.toList())
+        assertFalse(pending.exists())
+    }
+
+    @Test
+    fun an_unpaired_phone_makes_no_call_and_queues_nothing() {
+        val facts = Facts()
+        composition.serverFactsOverride = facts
+        composition.remoteStages = StandIn(composition)
+        val id = routedBook()
+        facts.pairing = null
+        composition.deleteBook(id)
+        Thread.sleep(500)
+        assertEquals(emptyList<String>(), facts.deleted.toList())
+        // Unpaired now, the entry (if any) is dropped by the retry without a call.
+        composition.sweepIfPending()
+        waitFor("nothing pending") { !pending.exists() }
+        assertEquals(emptyList<String>(), facts.deleted.toList())
+    }
+
+    @Test
+    fun a_failed_send_stays_pending_and_is_retried() {
+        val facts = Facts()
+        composition.serverFactsOverride = facts
+        composition.remoteStages = StandIn(composition)
+        val id = routedBook()
+        facts.serverDown = true
+        composition.deleteBook(id)
+        waitFor("first send") { facts.deleted.size == 1 }
+        assertTrue(pending.readText().startsWith("$id\tpairing-1"))
+        facts.serverDown = false
+        composition.sweepIfPending()
+        waitFor("retry sent") { facts.deleted.size == 2 && !pending.exists() }
+        assertEquals(listOf(id, id), facts.deleted.toList())
+    }
+
+    @Test
+    fun a_changed_pairing_drops_the_entry_and_sends_nothing() {
+        val facts = Facts()
+        composition.serverFactsOverride = facts
+        composition.remoteStages = StandIn(composition)
+        val id = routedBook()
+        facts.pairing = "pairing-2"
+        composition.deleteBook(id)
+        waitFor("entry dropped") { !pending.exists() }
+        assertEquals(emptyList<String>(), facts.deleted.toList())
     }
 
     @Test

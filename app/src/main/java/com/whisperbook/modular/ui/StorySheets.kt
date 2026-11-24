@@ -83,7 +83,13 @@ internal fun AddStorySheet(
             }
         }
         server?.let { ServerSwitch(it, actions.onServer) }
-        Text(stringResource(R.string.add_formats), style = Type.Secondary, color = wb.soft)
+        Text(
+            stringResource(
+                if (server?.chosen == true) R.string.add_formats_server else R.string.add_formats
+            ),
+            style = Type.Secondary,
+            color = wb.soft,
+        )
     }
 }
 

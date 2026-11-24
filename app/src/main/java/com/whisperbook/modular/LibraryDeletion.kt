@@ -30,6 +30,10 @@ import java.io.File
 internal class LibraryDeletion(
     private val home: File,
     private val host: Host,
+    /** Runs the telling of servers off the caller's thread: a local deletion never waits on one. */
+    private val background: (() -> Unit) -> Unit = { task ->
+        Thread(task, "forget-remote").apply { isDaemon = true }.start()
+    },
     private val now: () -> Long = System::currentTimeMillis,
 ) {
     interface Host {
@@ -69,11 +73,18 @@ internal class LibraryDeletion(
         fun outsideFiles(): List<File> = emptyList()
 
         /**
-         * Removes the paired server's copy of [bookId], if it has one; throws when the server cannot
-         * be told, and the deletion is asked again at the next [resume]. A book that never went to a
-         * server is left alone.
+         * The pairing id of the route that sent [bookId] to a server, or null when the book never
+         * went to one. Reads local files only; called before the book's record goes.
          */
-        fun forgetRemote(bookId: String) {}
+        fun remoteRoute(bookId: String): String? = null
+
+        /**
+         * Removes the server's copy of [bookId] when the current pairing is [pairingId]; returns
+         * without sending when the phone is unpaired or paired otherwise (nothing to tell). Throws
+         * when the server cannot be told; it is asked again later. May block: never called under
+         * the library lock or while a deletion runs.
+         */
+        fun forgetRemote(bookId: String, pairingId: String) {}
     }
 
     /**
@@ -107,7 +118,13 @@ internal class LibraryDeletion(
      * tombstone is written first, so a deletion cut short is finished by [resume], and a late write
      * of the book's record is refused ([NativeComposition.persist]).
      */
-    fun delete(bookId: String): Sweep =
+    fun delete(bookId: String): Sweep {
+        val sweep = deleteLocally(bookId)
+        tellServers()
+        return sweep
+    }
+
+    private fun deleteLocally(bookId: String): Sweep =
         synchronized(ONE_AT_A_TIME) {
             require(bookId.matches(ID)) { "Not a book id" }
             if (host.currentBookId() == bookId) host.stopPreparation()
@@ -116,39 +133,61 @@ internal class LibraryDeletion(
                 atomicWrite(File(books, "$bookId$TOMBSTONE"), ByteArray(0))
                 atomicWrite(pendingSweep, ByteArray(0))
             }
-            // Before the record goes: the host reads from it whether the book went to a server.
-            forgetRemote(bookId)
+            // Before the record goes: the route says whether the book went to a server. Only noted
+            // here; the server is told after the local deletion, never inside it.
+            queueRemote(bookId)
             finish(bookId)
             sweepNow(dryRun = false)
         }
 
-    /** Tells the server to forget [bookId]; a server that cannot be reached is asked again later. */
-    private fun forgetRemote(bookId: String) {
-        try {
-            host.forgetRemote(bookId)
-        } catch (e: Exception) {
-            host.locked { writePendingRemote(pendingRemote().plus(bookId)) }
+    /** Notes that [bookId]'s server copy is still to be removed, with the pairing it was sent to. */
+    private fun queueRemote(bookId: String) {
+        val pairing = host.remoteRoute(bookId) ?: return
+        host.locked { writePendingRemote(pendingRemote() + (bookId to pairing)) }
+    }
+
+    /** One `book id, tab, pairing id` per line. */
+    private fun pendingRemote(): Map<String, String> =
+        runCatching {
+                pendingRemote
+                    .readLines()
+                    .mapNotNull { line ->
+                        val parts = line.split('\t')
+                        if (parts.size == 2 && parts[0].matches(ID) && parts[1].matches(PAIRING))
+                            parts[0] to parts[1]
+                        else null
+                    }
+                    .toMap()
+            }
+            .getOrDefault(emptyMap())
+
+    private fun writePendingRemote(entries: Map<String, String>) {
+        if (entries.isEmpty()) pendingRemote.delete()
+        else
+            atomicWrite(
+                pendingRemote,
+                entries.toSortedMap().entries.joinToString("\n") { "${it.key}\t${it.value}" }.toByteArray(),
+            )
+    }
+
+    /** Starts telling the servers of every deletion still owed, off this thread. */
+    private fun tellServers() {
+        if (pendingRemote().isEmpty()) return
+        background { sendPending() }
+    }
+
+    /**
+     * Asks each owed server to forget its copy. An entry goes when the host sent it, or found
+     * nothing to send (another pairing, no pairing); it stays when the server could not be told.
+     * Outside the deletion lock: a server that does not answer holds up only this thread.
+     */
+    private fun sendPending() =
+        synchronized(REMOTE_ONE_AT_A_TIME) {
+            for ((id, pairing) in pendingRemote()) {
+                if (runCatching { host.forgetRemote(id, pairing) }.isSuccess)
+                    host.locked { writePendingRemote(pendingRemote() - id) }
+            }
         }
-    }
-
-    /** One book id per line. */
-    private fun pendingRemote(): Set<String> =
-        runCatching { pendingRemote.readLines().filter { it.matches(ID) }.toSet() }
-            .getOrDefault(emptySet())
-
-    private fun writePendingRemote(ids: Set<String>) {
-        if (ids.isEmpty()) pendingRemote.delete()
-        else atomicWrite(pendingRemote, ids.sorted().joinToString("\n").toByteArray())
-    }
-
-    /** Asks again the servers that could not be told of a deletion. */
-    private fun retryRemote() {
-        val ids = pendingRemote()
-        if (ids.isEmpty()) return
-        val failed =
-            ids.filterNot { id -> runCatching { host.forgetRemote(id) }.isSuccess }.toSet()
-        host.locked { writePendingRemote(failed + (pendingRemote() - ids)) }
-    }
 
     /**
      * Finishes every deletion that was cut short, then the sweep it still owes. A finished book
@@ -166,12 +205,11 @@ internal class LibraryDeletion(
             if (unfinished.isNotEmpty())
                 host.locked { if (!pendingSweep.exists()) atomicWrite(pendingSweep, ByteArray(0)) }
             unfinished.forEach {
-                forgetRemote(it)
+                queueRemote(it)
                 finish(it)
             }
-            retryRemote()
             if (pendingSweep.exists()) sweepNow(dryRun = false) else null
-        }
+        }.also { tellServers() }
 
     /**
      * The Conductor's rows, then the book's files; its record last, so [resume] finds a deletion
@@ -294,6 +332,10 @@ internal class LibraryDeletion(
          * start one.
          */
         private val ONE_AT_A_TIME = Any()
+
+        /** One telling of servers at a time; never held while a deletion runs. */
+        private val REMOTE_ONE_AT_A_TIME = Any()
+        private val PAIRING = Regex("[A-Za-z0-9-]*")
 
         /** An object written or reused this recently is never swept. */
         const val GRACE_MS = 15 * 60_000L
