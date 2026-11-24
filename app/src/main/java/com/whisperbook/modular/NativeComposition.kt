@@ -295,7 +295,7 @@ class NativeComposition(val context: Context) {
         val state =
             runCatching { JSONObject(File(home, "imports/$id/status.json").readText()).optString("state") }
                 .getOrDefault("")
-        if (state !in setOf("queued", "preparing")) return@withLibraryLock false
+        if (state !in setOf("queued", "preparing", "waiting")) return@withLibraryLock false
         atomic(File(home, "imports/$id/terminal"), byteArrayOf())
         atomic(
             File(home, "imports/$id/status.json"),
@@ -413,7 +413,7 @@ class NativeComposition(val context: Context) {
         if (requested != null && importAttemptActive(requested)) {
             val status = File(home, "imports/$requested/status.json")
             val state = runCatching { JSONObject(status.readText()).optString("state") }.getOrDefault("")
-            if (state in setOf("queued", "preparing") && status.lastModified() > recent) return true
+            if (state in setOf("queued", "preparing", "waiting") && status.lastModified() > recent) return true
         }
         val preparation = File(home, "preparation.json")
         val preparing = runCatching { JSONObject(preparation.readText()).optString("state") == "preparing" }.getOrDefault(false)
@@ -725,6 +725,34 @@ class NativeComposition(val context: Context) {
         }
     /** How many times routing asked about capability or the server; none for a book with no route. */
     internal var routingChecks = 0
+    /** Set by a service that waits for a server: a step that must wait is tried again, not failed. */
+    @Volatile internal var serverWait: ServerWait? = null
+
+    /** Asks the paired server what it holds again, as a retry after a wait must. */
+    internal fun refreshServerCapabilities() {
+        if (remoteOverride == null) realRemoteClient.refreshCapabilities()
+    }
+
+    /** The paired server's host, for what the listener is told, or "the server" when none is paired. */
+    private fun pairedServerName(): String =
+        runCatching { realRemoteClient.connectionSummary()?.endpoint }.getOrNull()
+            ?.let { ServerName.of(it) } ?: "the server"
+
+    /**
+     * Where [module]'s next step of a book with [route] runs now. A book with no route is local
+     * without asking anything.
+     */
+    internal fun stageWhere(module: String, route: StageRoute, pinnedProfile: JSONObject?): Where {
+        val stage = Stage.values().firstOrNull { it.module == module }
+        if (stage == null || stage !in route.remote) return Where.LOCAL
+        return StageRouting.where(
+            stage,
+            route,
+            localCapable(module, pinnedProfile),
+            true,
+            serverHolds(stage, pinnedProfile),
+        )
+    }
 
     /**
      * Whether the paired server holds what the pinned profile needs: its model files, and for Voice
@@ -738,6 +766,12 @@ class NativeComposition(val context: Context) {
         if (pinnedProfile == null || assets == null || assets.length() == 0) return true
         return try {
             realRemoteClient.holds(pinnedProfile)
+        } catch (e: InterruptedException) {
+            // Stopping the service ends a wait: keep the interrupt for whoever is sleeping next.
+            Thread.currentThread().interrupt()
+            throw java.util.concurrent.CancellationException("Interrupted while asking the server")
+        } catch (e: java.util.concurrent.CancellationException) {
+            throw e
         } catch (e: Exception) {
             false
         }
@@ -823,18 +857,21 @@ class NativeComposition(val context: Context) {
                 StageCall(localScope, executionProfile.getString("profile_id"), documentObserver, onNativeStart)
             return (if (local) localStages else remoteStages).execute(module, invocation, granted, call)
         }
-        var where = decide(reachable = true)
-        if (where == Where.WAIT) throw WaitingForServer("the server")
-        val result =
-            if (where == Where.REMOTE)
+        fun routed(): JSONObject {
+            var where = decide(reachable = true)
+            if (where == Where.WAIT) throw WaitingForServer(pairedServerName())
+            return if (where == Where.REMOTE)
                 try {
                     execute(where)
                 } catch (e: ServerUnreachable) {
                     where = decide(reachable = false)
-                    if (where == Where.WAIT) throw WaitingForServer(e.server)
+                    if (where == Where.WAIT) throw WaitingForServer(ServerName.of(e.server))
                     execute(where)
                 }
             else execute(where)
+        }
+        val waiter = serverWait
+        val result = if (waiter != null) waiter.run(::routed) else routed()
         if (module == "voice" && operation == "voice.synthesize") {
             val observations = result.optJSONArray("quality_observations")
             val flagged =

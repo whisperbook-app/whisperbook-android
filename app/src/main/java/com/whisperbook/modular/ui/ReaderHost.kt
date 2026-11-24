@@ -184,7 +184,7 @@ internal fun MainActivity.ReaderHost() {
                         .getOrDefault(JSONObject())
                 sessionOffer = book?.optString("id")?.let { SessionPlanner.readOffer(composition, it) }
                 if (
-                    status.optString("state") == "preparing" &&
+                    status.optString("state") in setOf("preparing", "waiting") &&
                         System.currentTimeMillis() - status.optLong("updated_at") > 4000
                 ) {
                     val running =
@@ -293,7 +293,8 @@ internal fun MainActivity.ReaderHost() {
 
     val windowed = WindowReader.isWindowView(snapshot)
     val refreshing = snapshot.optBoolean("window_refreshing")
-    val preparing = status.optString("state") == "preparing"
+    // A preparation waiting for its server is still under way: more audio comes when it answers.
+    val preparing = status.optString("state") in setOf("preparing", "waiting")
     val acceptedUtterances = snapshot.optJSONArray("utterances") ?: JSONArray()
     val hasCurrentPlayback =
         (0 until acceptedUtterances.length()).any {
@@ -453,22 +454,14 @@ internal fun MainActivity.ReaderHost() {
             )
     }
     val problem = message
-    val preparationFailed =
-        status.optString("state") == "error" &&
-            currentBook != null &&
-            status.optLong("updated_at") != closedProblemAt
+    val preparationNotice =
+        if (currentBook != null)
+            PreparationNotice.of(status, closedProblemAt, tryAgain) { prepare() }
+        else null
     val shownNotice =
         notice
             ?: problem?.let { Notice(it, problem = true, id = it.hashCode().toLong()) }
-            ?: if (preparationFailed)
-                Notice(
-                    status.optString("message"),
-                    action = tryAgain,
-                    onAction = { prepare() },
-                    problem = true,
-                    id = status.optLong("updated_at"),
-                )
-            else null
+            ?: preparationNotice
     val noticeBar: @Composable () -> Unit = {
         shownNotice?.let { shown ->
             NoticeBar(

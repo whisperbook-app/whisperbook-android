@@ -32,7 +32,7 @@ internal data class StorySettings(
     val title: String,
     val french: Boolean,
     val legacyWarning: String?,
-    /** The preparation's state as its status file gives it: "", "preparing", "error", "ready". */
+    /** The preparation's state as its status file gives it: "", "preparing", "waiting", "error", "ready". */
     val preparationState: String,
     val preparationMessage: String,
     /** The preparation's own step and count, when it gives one. */
@@ -196,7 +196,7 @@ private fun Narration(story: StorySettings, actions: BookActions) {
             style = Type.Secondary,
             color = if (story.preparationState == "error") wb.ink else wb.soft,
         )
-    if (story.preparationState != "preparing")
+    if (story.preparationState != "preparing" && story.preparationState != "waiting")
         QuietLink(
             stringResource(
                 if (story.preparationState == "error") R.string.try_preparing_again

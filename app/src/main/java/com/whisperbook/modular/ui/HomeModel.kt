@@ -99,9 +99,9 @@ internal data class ImportFact(
 
 internal object Home {
     fun arriving(fact: ImportFact?): ArrivingStory? {
-        if (fact == null || fact.state !in setOf("queued", "preparing", "error", "cancelled"))
+        if (fact == null || fact.state !in setOf("queued", "preparing", "waiting", "error", "cancelled"))
             return null
-        val working = fact.state in setOf("queued", "preparing")
+        val working = fact.state in setOf("queued", "preparing", "waiting")
         val countsPages =
             working &&
                 fact.phase == "document.extract" &&

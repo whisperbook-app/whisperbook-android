@@ -163,6 +163,11 @@ class CompanionClient(context: Context) {
 
     @Volatile private var capabilityCache: CapabilityCache? = null
 
+    /** Forgets what the server said it can do, so the next question asks it again. */
+    fun refreshCapabilities() {
+        capabilityCache = null
+    }
+
     /** Capabilities of the paired server, asked once per connection. */
     private fun cachedCapabilities(c: Connection): JSONObject {
         val key = sha256("${c.endpoint}\n${c.pin}\n${c.token}".toByteArray(Charsets.UTF_8))

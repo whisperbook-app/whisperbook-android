@@ -110,6 +110,20 @@ class PreparationService : Service() {
         preparingBookId = expectedBook ?: composition.currentBookId()
         notice.bookId = preparingBookId
         keepAwake.hold()
+        // A step that needs a server which cannot be reached waits and tries again until this stops.
+        composition.serverWait =
+            ServerWait(
+                active = { scope.isActive && job?.isActive != false },
+                waiting = { server ->
+                    val progress = runCatching { JSONObject(File(composition.home, "preparation.json").readText()) }.getOrDefault(JSONObject())
+                    status("waiting", getString(R.string.waiting_for_server, server), progress.optInt("ready"), progress.optInt("total"), server = server)
+                },
+                refresh = { composition.refreshServerCapabilities() },
+                resumed = {
+                    val progress = runCatching { JSONObject(File(composition.home, "preparation.json").readText()) }.getOrDefault(JSONObject())
+                    status("preparing", "Preparing the next passage", progress.optInt("ready"), progress.optInt("total"))
+                },
+            )
         job =
             scope.launch {
                 try {
@@ -161,7 +175,8 @@ class PreparationService : Service() {
     }
 
     private fun status(state: String, message: String, ready: Int = 0, total: Int = 0,
-        operation: String? = null, chapterIndex: Int? = null, chapterCount: Int? = null, grantsCount: Int? = null) {
+        operation: String? = null, chapterIndex: Int? = null, chapterCount: Int? = null, grantsCount: Int? = null,
+        server: String? = null) {
         if (preparingBookId != null && composition.currentBookId() != preparingBookId)
             return
         val file = File(composition.home, "preparation.json")
@@ -179,6 +194,8 @@ class PreparationService : Service() {
                 .put("chapter_index", chapterIndex)
                 .put("chapter_count", chapterCount)
                 .put("grants_count", grantsCount)
+                // The server a waiting preparation waits for; absent otherwise.
+                .put("server", server)
                 // The reader's count is the notice's: the chapter among the chosen ones.
                 .apply {
                     if (state == "preparing")
@@ -193,7 +210,8 @@ class PreparationService : Service() {
                 .toString()
                 .toByteArray(),
         )
-        if (state == "preparing") keepAwake.renew()
+        if (state == "preparing" || state == "waiting") keepAwake.renew()
+        if (state == "waiting") notice.update(WorkProgress.step(message))
         if (state == "preparing")
             notice.update(noticePlace?.let { WorkProgress.chapter(it.first, it.second, message, noticeWithin) } ?: WorkProgress.step(message))
     }
@@ -551,7 +569,8 @@ class PreparationService : Service() {
                     .put("engine", if (voiceModule == "voice-fr") "Piper" else if (neural) "Supertonic 3" else "Android system")
             }))
             prepareWindows(book, libraryRef, selected.name, wantedVoice != null, requestedVoice, settings,
-                neural, engine, voiceModule, voices.map { it.name }, ::run, ::prepareVoice)
+                neural, engine, voiceModule, voices.map { it.name }, ::run, ::prepareVoice,
+                { composition.stageWhere("voice", bookRoute, executionProfile) })
             return
         }
         val chapterPlans = book.getJSONArray("chapter_plans")
@@ -1074,6 +1093,7 @@ class PreparationService : Service() {
         settings: JSONObject, neural: Boolean, engine: TextToSpeech?,
         voiceModule: String?, available: List<String>, run: (String, String, JSONObject, JSONObject) -> List<JSONObject>,
         prepareVoice: (String, JSONObject, JSONObject) -> (() -> List<JSONObject>),
+        voiceWhere: () -> Where,
     ) {
         // The storyteller's voice: the listener's, else the one Voice suggests below.
         var voice = selectedVoice
@@ -1418,17 +1438,11 @@ class PreparationService : Service() {
                         val priorReady = runCatching { JSONObject(File(composition.home, "preparation.json").readText()).optInt("ready") }.getOrDefault(0)
                         val total = head.getJSONObject("counts").getInt("utterances")
                         if (!preparedAhead) {
-                            if (heat.hot()) {
+                            // Only voicing on this phone heats it: a passage voiced by a server is not paced.
+                            val paced = heat.before(voiceWhere()) {
                                 status("preparing", "Letting the phone cool down", priorReady, total, operation = "host.heat_pace")
-                                val waited = heat.waitUntilCool()
-                                android.util.Log.i("WhisperbookPreparation", "Waited $waited ms for the phone to cool")
-                            } else {
-                                val rest = heat.rest()
-                                if (rest > 0) {
-                                    android.util.Log.i("WhisperbookPreparation", "Rested $rest ms before voicing")
-                                    delay(rest)
-                                }
                             }
+                            if (paced > 0) android.util.Log.i("WhisperbookPreparation", "Paced the phone $paced ms before voicing")
                         }
                         status("preparing", "Preparing the next passage", priorReady, total, operation = "voice.prepare")
                         val voiced = try {
@@ -1460,12 +1474,13 @@ class PreparationService : Service() {
                             // A hot phone voices nothing ahead: the next passage waits for it to cool first. A warm one
                             // rests first, on the voice lane, so that the load falls gradually.
                             if (followingScript != null && followingUtterance != null &&
-                                UnspeakablePassages.hasSomethingToSay(followingUtterance.getString("text")) && !heat.hot()) {
+                                UnspeakablePassages.hasSomethingToSay(followingUtterance.getString("text")) &&
+                                !(voiceWhere() == Where.LOCAL && heat.hot())) {
                                 settingsBeforeAhead = JSONObject(settings.toString())
                                 val followingSettings = PassageWork.applySettings(settings, following)
                                 val followingKey = PassageWork.key(following)
                                 aheadKey = followingKey
-                                val rest = heat.rest()
+                                val rest = if (voiceWhere() == Where.LOCAL) heat.rest() else 0L
                                 lookahead.start(followingKey) {
                                     if (rest > 0) {
                                         android.util.Log.i("WhisperbookPreparation", "Rested $rest ms before voicing")

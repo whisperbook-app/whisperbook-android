@@ -271,6 +271,18 @@ class ImportService : Service() {
                 }
             )
         }
+        // A step that needs a server which cannot be reached waits and tries again until this stops.
+        host.serverWait =
+            ServerWait(
+                active = { scope.isActive && !completed },
+                waiting = { server ->
+                    report("waiting", getString(R.string.waiting_for_server, server), server = server)
+                    keepAwake.renew()
+                    notice.update(WorkProgress.step(getString(R.string.waiting_for_server, server)))
+                },
+                refresh = { host.refreshServerCapabilities() },
+                resumed = { report("preparing", "Preparing source text and character proposals") },
+            )
         scope.launch {
             try {
                 check(host.importAttemptActive(id)) { "This import request has ended." }
@@ -362,12 +374,12 @@ class ImportService : Service() {
         return START_NOT_STICKY
     }
 
-    private fun report(state: String, message: String, failure: ProcessorFailure? = null) {
+    private fun report(state: String, message: String, failure: ProcessorFailure? = null, server: String? = null) {
         directory?.let {
             if (!NativeComposition(this).importAttemptActive(it.name)) return
             NativeComposition.atomic(
                 File(it, "status.json"),
-                JSONObject().put("state", state).put("message", message).apply {
+                JSONObject().put("state", state).put("message", message).put("server", server).apply {
                     failure?.let {
                         put("error_code", it.code).put("error_detail", it.detail)
                             .put("failed_module", it.module).put("failed_operation", it.operation).put("profile_id", it.profileId)

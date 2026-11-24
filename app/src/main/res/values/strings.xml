@@ -119,6 +119,7 @@
     <string name="no_narration">This preserved text has no narration span in this book’s pinned analysis. It remains readable here.</string>
     <string name="choose_speaker_action">Choose who is speaking</string>
     <string name="try_again">Try again</string>
+    <string name="waiting_for_server">Waiting for %1$s</string>
 
     <!-- Who is speaking? -->
     <string name="who_is_speaking">Who is speaking?</string>
