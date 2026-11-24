@@ -1,5 +1,25 @@
 # Verification — 2026-11-23
 
+## 1.6.26 / code 93 — documentation only: check 1 again on the owner's phone, 1.6.24 against 1.5.43, 2026-11-24/25
+
+Same code as 1.6.24 / 91 (every commit bumps the version). Only this entry changed. It records the remote-engine design's check 1 ("unchanged when local": the same audio, the same rate within 5 % as `develop`), run again because 1.6.20 had been 18.5 % slower than 1.5.43 from the same 34 °C.
+
+**Setup:** the owner's A024, **charging** all night (62 % to 92 %; the afternoon's run was on battery, so the rates below compare with each other, not with it). The measured book: "Chronicles of Amber" imported again with the server stopped (no server offered), book `78b21893`, 2,390 pages, in 46 s; `files/verification/large-import-result.json` pointed at it for the run (the original, `f54d0732…`, put back after). A fresh on-phone backup (`bak-ab`, 778 files) restored before every turn, so every turn prepared the same passages from the same state; the owner's own 2026-11-23 backup was renamed aside and put back after (7,096,808 kB, 107,360 files). Each turn: `bench/android/queue_ab.sh` (install, restore, wait for skin ≤ 34 °C, then `prep_rate.sh` for 15 minutes, screen woken, never unlocked). APKs: 1.6.24 `.targets/app-1.6.24-apk/` (`653f1730…`), 1.5.43 `.targets/app-1.5.43-apk/`, both signed `d296b24a`.
+
+**Measured (`work/merge-queue/remote-engine-check1b-2026-11-24/`):**
+
+| Turn | Build | Skin at start | s of audio / s of preparation | Takes | Waits to cool | Rests | Peak `:preparation` |
+|---|---|---|---|---|---|---|---|
+| B1 23:17 | 1.6.24 | 31.2 °C | **1.25** | 339 | 1 (30.0 s) | 49 (90.9 s) | 1.62 GB |
+| A 23:41 | 1.5.43 | 33.9 °C | **1.11** | 313 | 0 | 71 (159.7 s) | 1.60 GB |
+| B2 00:06 | 1.6.24 | 33.8 °C | **1.21** | 330 | 0 | 85 (142.5 s) | 1.61 GB |
+
+- **Same audio:** 1.5.43 against 1.6.24, 304 of 304 utterances in both with byte-identical audio; B2 against B1, 321 of 321 (`compare_takes.py`).
+- **Rate:** from the same ~34 °C, 1.6.24 made 1.21 s/s against 1.5.43's 1.11 (+9 %); its turn from 31 °C made 1.25. 1.6.24 is not slower; the afternoon's 18.5 % deficit of 1.6.20 (five cool waits) did not recur.
+- **Within 5 %:** the same build varies by more than 5 % between turns (1.5.43: 1.30 in the afternoon on battery, 1.11 tonight charging; 1.6.24: 1.25 and 1.21), so single 15-minute turns cannot resolve a 5 % bound in either direction. Verdict: **audio measured-pass; rate: no regression found** (faster in both comparable turns), the literal 5 % bound not resolvable by this method.
+
+**After:** the pointer file and the owner's backup put back; the app left on 1.6.24 with its pairing; the re-imported Amber stays in the library (the owner can delete it).
+
 ## 1.6.25 / code 92 — documentation only: 1.6.24 on the owner's phone, 2026-11-24
 
 Same code as 1.6.24 / 91 (every commit bumps the version). Only this entry changed. It records the phone check that 1.6.24's entry lists as not run.
