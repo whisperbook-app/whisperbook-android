@@ -256,4 +256,51 @@ class OffloadRulesTest {
         assertTrue(mapped(java.net.SocketTimeoutException("slow")) is ServerUnreachable)
         assertFalse(Thread.interrupted())
     }
+
+    private val vectorEstimator = "e".repeat(64)
+
+    @Test
+    fun a_nested_held_model_reference_is_not_capped() {
+        // The profile's 78 MB vector estimator inside voice.prepare's render_request: held, so never
+        // downloaded and never capped.
+        assertEquals(
+            Offload.Nested.HELD,
+            Offload.nestedReference(vectorEstimator, 78_400_833L, setOf(vectorEstimator)),
+        )
+        assertEquals(
+            Offload.Nested.HELD,
+            Offload.nestedReference(vectorEstimator, 2_497_280_736L, setOf(vectorEstimator)),
+        )
+        // A small nested reference that is not a model file is downloaded and verified as before.
+        assertEquals(Offload.Nested.FETCH, Offload.nestedReference("f".repeat(64), 2_535L, setOf(vectorEstimator)))
+    }
+
+    @Test
+    fun a_nested_unheld_large_reference_is_still_refused() {
+        assertEquals(Offload.Nested.REFUSED, Offload.nestedReference(vectorEstimator, 78_400_833L, emptySet()))
+        assertEquals(
+            Offload.Nested.REFUSED,
+            Offload.nestedReference("f".repeat(64), 78_400_833L, setOf(vectorEstimator)),
+        )
+        // Held but empty is no model file: it is treated like any other small reference.
+        assertEquals(Offload.Nested.FETCH, Offload.nestedReference(vectorEstimator, 0L, setOf(vectorEstimator)))
+    }
+
+    @Test
+    fun a_retryable_failure_is_retried_up_to_max_attempts() {
+        // The server's max_attempts is 3: after attempts 1 and 2 fail, a retry; after 3, the failure.
+        assertTrue(Offload.shouldRetry(retryable = true, attempt = 1, maxAttempts = 3))
+        assertTrue(Offload.shouldRetry(retryable = true, attempt = 2, maxAttempts = 3))
+        assertFalse(Offload.shouldRetry(retryable = true, attempt = 3, maxAttempts = 3))
+        assertEquals(1, Offload.attemptOf("exec-1-attempt-1"))
+        assertEquals(12, Offload.attemptOf("0f-attempt-12"))
+        // No limit stated, no retry.
+        assertFalse(Offload.shouldRetry(retryable = true, attempt = 1, maxAttempts = 0))
+    }
+
+    @Test
+    fun a_non_retryable_failure_is_not_retried() {
+        assertFalse(Offload.shouldRetry(retryable = false, attempt = 1, maxAttempts = 3))
+        assertFalse(Offload.shouldRetry(retryable = false, attempt = 1, maxAttempts = 100))
+    }
 }

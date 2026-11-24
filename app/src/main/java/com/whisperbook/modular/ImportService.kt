@@ -267,16 +267,36 @@ class ImportService : Service() {
             )
         }
         // A step that needs a server which cannot be reached waits and tries again until this stops.
+        val chapterRequest =
+            runCatching { JSONObject(File(directory, "request.json").readText()) }
+                .getOrNull()
+                ?.takeIf { it.optString("mode") == "chapter" }
+        val active = { scope.isActive && !completed }
         host.serverWait =
-            ServerWait(
-                active = { scope.isActive && !completed },
-                waiting = { server ->
-                    report("waiting", getString(R.string.waiting_for_server, server), server = server)
-                    notice.update(WorkProgress.step(getString(R.string.waiting_for_server, server)))
-                },
-                refresh = { host.refreshServerCapabilities() },
-                resumed = { report("preparing", "Preparing source text and character proposals") },
-            )
+            if (chapterRequest != null)
+                // The chapter step's status is the preparation's: the screens read that one.
+                ChapterPipeline.chapterWait(
+                    host,
+                    chapterRequest.getString("book_id"),
+                    chapterRequest.getString("chapter_id"),
+                    active,
+                    { server -> getString(R.string.waiting_for_server, server) },
+                    onWaiting = { server ->
+                        report("waiting", getString(R.string.waiting_for_server, server), server = server)
+                        notice.update(WorkProgress.step(getString(R.string.waiting_for_server, server)))
+                    },
+                    onResumed = { report("preparing", "Preparing source text and character proposals") },
+                )
+            else
+                ServerWait(
+                    active = active,
+                    waiting = { server ->
+                        report("waiting", getString(R.string.waiting_for_server, server), server = server)
+                        notice.update(WorkProgress.step(getString(R.string.waiting_for_server, server)))
+                    },
+                    refresh = { host.refreshServerCapabilities() },
+                    resumed = { report("preparing", "Preparing source text and character proposals") },
+                )
         scope.launch {
             try {
                 check(host.importAttemptActive(id)) { "This import request has ended." }
@@ -304,7 +324,7 @@ class ImportService : Service() {
                         host,
                         bookId,
                         "preparing",
-                        "Understanding the next selected chapter… Ready recordings remain playable.",
+                        ChapterPipeline.UNDERSTANDING,
                         "import",
                         place,
                     )

@@ -47,6 +47,34 @@ internal object Offload {
     fun schemaVersionOk(stated: Any?): Boolean =
         (stated is Int && stated >= 1) || (stated is Long && stated >= 1)
 
+    /** What to do with a reference found inside a downloaded JSON output. */
+    enum class Nested {
+        /** A model file of the request's profile that the server holds: checked, never downloaded. */
+        HELD,
+        /** Any other reference within the cap: downloaded and verified. */
+        FETCH,
+        /** Over the cap and not held: refused. */
+        REFUSED,
+    }
+
+    fun nestedReference(sha256: String, byteLength: Long, held: Set<String>): Nested =
+        when {
+            sha256 in held && referenceSizeOk(byteLength, resident = true) -> Nested.HELD
+            referenceSizeOk(byteLength, resident = false) -> Nested.FETCH
+            else -> Nested.REFUSED
+        }
+
+    /**
+     * A failed execution is retried (a new attempt of the same execution) when the server says it
+     * can be and fewer than [maxAttempts] attempts have run. No limit stated, no retry.
+     */
+    fun shouldRetry(retryable: Boolean, attempt: Int, maxAttempts: Int): Boolean =
+        retryable && attempt < maxAttempts
+
+    /** The attempt number in an attempt id (`<execution>-attempt-<n>`); 1 when it states none. */
+    fun attemptOf(attemptId: String?): Int =
+        attemptId?.let { Regex("-attempt-(\\d+)$").find(it)?.groupValues?.get(1)?.toIntOrNull() } ?: 1
+
     /** Every asset sha256 is resident ([resident] is null when the server lists nothing). */
     fun holds(resident: Set<String>?, assetShas: Collection<String>): Boolean =
         assetShas.isEmpty() || (resident != null && resident.containsAll(assetShas))

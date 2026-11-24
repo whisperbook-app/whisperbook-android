@@ -195,6 +195,39 @@ internal object ChapterPipeline {
         return id
     }
 
+    /** What the chapter step says while it works; also what it returns to when a server answers again. */
+    const val UNDERSTANDING = "Understanding the next selected chapter… Ready recordings remain playable."
+
+    /**
+     * The wait of a chapter step (Cast for the next selected chapter) on a server that cannot be
+     * reached: the status the screens read says "Waiting for SERVER", quietly, and goes back to the
+     * step's own message when the stage resumes.
+     */
+    fun chapterWait(
+        host: NativeComposition,
+        bookId: String,
+        chapterId: String,
+        active: () -> Boolean,
+        waitingText: (String) -> String,
+        sleep: ((Long) -> Unit)? = null,
+        onWaiting: (String) -> Unit = {},
+        onResumed: () -> Unit = {},
+    ): ServerWait {
+        val waiting: (String) -> Unit = { server ->
+            runCatching { report(host, bookId, "waiting", waitingText(server), "import") }
+            onWaiting(server)
+        }
+        val refresh: () -> Unit = { host.refreshServerCapabilities() }
+        val resumed: () -> Unit = {
+            runCatching {
+                report(host, bookId, "preparing", UNDERSTANDING, "import", runCatching { place(host, bookId, chapterId) }.getOrNull())
+            }
+            onResumed()
+        }
+        return if (sleep == null) ServerWait(active, waiting, refresh, resumed)
+        else ServerWait(active, waiting, refresh, resumed, sleep)
+    }
+
     fun startVoiceAfterImport(host: NativeComposition, bookId: String, attemptId: String) {
         if (host.currentBookId() != bookId || !host.importAttemptActive(attemptId))
             return

@@ -140,6 +140,57 @@ class CompanionClientTest {
     }
 
     @Test
+    fun a_nested_held_model_file_is_neither_capped_nor_fetched_but_other_large_ones_are_refused() {
+        val vector =
+            JSONObject()
+                .put("schema_id", "whisperbook.model_file")
+                .put("schema_version", 1)
+                .put("sha256", "e".repeat(64))
+                .put("media_type", "application/octet-stream")
+                .put("byte_length", 78_400_833L)
+        // voice.prepare's render_request names the profile's model files.
+        val body =
+            JSONObject()
+                .put("schema_id", "whisperbook.render_request")
+                .put("schema_version", 1)
+                .put("model_assets", JSONArray().put(vector))
+                .toString()
+                .toByteArray()
+        val render =
+            JSONObject()
+                .put("schema_id", "whisperbook.render_request")
+                .put("schema_version", 1)
+                .put("sha256", CompanionClient.sha256(body))
+                .put("media_type", "application/json")
+                .put("byte_length", body.size)
+        val call = request("voice.prepare", JSONObject())
+        call.getJSONObject("execution_profile")
+            .put("profile_id", "supertonic-v1")
+            .put("model_assets", JSONArray().put(vector))
+        val result = JSONObject().put("input_dependencies", JSONArray()).put("output_refs", JSONArray().put(render))
+        fun materialize(held: Boolean): Pair<List<String>, List<String>> {
+            val fetched = mutableListOf<String>()
+            val written = mutableListOf<String>()
+            CompanionClient.materializeWith(
+                call,
+                result,
+                holds = { _, _ -> held },
+                fetch = {
+                    fetched += it.getString("sha256")
+                    if (it.getString("sha256") == render.getString("sha256")) body else ByteArray(0)
+                },
+                writer = { r, _ -> written += r.getString("sha256") },
+            )
+            return fetched to written
+        }
+        val (fetched, written) = materialize(held = true)
+        assertEquals("only the render request is fetched", listOf(render.getString("sha256")), fetched)
+        assertEquals(listOf(render.getString("sha256")), written)
+        // The server does not hold it: the 78 MB file is over the cap, as before.
+        rejects { materialize(held = false) }
+    }
+
+    @Test
     fun pairing_id_survives_select_book() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val client = CompanionClient(context)
@@ -304,14 +355,14 @@ class CompanionClientTest {
             val stored: (JSONObject, ByteArray) -> Unit = { r, b -> CompanionClient.verifyBytes(r, b) }
             val first = client.execute(key, call, inputs, stored, bookId = book)
             assertTrue(first.getJSONArray("output_refs").length() > 0)
-            val receipt = client.savedReceipt(key)!!
+            val receipt = client.savedReceipt(key, book)!!
             val executionId = receipt.getJSONObject("snapshot").getString("execution_id")
             assertEquals("completed", receipt.getJSONObject("snapshot").getString("state"))
             // The same call from a new client resumes the exact execution.
             CompanionClient(context).execute(key, call, inputs, stored, bookId = book)
             assertEquals(
                 executionId,
-                client.savedReceipt(key)!!.getJSONObject("snapshot").getString("execution_id"),
+                client.savedReceipt(key, book)!!.getJSONObject("snapshot").getString("execution_id"),
             )
         } finally {
             runCatching { client.deleteBook(book) }

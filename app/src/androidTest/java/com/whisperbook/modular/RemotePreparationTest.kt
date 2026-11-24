@@ -104,6 +104,53 @@ class RemotePreparationTest {
     }
 
     @Test
+    fun the_chapter_step_shows_the_waiting_note_and_goes_back_when_the_server_answers() {
+        assumeFalse(ModelPacks(composition.context).installed(CastRouting.RANKER))
+        // This test's own books go with it (and any an earlier run left); the listener's stay.
+        fun removeOwnBooks() =
+            composition.books().forEach {
+                if (it.optString("name").startsWith("Chapter wait ")) composition.deleteBook(it.getString("id"))
+            }
+        removeOwnBooks()
+        val book = composition.importText("Chapter wait ${UUID.randomUUID()}.txt", MainActivity.SAMPLE_EN, "en")
+        val bookId = book.getString("id")
+        try {
+            chapterStepWaits(book, bookId)
+        } finally {
+            removeOwnBooks()
+        }
+    }
+
+    private fun chapterStepWaits(book: JSONObject, bookId: String) {
+        val chapter = book.getJSONObject("reading").getJSONArray("chapters").getJSONObject(0).getString("chapter_id")
+        val status = java.io.File(composition.home, "preparation.json")
+        fun state() = JSONObject(status.readText()).let { it.getString("state") to it.getString("message") }
+        val seen = mutableListOf<Pair<String, String>>()
+        composition.remoteStages = Answering(unreachable = 2)
+        composition.localStages = Answering(unreachable = 0)
+        composition.serverWait =
+            ChapterPipeline.chapterWait(
+                composition,
+                bookId,
+                chapter,
+                active = { true },
+                waitingText = { composition.context.getString(R.string.waiting_for_server, it) },
+                sleep = { seen += state() },
+            )
+        composition.invoke(
+            "cast",
+            "cast.attribute",
+            JSONObject(),
+            pinnedProfile = ranker,
+            route = StageRoute(setOf(Stage.CAST), "p"),
+        )
+        // While it waited: the quiet note, not the chapter message.
+        assertEquals(listOf("waiting" to "Waiting for nas.local", "waiting" to "Waiting for nas.local"), seen)
+        // Resumed: the chapter step's own message again.
+        assertEquals("preparing" to ChapterPipeline.UNDERSTANDING, state())
+    }
+
+    @Test
     fun a_connection_that_ends_mid_request_is_waited_for_in_preparation() {
         assumeFalse(ModelPacks(composition.context).installed(CastRouting.RANKER))
         // What OkHttp raises when a stopped server ends a request (D2 F5), through the app's mapping.

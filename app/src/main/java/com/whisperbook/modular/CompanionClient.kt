@@ -430,6 +430,7 @@ class CompanionClient(context: Context) {
             )
         verifyReceipt(c, job, submitted)
         saveReceipt(c, localKey, submitted, null)
+        var lastRetried = 0
         while (true) {
             if (Thread.currentThread().isInterrupted)
                 throw InterruptedException(
@@ -455,8 +456,28 @@ class CompanionClient(context: Context) {
                     return result
                 }
                 "failed",
-                "cancelled" ->
-                    throw RemoteExecutionException(snapshot.getJSONObject("error"), receipt)
+                "cancelled" -> {
+                    val error = snapshot.getJSONObject("error")
+                    val attempt = Offload.attemptOf(snapshot.optString("attempt_id"))
+                    // A job a server restart interrupted is reported failed and retryable: one
+                    // explicit retry per attempt (a new attempt of the same execution, never a new
+                    // execution), as many as the server allows; then the failure as it is.
+                    if (
+                        snapshot.getString("state") == "failed" &&
+                            attempt > lastRetried &&
+                            Offload.shouldRetry(
+                                error.optBoolean("retryable", false),
+                                attempt,
+                                cachedCapabilities(c).optJSONObject("limits")?.optInt("max_attempts", 0) ?: 0,
+                            )
+                    ) {
+                        control(localKey, "retry-$attempt", "retry", bookId)
+                        // The same failed attempt seen again (the retry changed nothing): not asked again.
+                        lastRetried = attempt
+                        continue
+                    }
+                    throw RemoteExecutionException(error, receipt)
+                }
                 else -> error("Unknown companion execution state")
             }
         }
@@ -601,35 +622,14 @@ class CompanionClient(context: Context) {
         request: JSONObject,
         result: JSONObject,
         writer: (JSONObject, ByteArray) -> Unit,
-    ) {
-        val available =
-            declaredInputs(request, result) { adapter, shas ->
-                Offload.holds(residentModelAssets()[adapter], shas)
-            }
-        var count = 0
-        fun visit(reference: JSONObject, depth: Int) {
-            val key = referenceKey(reference)
-            if (key in available) return
-            require(depth <= 64 && count++ < 10000) { "Remote artifact graph exceeds limits" }
-            val bytes = request(c.endpoint, c.pin, c.token, "GET", artifactPath(c, reference))
-            verifyBytes(reference, bytes)
-            available.add(key)
-            if (
-                reference.getString("media_type") == "application/json" ||
-                    reference.getString("media_type").endsWith("+json")
-            ) {
-                val artifact = JSONObject(bytes.toString(Charsets.UTF_8))
-                require(
-                    artifact.getString("schema_id") == reference.getString("schema_id") &&
-                        artifact.getInt("schema_version") == reference.getInt("schema_version")
-                )
-                walkReferences(artifact) { visit(it, depth + 1) }
-            }
-            writer(reference, bytes)
-        }
-        val outputs = result.getJSONArray("output_refs")
-        for (i in 0 until outputs.length()) visit(outputs.getJSONObject(i), 0)
-    }
+    ) =
+        materializeWith(
+            request,
+            result,
+            holds = { adapter, shas -> Offload.holds(residentModelAssets()[adapter], shas) },
+            fetch = { request(c.endpoint, c.pin, c.token, "GET", artifactPath(c, it)) },
+            writer = writer,
+        )
 
     private fun verifyReceipt(c: Connection, job: Job, receipt: JSONObject) {
         val snapshot = receipt.getJSONObject("snapshot")
@@ -936,6 +936,57 @@ class CompanionClient(context: Context) {
             ) {
                 "Companion artifact digest/length mismatch"
             }
+        }
+
+        /**
+         * Brings a result's output artifacts into the store: each is fetched with [fetch], verified,
+         * and its nested references walked. A reference nested in an output that is a model file of
+         * the request's profile held by the server ([holds]) is checked and left there: never capped,
+         * never fetched. Every other nested reference keeps the cap.
+         */
+        internal fun materializeWith(
+            request: JSONObject,
+            result: JSONObject,
+            holds: (adapter: String, shas: List<String>) -> Boolean,
+            fetch: (JSONObject) -> ByteArray,
+            writer: (JSONObject, ByteArray) -> Unit,
+        ) {
+            val available = declaredInputs(request, result, holds)
+            val held = residentShas(request, holds)
+            var count = 0
+            fun visit(reference: JSONObject, depth: Int) {
+                if (
+                    depth > 0 &&
+                        Offload.nestedReference(
+                            reference.optString("sha256"),
+                            reference.optLong("byte_length", -1),
+                            held,
+                        ) == Offload.Nested.HELD
+                ) {
+                    available.add(referenceKey(reference, held))
+                    return
+                }
+                val key = referenceKey(reference)
+                if (key in available) return
+                require(depth <= 64 && count++ < 10000) { "Remote artifact graph exceeds limits" }
+                val bytes = fetch(reference)
+                verifyBytes(reference, bytes)
+                available.add(key)
+                if (
+                    reference.getString("media_type") == "application/json" ||
+                        reference.getString("media_type").endsWith("+json")
+                ) {
+                    val artifact = JSONObject(bytes.toString(Charsets.UTF_8))
+                    require(
+                        artifact.getString("schema_id") == reference.getString("schema_id") &&
+                            artifact.getInt("schema_version") == reference.getInt("schema_version")
+                    )
+                    walkReferences(artifact) { visit(it, depth + 1) }
+                }
+                writer(reference, bytes)
+            }
+            val outputs = result.getJSONArray("output_refs")
+            for (i in 0 until outputs.length()) visit(outputs.getJSONObject(i), 0)
         }
 
         fun validateReference(reference: JSONObject, resident: Boolean = false) {
