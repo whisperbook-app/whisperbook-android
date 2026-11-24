@@ -43,6 +43,7 @@ class CompanionClient(context: Context) {
         val clientId: String,
         val bookIds: List<String>,
         val selectedBookId: String?,
+        val pairingId: String = "",
     )
 
     class RemoteExecutionException(val error: JSONObject, val receipt: JSONObject) :
@@ -60,8 +61,20 @@ class CompanionClient(context: Context) {
         val clientId: String,
         val bookIds: List<String>,
         val selectedBookId: String?,
+        /** Names this pairing in a book's route; made at pair, kept across selectBook. */
+        val pairingId: String,
     ) {
-        fun summary() = ConnectionSummary(endpoint, pin, clientId, bookIds, selectedBookId)
+        fun summary() =
+            ConnectionSummary(endpoint, pin, clientId, bookIds, selectedBookId, pairingId)
+
+        /** Which server (and client) a book's uploads went to; no token, no book. */
+        fun journalScope(): String =
+            sha256("$endpoint\n$pin\n$clientId".toByteArray(Charsets.UTF_8))
+
+        /** The same server with [bookId] as the book work runs in. */
+        fun forBook(bookId: String?): Connection =
+            if (bookId == null) this
+            else copy(selectedBookId = bookId, bookIds = (bookIds + bookId).distinct())
 
         fun scope(): String =
             sha256("$endpoint\n$pin\n$clientId\n$selectedBookId".toByteArray(Charsets.UTF_8))
@@ -113,7 +126,16 @@ class CompanionClient(context: Context) {
         require(books.all { it.isNotBlank() } && books.distinct().size == books.size)
         val selected = bookId?.takeIf { it in books } ?: books.singleOrNull()
         // Persist even if the requested book was absent: the one-time token has been consumed.
-        val connection = Connection(normalized, pin, token, clientId, books, selected)
+        val connection =
+            Connection(
+                normalized,
+                pin,
+                token,
+                clientId,
+                books,
+                selected,
+                UUID.randomUUID().toString(),
+            )
         saveConnection(connection)
         if (bookId != null && bookId !in books)
             error("This pairing does not grant the selected book; choose an authorized book")
@@ -135,6 +157,131 @@ class CompanionClient(context: Context) {
     fun capabilities(): JSONObject {
         val c = requireConnection(false)
         return jsonRequest(c.endpoint, c.pin, c.token, "GET", "/v1/capabilities")
+    }
+
+    private data class CapabilityCache(val key: String, val document: JSONObject)
+
+    @Volatile private var capabilityCache: CapabilityCache? = null
+
+    /** Capabilities of the paired server, asked once per connection. */
+    private fun cachedCapabilities(c: Connection): JSONObject {
+        val key = sha256("${c.endpoint}\n${c.pin}\n${c.token}".toByteArray(Charsets.UTF_8))
+        capabilityCache
+            ?.takeIf { it.key == key }
+            ?.let {
+                return it.document
+            }
+        val document = jsonRequest(c.endpoint, c.pin, c.token, "GET", "/v1/capabilities")
+        capabilityCache = CapabilityCache(key, document)
+        return document
+    }
+
+    /** Model files each adapter keeps on the server: adapter_id to sha256 set. */
+    fun residentModelAssets(): Map<String, Set<String>> =
+        residentModelAssets(cachedCapabilities(requireConnection(false)))
+
+    private fun residentModelAssets(capabilities: JSONObject): Map<String, Set<String>> {
+        val modules = capabilities.optJSONArray("modules") ?: return emptyMap()
+        val result = mutableMapOf<String, Set<String>>()
+        for (i in 0 until modules.length()) {
+            val module = modules.getJSONObject(i)
+            val assets = module.optJSONArray("resident_model_assets") ?: continue
+            result[module.getString("adapter_id")] =
+                (0 until assets.length())
+                    .map { assets.getJSONObject(it).getString("sha256") }
+                    .toSet()
+        }
+        return result
+    }
+
+    /** Whether the server holds every model file [profile] names. */
+    fun holds(profile: JSONObject): Boolean {
+        val shas = assetShas(profile)
+        if (shas.isEmpty()) return true
+        return Offload.holds(residentModelAssets()[profile.getString("adapter_id")], shas)
+    }
+
+    /** Whether the server lets this phone create its own books. */
+    fun ownBooks(): Boolean {
+        val features = cachedCapabilities(requireConnection(false)).optJSONArray("features")
+        return features != null &&
+            (0 until features.length()).any { features.optString(it) == "client_books" }
+    }
+
+    /** Makes [bookId] on the server (idempotent). */
+    fun createBook(bookId: String) {
+        val c = requireConnection(false)
+        createBookFor(c, bookId)
+    }
+
+    private fun createBookFor(c: Connection, bookId: String) {
+        val response =
+            jsonRequest(
+                c.endpoint,
+                c.pin,
+                c.token,
+                "POST",
+                "/v1/books",
+                JSONObject().put("book_id", bookId),
+            )
+        require(
+            response.getString("book_id") == bookId && response.getString("state") == "active"
+        ) {
+            "Companion did not create the book"
+        }
+        createdBooks.add(c.journalScope() + "\n" + bookId)
+    }
+
+    /** Removes [bookId] from the server and forgets what was uploaded to it. */
+    fun deleteBook(bookId: String) {
+        val c = requireConnection(false)
+        try {
+            jsonRequest(c.endpoint, c.pin, c.token, "DELETE", "/v1/books/${component(bookId)}")
+        } catch (e: HttpException) {
+            if (e.status != 404) throw e
+        }
+        createdBooks.remove(c.journalScope() + "\n" + bookId)
+        clearJournal(c, bookId)
+    }
+
+    private val createdBooks: MutableSet<String> =
+        java.util.Collections.synchronizedSet(mutableSetOf())
+
+    private fun assetShas(profile: JSONObject): List<String> {
+        val assets = profile.optJSONArray("model_assets") ?: return emptyList()
+        return (0 until assets.length()).map { assets.getJSONObject(it).getString("sha256") }
+    }
+
+    private fun journalFor(c: Connection): UploadJournal {
+        val scope = c.journalScope()
+        val book = c.selectedBookId!!
+        return object : UploadJournal {
+            override fun uploaded(): Set<String> = database { db ->
+                db.rawQuery(
+                        "SELECT sha256 FROM uploads WHERE scope=? AND book=?",
+                        arrayOf(scope, book),
+                    )
+                    .use { cursor ->
+                        buildSet { while (cursor.moveToNext()) add(cursor.getString(0)) }
+                    }
+            }
+
+            override fun record(sha: String) = database {
+                it.execSQL(
+                    "INSERT OR IGNORE INTO uploads(scope,book,sha256) VALUES(?,?,?)",
+                    arrayOf(scope, book, sha),
+                )
+            }
+
+            override fun clear() = clearJournal(c, book)
+        }
+    }
+
+    private fun clearJournal(c: Connection, bookId: String) = database {
+        it.execSQL(
+            "DELETE FROM uploads WHERE scope=? AND book=?",
+            arrayOf(c.journalScope(), bookId),
+        )
     }
 
     fun upload(reference: JSONObject, bytes: ByteArray) =
@@ -178,8 +325,11 @@ class CompanionClient(context: Context) {
         storeBytes: (JSONObject, ByteArray) -> Unit,
         onEvent: (JSONObject) -> Unit = {},
         expectedTarget: OffloadTarget? = null,
+        bookId: String? = null,
     ): JSONObject {
-        val c = requireConnection()
+        val paired = requireConnection(bookId == null)
+        // With a book of its own the work runs in that book, made on the server from the local id.
+        val c = paired.forBook(bookId)
         expectedTarget?.let { expected ->
             require(
                 c.endpoint == expected.endpoint &&
@@ -190,25 +340,54 @@ class CompanionClient(context: Context) {
                 "The companion destination changed. Select it again before sending this book."
             }
         }
-        validateOffloadRequest(request)
+        validateOffloadRequest(request) { adapter, shas ->
+            Offload.holds(residentModelAssets()[adapter], shas)
+        }
         val immutableRequest = JSONObject(canonical(request))
         val job = job(c, localKey, immutableRequest)
         val inputs = immutableRequest.getJSONArray("input_artifacts")
-        for (i in 0 until inputs.length()) {
-            val reference = inputs.getJSONObject(i)
-            uploadFor(c, reference, inputBytes(reference))
-        }
+        val references =
+            (0 until inputs.length()).associate {
+                inputs.getJSONObject(it).let { ref -> ref.getString("sha256") to ref }
+            }
+        val resident =
+            residentModelAssets()[
+                immutableRequest.getJSONObject("execution_profile").getString("adapter_id")]
+                ?: emptySet()
+        val ownBook = bookId != null && ownBooks()
         val submitted =
-            jsonRequest(
-                c.endpoint,
-                c.pin,
-                c.token,
-                "POST",
-                "/v1/executions",
-                JSONObject()
-                    .put("execution_id", job.id)
-                    .put("book_id", c.selectedBookId)
-                    .put("request", JSONObject(job.request)),
+            Offload.submit(
+                references.keys.toList(),
+                resident,
+                journalFor(c),
+                upload = { sha ->
+                    val reference = references.getValue(sha)
+                    uploadFor(c, reference, inputBytes(reference))
+                },
+                prepare = { retry ->
+                    if (ownBook && (retry || c.journalScope() + "\n" + bookId !in createdBooks))
+                        createBookFor(c, bookId!!)
+                },
+                send = {
+                    jsonRequest(
+                        c.endpoint,
+                        c.pin,
+                        c.token,
+                        "POST",
+                        "/v1/executions",
+                        JSONObject()
+                            .put("execution_id", job.id)
+                            .put("book_id", c.selectedBookId)
+                            .put("request", JSONObject(job.request)),
+                    )
+                },
+                lost = {
+                    it is HttpException &&
+                        Offload.isLostArtifact(
+                            it.status,
+                            it.response.optJSONObject("error")?.optString("code"),
+                        )
+                },
             )
         verifyReceipt(c, job, submitted)
         saveReceipt(c, localKey, submitted, null)
@@ -248,8 +427,11 @@ class CompanionClient(context: Context) {
      * Durable cursor is a host observation cursor; portable event.sequence remains attempt-local. A
      * cursor-expired response is returned intact with the current snapshot. No sequence rewriting.
      */
-    fun observe(localKey: String, onEvent: (JSONObject) -> Unit = {}): JSONObject =
-        observeFor(requireConnection(), localKey, onEvent)
+    fun observe(
+        localKey: String,
+        onEvent: (JSONObject) -> Unit = {},
+        bookId: String? = null,
+    ): JSONObject = observeFor(requireConnection(bookId == null).forBook(bookId), localKey, onEvent)
 
     private fun observeFor(
         c: Connection,
@@ -280,12 +462,17 @@ class CompanionClient(context: Context) {
      * Stable commandKey binds a single explicit cancel/retry intent. A CAS conflict requires
      * observing again and a new commandKey; transport retries reuse the stored command unchanged.
      */
-    fun control(localKey: String, commandKey: String, action: String): JSONObject {
+    fun control(
+        localKey: String,
+        commandKey: String,
+        action: String,
+        bookId: String? = null,
+    ): JSONObject {
         require(action == "cancel" || action == "retry") {
             "Only cancel/retry controls are supported"
         }
         require(commandKey.isNotBlank())
-        val c = requireConnection()
+        val c = requireConnection(bookId == null).forBook(bookId)
         val job = existingJob(c, localKey)
         val prior = database { db ->
             db.rawQuery(
@@ -357,8 +544,8 @@ class CompanionClient(context: Context) {
     }
 
     /** Private receipt for UI status/recovery, never a conductor adoption receipt. */
-    fun savedReceipt(localKey: String): JSONObject? {
-        val c = requireConnection()
+    fun savedReceipt(localKey: String, bookId: String? = null): JSONObject? {
+        val c = requireConnection(bookId == null).forBook(bookId)
         return database { db ->
             db.rawQuery(
                     "SELECT receipt_json FROM jobs WHERE scope=? AND local_key=?",
@@ -491,6 +678,9 @@ class CompanionClient(context: Context) {
                 db.execSQL(
                     "CREATE TABLE IF NOT EXISTS controls(scope TEXT,local_key TEXT,command_key TEXT,request_json TEXT NOT NULL,response_json TEXT,PRIMARY KEY(scope,local_key,command_key))"
                 )
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS uploads(scope TEXT,book TEXT,sha256 TEXT,PRIMARY KEY(scope,book,sha256))"
+                )
                 block(db)
             }
         }
@@ -512,6 +702,7 @@ class CompanionClient(context: Context) {
                 .put("client_id", c.clientId)
                 .put("book_ids", JSONArray(c.bookIds))
                 .put("book_id", c.selectedBookId ?: JSONObject.NULL)
+                .put("pairing_id", c.pairingId)
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, key())
         val encrypted = cipher.doFinal(document.toString().toByteArray(Charsets.UTF_8))
@@ -537,13 +728,20 @@ class CompanionClient(context: Context) {
         cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, data.copyOfRange(2, 14)))
         val json =
             JSONObject(cipher.doFinal(data.copyOfRange(14, data.size)).toString(Charsets.UTF_8))
+        val endpoint = validateEndpoint(json.getString("endpoint"))
+        val pin = validatePin(json.getString("pin"))
+        val clientId = json.getString("client_id")
         Connection(
-            validateEndpoint(json.getString("endpoint")),
-            validatePin(json.getString("pin")),
+            endpoint,
+            pin,
             json.getString("token"),
-            json.getString("client_id"),
+            clientId,
             strings(json.getJSONArray("book_ids")),
             if (json.isNull("book_id")) null else json.getString("book_id"),
+            // A pairing saved before ids existed gets a stable one derived from what names it.
+            json.optString("pairing_id").ifEmpty {
+                UUID.nameUUIDFromBytes("$endpoint\n$pin\n$clientId".toByteArray()).toString()
+            },
         )
     }
 
@@ -727,7 +925,14 @@ class CompanionClient(context: Context) {
 
         private fun strings(array: JSONArray) = (0 until array.length()).map { array.getString(it) }
 
-        fun validateOffloadRequest(request: JSONObject) {
+        /**
+         * [holds] says whether the server keeps every model file (second argument) for an adapter;
+         * the default holds none, so a pinned profile with model files needs a live server.
+         */
+        fun validateOffloadRequest(
+            request: JSONObject,
+            holds: (adapter: String, shas: List<String>) -> Boolean = { _, _ -> false },
+        ) {
             require(
                 request.keys().asSequence().toSet() ==
                     setOf(
@@ -739,46 +944,27 @@ class CompanionClient(context: Context) {
                         "execution_profile",
                     )
             )
-            val operation = request.getString("operation_id")
-            val adapter =
-                when (operation) {
-                    "document.capture",
-                    "document.extract",
-                    "document.prepare",
-                    "document.reconcile" -> "whisperbook-document"
-                    "cast.segment",
-                    "cast.mentions",
-                    "cast.reconcile",
-                    "cast.attribute",
-                    "cast.describe" -> "whisperbook-cast"
-                    else ->
-                        error(
-                            "Only document/cast stages can be offloaded; Android Voice is never substituted"
-                        )
-                }
-            require(
-                request.getInt("operation_version") == 1 &&
-                    request.getJSONArray("required_features").length() == 0
-            )
-            require(
-                request.getJSONObject("execution_profile").let { profile ->
-                    profile.keys().asSequence().toSet() ==
-                        setOf(
-                            "profile_id",
-                            "adapter_id",
-                            "adapter_version",
-                            "model_assets",
-                            "settings",
-                        ) &&
-                        profile.getString("profile_id") == "default" &&
-                        profile.getString("adapter_id") == adapter &&
-                        profile.getString("adapter_version") == "0.1.0" &&
-                        profile.getJSONArray("model_assets").length() == 0 &&
-                        profile.getJSONObject("settings").length() == 0
-                }
-            ) {
-                "Offload must use the exact supported local default profile; no model/profile fallback"
+            // The server decides what required features it can serve and fails closed.
+            require(request.getInt("operation_version") == 1)
+            request.getJSONArray("required_features").let { features ->
+                for (i in 0 until features.length()) require(features.getString(i).isNotBlank())
             }
+            val profile = request.getJSONObject("execution_profile")
+            require(
+                profile.keys().asSequence().toSet() ==
+                    setOf("profile_id", "adapter_id", "adapter_version", "model_assets", "settings")
+            ) {
+                "Offload needs an exact execution profile"
+            }
+            Offload.checkProfile(
+                request.getString("operation_id"),
+                profile.getString("profile_id"),
+                profile.getString("adapter_id"),
+                (0 until profile.getJSONArray("model_assets").length()).map {
+                    profile.getJSONArray("model_assets").getJSONObject(it).getString("sha256")
+                },
+                holds,
+            )
             val inputs = request.getJSONArray("input_artifacts")
             val grants =
                 (0 until inputs.length()).map { referenceKey(inputs.getJSONObject(it)) }.toSet()

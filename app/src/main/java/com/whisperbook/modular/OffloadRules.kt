@@ -1,0 +1,99 @@
+package com.whisperbook.modular
+
+import java.io.IOException
+
+/** What a paired server has already been sent for one book; never holds a token. */
+internal interface UploadJournal {
+    fun uploaded(): Set<String>
+
+    fun record(sha: String)
+
+    fun clear()
+}
+
+/** The decisions of a companion call, in plain Kotlin so they run on the JVM. */
+internal object Offload {
+    const val FRENCH_VOICE_PROFILE = "piper-fr-v1"
+    const val FRENCH_REFUSAL = "French voices stay on the phone"
+
+    private val LOST_CODES = setOf("undeclared_artifact", "forbidden")
+
+    /** The adapter that runs [operation]; anything but document, cast and voice is refused. */
+    fun adapterFor(operation: String): String =
+        when (operation.substringBefore('.', "")) {
+            "document" -> "whisperbook-document"
+            "cast" -> "whisperbook-cast"
+            "voice" -> "whisperbook-voice"
+            else ->
+                throw IllegalArgumentException(
+                    "Only document, cast and voice stages can be offloaded"
+                )
+        }.also { require(operation.substringAfter('.', "").isNotEmpty()) { "Unknown operation" } }
+
+    /** Every asset sha256 is resident ([resident] is null when the server lists nothing). */
+    fun holds(resident: Set<String>?, assetShas: Collection<String>): Boolean =
+        assetShas.isEmpty() || (resident != null && resident.containsAll(assetShas))
+
+    /**
+     * Refuses what must not leave the phone: another module's adapter, a French voice, or a pinned
+     * profile whose model files the server does not hold. No model or profile fallback.
+     */
+    fun checkProfile(
+        operation: String,
+        profileId: String,
+        adapterId: String,
+        assetShas: List<String>,
+        holds: (adapter: String, shas: List<String>) -> Boolean,
+    ) {
+        val adapter = adapterFor(operation)
+        require(!(adapter == "whisperbook-voice" && profileId == FRENCH_VOICE_PROFILE)) {
+            FRENCH_REFUSAL
+        }
+        require(adapterId == adapter) { "Profile adapter does not match the operation" }
+        require(assetShas.isEmpty() || holds(adapterId, assetShas)) {
+            "The server does not hold this profile's model files"
+        }
+    }
+
+    /** The inputs the server must be sent: not journaled yet, and not a resident model file. */
+    fun inputsToUpload(
+        inputs: List<String>,
+        journal: Set<String>,
+        resident: Set<String>,
+    ): List<String> = inputs.distinct().filter { it !in journal && it !in resident }
+
+    /** The server no longer has this book's artifacts (or the book): send them again once. */
+    fun isLostArtifact(status: Int, code: String?): Boolean =
+        status == 404 || (status in 400..499 && code in LOST_CODES)
+
+    /**
+     * Prepares the book, uploads what the journal lacks, then sends. When the server says it lost
+     * the artifacts, clears the book's journal and does all of it once more; a second answer is
+     * final. [prepare] gets true on that second go so the book is made again.
+     */
+    fun <T> submit(
+        inputs: List<String>,
+        resident: Set<String>,
+        journal: UploadJournal,
+        upload: (String) -> Unit,
+        prepare: (retry: Boolean) -> Unit,
+        send: () -> T,
+        lost: (IOException) -> Boolean,
+    ): T {
+        fun attempt(retry: Boolean): T {
+            prepare(retry)
+            for (sha in inputsToUpload(inputs, journal.uploaded(), resident)) {
+                upload(sha)
+                journal.record(sha)
+            }
+            return send()
+        }
+        return try {
+            attempt(false)
+        } catch (e: IOException) {
+            if (!lost(e)) throw e
+            journal.clear()
+            attempt(true)
+        }
+    }
+}

@@ -1,0 +1,190 @@
+package com.whisperbook.modular
+
+import java.io.IOException
+import org.junit.Assert.*
+import org.junit.Test
+
+class OffloadRulesTest {
+    private class Journal : UploadJournal {
+        val shas = mutableSetOf<String>()
+        var clears = 0
+
+        override fun uploaded(): Set<String> = shas.toSet()
+
+        override fun record(sha: String) {
+            shas += sha
+        }
+
+        override fun clear() {
+            shas.clear()
+            clears++
+        }
+    }
+
+    private fun run(
+        journal: Journal,
+        inputs: List<String>,
+        resident: Set<String> = emptySet(),
+        puts: MutableList<String>,
+        send: () -> String = { "ok" },
+        lost: (IOException) -> Boolean = { false },
+        prepares: MutableList<Boolean> = mutableListOf(),
+    ) =
+        Offload.submit(
+            inputs,
+            resident,
+            journal,
+            upload = { puts += it },
+            prepare = { prepares += it },
+            send = send,
+            lost = lost,
+        )
+
+    @Test
+    fun second_execute_uploads_nothing_new() {
+        val journal = Journal()
+        val puts = mutableListOf<String>()
+        run(journal, listOf("a", "b"), puts = puts)
+        assertEquals(listOf("a", "b"), puts)
+        run(journal, listOf("a", "b"), puts = puts)
+        assertEquals(2, puts.size)
+        run(journal, listOf("a", "b", "c"), puts = puts)
+        assertEquals(listOf("a", "b", "c"), puts)
+    }
+
+    @Test
+    fun resident_model_assets_are_never_uploaded() {
+        val journal = Journal()
+        val puts = mutableListOf<String>()
+        run(journal, listOf("model", "a"), resident = setOf("model"), puts = puts)
+        assertEquals(listOf("a"), puts)
+        assertFalse("model" in journal.uploaded())
+    }
+
+    @Test
+    fun lost_server_artifacts_are_uploaded_again_once() {
+        val journal = Journal()
+        val puts = mutableListOf<String>()
+        val prepares = mutableListOf<Boolean>()
+        run(journal, listOf("a", "b"), puts = puts, prepares = prepares)
+        var sends = 0
+        val result =
+            run(
+                journal,
+                listOf("a", "b"),
+                puts = puts,
+                prepares = prepares,
+                send = {
+                    if (sends++ == 0) throw IOException("undeclared_artifact")
+                    "ok"
+                },
+                lost = { it.message == "undeclared_artifact" },
+            )
+        assertEquals("ok", result)
+        assertEquals(listOf("a", "b", "a", "b"), puts)
+        assertEquals(1, journal.clears)
+        assertEquals(listOf(false, false, true), prepares)
+        // A second failure is the server's answer: no third try.
+        try {
+            run(
+                journal,
+                listOf("a"),
+                puts = puts,
+                send = { throw IOException("undeclared_artifact") },
+                lost = { true },
+            )
+            fail("expected the failure")
+        } catch (_: IOException) {}
+        assertEquals(2, journal.clears)
+        // Other failures are not retried.
+        val before = puts.size
+        try {
+            run(journal, listOf("zz"), puts = puts, send = { throw IOException("x") })
+            fail()
+        } catch (_: IOException) {}
+        assertEquals(before + 1, puts.size)
+        assertEquals(2, journal.clears)
+    }
+
+    @Test
+    fun lost_artifact_statuses() {
+        assertTrue(Offload.isLostArtifact(409, "undeclared_artifact"))
+        assertTrue(Offload.isLostArtifact(403, "forbidden"))
+        assertTrue(Offload.isLostArtifact(404, null))
+        assertFalse(Offload.isLostArtifact(409, "quota_exceeded"))
+        assertFalse(Offload.isLostArtifact(500, null))
+    }
+
+    @Test
+    fun voice_operations_are_accepted_french_voice_refused() {
+        val none = { _: String, _: List<String> -> false }
+        Offload.checkProfile(
+            "voice.synthesize",
+            "supertonic3-v1",
+            "whisperbook-voice",
+            emptyList(),
+            none,
+        )
+        Offload.checkProfile(
+            "voice.timing",
+            "supertonic3-v1",
+            "whisperbook-voice",
+            emptyList(),
+            none,
+        )
+        Offload.checkProfile("cast.attribute", "gpu-v1", "whisperbook-cast", emptyList(), none)
+        Offload.checkProfile(
+            "document.prepare",
+            "default",
+            "whisperbook-document",
+            emptyList(),
+            none,
+        )
+        val refusal =
+            try {
+                Offload.checkProfile(
+                    "voice.synthesize",
+                    "piper-fr-v1",
+                    "whisperbook-voice",
+                    emptyList(),
+                    none,
+                )
+                null
+            } catch (e: IllegalArgumentException) {
+                e.message
+            }
+        assertEquals("French voices stay on the phone", refusal)
+        for (bad in listOf("render.audio", "conductor.execute", "voice", "castle.x")) try {
+            Offload.checkProfile(bad, "default", "whisperbook-voice", emptyList(), none)
+            fail(bad)
+        } catch (_: IllegalArgumentException) {}
+        // The adapter must be the operation's own.
+        try {
+            Offload.checkProfile("cast.segment", "default", "whisperbook-voice", emptyList(), none)
+            fail()
+        } catch (_: IllegalArgumentException) {}
+        // A pinned profile needs its model assets held by the server.
+        val holds = { adapter: String, shas: List<String> ->
+            adapter == "whisperbook-cast" && shas.all { it == "m1" }
+        }
+        Offload.checkProfile("cast.attribute", "gpu-v1", "whisperbook-cast", listOf("m1"), holds)
+        try {
+            Offload.checkProfile(
+                "cast.attribute",
+                "gpu-v1",
+                "whisperbook-cast",
+                listOf("m2"),
+                holds,
+            )
+            fail()
+        } catch (_: IllegalArgumentException) {}
+    }
+
+    @Test
+    fun holds_needs_every_asset_resident() {
+        assertTrue(Offload.holds(setOf("a", "b"), listOf("a")))
+        assertFalse(Offload.holds(setOf("a"), listOf("a", "b")))
+        assertFalse(Offload.holds(null, listOf("a")))
+        assertTrue(Offload.holds(null, emptyList()))
+    }
+}

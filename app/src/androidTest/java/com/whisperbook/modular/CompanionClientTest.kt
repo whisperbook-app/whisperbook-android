@@ -60,10 +60,76 @@ class CompanionClientTest {
         rejects { CompanionClient.validatePin("bad") }
         val input = request("document.capture", JSONObject().put("content_utf8", "Synthetic only"))
         CompanionClient.validateOffloadRequest(input)
-        input.getJSONObject("execution_profile").put("profile_id", "different-model")
-        rejects { CompanionClient.validateOffloadRequest(input) }
+        // A pinned profile is fine when the server holds its model files, never otherwise.
+        val asset =
+            JSONObject()
+                .put("schema_id", "whisperbook.model_file")
+                .put("schema_version", 1)
+                .put("sha256", "a".repeat(64))
+                .put("media_type", "application/octet-stream")
+                .put("byte_length", 4)
+        val pinned = request("cast.attribute", JSONObject(), listOf(asset))
+        pinned
+            .getJSONObject("execution_profile")
+            .put("profile_id", "gpu-v1")
+            .put("model_assets", JSONArray().put(asset))
+        rejects { CompanionClient.validateOffloadRequest(pinned) }
+        CompanionClient.validateOffloadRequest(pinned) { adapter, shas ->
+            adapter == "whisperbook-cast" && shas == listOf("a".repeat(64))
+        }
+        pinned.put("required_features", JSONArray().put("cast.candidate_gender.v1"))
+        CompanionClient.validateOffloadRequest(pinned) { _, _ -> true }
+        CompanionClient.validateOffloadRequest(request("voice.synthesize", JSONObject()))
         rejects {
-            CompanionClient.validateOffloadRequest(request("voice.synthesize", JSONObject()))
+            CompanionClient.validateOffloadRequest(
+                request("voice.synthesize", JSONObject()).apply {
+                    getJSONObject("execution_profile").put("profile_id", "piper-fr-v1")
+                }
+            )
+        }
+        rejects { CompanionClient.validateOffloadRequest(request("render.audio", JSONObject())) }
+    }
+
+    @Test
+    fun pairing_id_survives_select_book() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val client = CompanionClient(context)
+        val file = File(context.noBackupFilesDir, "companion/connection.enc")
+        // Save a connection the way pair does, through the real encrypted record.
+        val save =
+            CompanionClient::class
+                .java
+                .getDeclaredMethod(
+                    "saveConnection",
+                    Class.forName("com.whisperbook.modular.CompanionClient\$Connection"),
+                )
+        save.isAccessible = true
+        val ctor =
+            Class.forName("com.whisperbook.modular.CompanionClient\$Connection")
+                .declaredConstructors
+                .first()
+        ctor.isAccessible = true
+        val pairing = UUID.randomUUID().toString()
+        val connection =
+            ctor.newInstance(
+                "https://localhost:9443",
+                "a".repeat(64),
+                "t".repeat(32),
+                "synthetic-android",
+                listOf("book-a", "book-b"),
+                null,
+                pairing,
+            )
+        try {
+            save.invoke(client, connection)
+            assertEquals(pairing, CompanionClient(context).connectionSummary()!!.pairingId)
+            val summary = client.selectBook("book-b")
+            assertEquals(pairing, summary.pairingId)
+            assertEquals("book-b", summary.selectedBookId)
+            assertEquals(pairing, CompanionClient(context).connectionSummary()!!.pairingId)
+        } finally {
+            client.disconnect()
+            file.delete()
         }
     }
 
@@ -220,6 +286,83 @@ class CompanionClientTest {
                 CompanionClient(context).observe("$prefix/cast.segment").getLong("next_cursor"),
             )
         } finally {
+            directory.deleteRecursively()
+            client.disconnect()
+        }
+    }
+
+    /** Opt-in live proof of own books: create, run twice (the second uploads nothing), delete. */
+    @Test
+    fun realOwnBookRunsOnceUploadsOnceAndIsDeleted() {
+        val args = InstrumentationRegistry.getArguments()
+        val endpoint = args.getString("companion_endpoint")
+        assumeTrue("Live pinned companion is an explicit opt-in fixture", endpoint != null)
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val client = CompanionClient(context)
+        client.pair(
+            endpoint!!,
+            args.getString("companion_pin")!!,
+            args.getString("companion_pairing_token")!!,
+            args.getString("companion_client_id") ?: "synthetic-android",
+        )
+        assumeTrue("The server must let phones keep their own books", client.ownBooks())
+        val book = "synthetic-${UUID.randomUUID()}"
+        val directory =
+            File(context.cacheDir, "companion-own-${UUID.randomUUID()}").apply { mkdirs() }
+        val bytes = "Alice said, \u201cHello.\u201d".toByteArray()
+        val sha = CompanionClient.sha256(bytes)
+        File(directory, sha).writeBytes(bytes)
+        val ref =
+            JSONObject()
+                .put("schema_id", "whisperbook.text_bytes")
+                .put("schema_version", 1)
+                .put("sha256", sha)
+                .put("media_type", "text/plain")
+                .put("byte_length", bytes.size)
+        val uploads = java.util.concurrent.atomic.AtomicInteger()
+        val reads: (JSONObject) -> ByteArray = {
+            uploads.incrementAndGet()
+            File(directory, it.getString("sha256")).readBytes()
+        }
+        val store: (JSONObject, ByteArray) -> Unit = { r, b ->
+            CompanionClient.verifyBytes(r, b)
+            File(directory, r.getString("sha256")).writeBytes(b)
+        }
+        val payload =
+            JSONObject()
+                .put("content_utf8", "Alice said, \u201cHello.\u201d")
+                .put("source_name", "own-book.txt")
+                .put("media_type", "text/plain")
+                .put("language", "en")
+        try {
+            client.createBook(book)
+            val first =
+                client.execute(
+                    "$book/capture-1",
+                    request("document.capture", payload),
+                    reads,
+                    store,
+                    bookId = book,
+                )
+            assertTrue(first.getJSONArray("output_refs").length() > 0)
+            // A second stage with the same inputs sends nothing new.
+            val withInput = request("document.capture", payload, listOf(ref))
+            client.execute("$book/capture-2", withInput, reads, store, bookId = book)
+            val afterSecond = uploads.get()
+            assertEquals(1, afterSecond)
+            client.execute(
+                "$book/capture-3",
+                withInput.put(
+                    "payload",
+                    JSONObject(payload.toString()).put("source_name", "again.txt"),
+                ),
+                reads,
+                store,
+                bookId = book,
+            )
+            assertEquals("the input was uploaded once", afterSecond, uploads.get())
+        } finally {
+            runCatching { client.deleteBook(book) }
             directory.deleteRecursively()
             client.disconnect()
         }

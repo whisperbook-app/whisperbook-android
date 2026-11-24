@@ -174,6 +174,7 @@ internal class RemoteStages(
                         throw e
                     }
                 },
+                bookId = scope,
             )
         } catch (e: IOException) {
             if (e === localFailure) throw e
