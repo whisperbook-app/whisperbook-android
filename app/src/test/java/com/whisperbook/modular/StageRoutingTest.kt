@@ -38,6 +38,18 @@ class StageRoutingTest {
     }
 
     @Test
+    fun a_step_runs_where_its_passage_input_was_made() {
+        // Nothing made yet: the step goes where it would alone.
+        for (alone in Where.values()) assertEquals(alone, StageRouting.continuing(null, alone))
+        // Made on the server: there, or waiting for it; never here (the phone's Voice refuses it).
+        assertEquals(Where.REMOTE, StageRouting.continuing(Where.REMOTE, Where.REMOTE))
+        assertEquals(Where.WAIT, StageRouting.continuing(Where.REMOTE, Where.WAIT))
+        assertNull(StageRouting.continuing(Where.REMOTE, Where.LOCAL))
+        // Made here: here, even when the server is back.
+        for (alone in Where.values()) assertEquals(Where.LOCAL, StageRouting.continuing(Where.LOCAL, alone))
+    }
+
+    @Test
     fun backoff_doubles_and_caps() {
         assertEquals(5_000L, StageRouting.backoffMillis(0))
         assertEquals(10_000L, StageRouting.backoffMillis(1))

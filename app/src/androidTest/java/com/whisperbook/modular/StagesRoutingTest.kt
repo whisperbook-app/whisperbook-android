@@ -101,6 +101,78 @@ class StagesRoutingTest {
         assertEquals(1, local.calls)
     }
 
+    /** One Voice step of a passage whose earlier steps ran at [place]'s `madeAt`. */
+    private fun voiceStep(operation: String, place: PassagePlace, local: Stages, remote: Stages): List<JSONObject> {
+        composition.localStages = local
+        composition.remoteStages = remote
+        return composition.invoke(
+            "voice",
+            operation,
+            JSONObject(),
+            pinnedProfile = voiceSystem,
+            route = remoteAll,
+            place = place,
+        )
+    }
+
+    @Test
+    fun a_passage_records_where_its_first_step_ran() {
+        val onServer = PassagePlace()
+        voiceStep("voice.prepare", onServer, Fake(), Fake())
+        assertEquals(Where.REMOTE, onServer.madeAt)
+        // The server dropped: this phone can run it, so the first step runs here.
+        val here = PassagePlace()
+        voiceStep("voice.prepare", here, Fake(), Fake(failure = ServerUnreachable("server", IOException("down"))))
+        assertEquals(Where.LOCAL, here.madeAt)
+    }
+
+    @Test
+    fun a_server_prepared_passage_is_never_synthesized_here() {
+        // F-P1 (phone run 2026-11-24): the phone's Voice refuses a render request the server's Voice
+        // made, so the passage must start again here instead.
+        val place = PassagePlace().apply { madeAt = Where.REMOTE }
+        val local = Fake()
+        val remote = Fake(failure = ServerUnreachable("server", IOException("unexpected end of stream")))
+        val moved = runCatching { voiceStep("voice.synthesize", place, local, remote) }.exceptionOrNull()
+        assertTrue("$moved", moved is PassageMoved)
+        assertEquals(Where.REMOTE, (moved as PassageMoved).madeAt)
+        assertEquals(Where.LOCAL, moved.now)
+        assertEquals(1, remote.calls)
+        assertEquals(0, local.calls)
+    }
+
+    @Test
+    fun a_server_prepared_passage_moves_when_its_pairing_is_refused() {
+        val place = PassagePlace().apply { madeAt = Where.REMOTE }
+        val local = Fake()
+        val refused = Fake(failure = RemoteErrors.map("voice", "voice.synthesize", "p", "https://nas.local:8443",
+            CompanionClient.HttpException(401, JSONObject())))
+        val moved = runCatching { voiceStep("voice.synthesize", place, local, refused) }.exceptionOrNull()
+        assertTrue("$moved", moved is PassageMoved)
+        assertEquals(0, local.calls)
+    }
+
+    @Test
+    fun a_passage_prepared_here_stays_here_when_the_server_is_back() {
+        val place = PassagePlace().apply { madeAt = Where.LOCAL }
+        val local = Fake()
+        val remote = Fake()
+        voiceStep("voice.synthesize", place, local, remote)
+        assertEquals(1, local.calls)
+        assertEquals(0, remote.calls)
+        assertEquals(Where.LOCAL, place.madeAt)
+    }
+
+    @Test
+    fun a_server_prepared_passage_is_synthesized_on_the_server() {
+        val place = PassagePlace().apply { madeAt = Where.REMOTE }
+        val local = Fake()
+        val remote = Fake()
+        voiceStep("voice.synthesize", place, local, remote)
+        assertEquals(0, local.calls)
+        assertEquals(1, remote.calls)
+    }
+
     @Test
     fun unreachable_and_not_capable_waits() {
         // The ranker pack is not installed on the test emulator, so this phone cannot run it.

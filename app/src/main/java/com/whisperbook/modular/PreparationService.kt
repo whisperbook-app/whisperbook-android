@@ -523,7 +523,8 @@ class PreparationService : Service() {
         val libraryRef = composition.putJson(library)
         all.add(libraryRef)
         if (neural) all.addAll(ReaderLibrary.objects(pinned.getJSONArray("model_assets")))
-        fun run(module: String, operation: String, payload: JSONObject, voiceSettings: JSONObject = settings): List<JSONObject> {
+        fun run(module: String, operation: String, payload: JSONObject, voiceSettings: JSONObject = settings,
+                place: PassagePlace? = null): List<JSONObject> {
             val message = when (operation) {
                 "voice.prepare" -> "Preparing the next passage"
                 "voice.synthesize" -> "Creating the next recording"
@@ -557,6 +558,7 @@ class PreparationService : Service() {
                     localScope = book.getString("id"),
                     requiredFeatures = features,
                     onNativeStart = if (windowPath) ({ grantCount -> operationStatus(message ?: "Preparing the next part", "native.$operation", grantCount) }) else null,
+                    place = place,
                 )
             if (!windowPath) all.addAll(output)
             return output
@@ -894,25 +896,24 @@ class PreparationService : Service() {
                 chapterIndex = readingOrder.indexOf(target.getString("chapter_id")) + 1,
                 chapterCount = readingOrder.size,
             )
-            val prepared =
-                run(
-                    "voice",
-                    "voice.prepare",
-                    JSONObject().put("script", scriptRef).put("utterance_id", id),
-                )
-            val renderRef =
-                prepared.first { it.getString("schema_id") == "whisperbook.render_request" }
-            val render = composition.artifact(renderRef)
+            val renderRef: JSONObject
             val takeRef: JSONObject
             try {
+                // Synthesis runs where the render request was made: a passage the server prepared
+                // that must now be voiced on this phone is prepared again here first.
+                val (madeRender, synthesized) =
+                    PassagePlace.voiced(onMoved = { moved ->
+                        android.util.Log.i("WhisperbookPreparation", "Preparing a passage again: it was prepared at ${moved.madeAt} and is voiced at ${moved.now}")
+                    }) { place ->
+                        val ref =
+                            run("voice", "voice.prepare", JSONObject().put("script", scriptRef).put("utterance_id", id), settings, place)
+                                .first { it.getString("schema_id") == "whisperbook.render_request" }
+                        ref to (if (neural) run("voice", "voice.synthesize", JSONObject().put("render_request", ref), settings, place) else null)
+                    }
+                renderRef = madeRender
+                val render = composition.artifact(renderRef)
                 if (neural) {
-                    val synthesized =
-                        run(
-                            "voice",
-                            "voice.synthesize",
-                            JSONObject().put("render_request", renderRef),
-                        )
-                    takeRef = synthesized.first { it.getString("schema_id") == "whisperbook.take" }
+                    takeRef = synthesized!!.first { it.getString("schema_id") == "whisperbook.take" }
                     val take = composition.artifact(takeRef)
                     val info =
                         WavInfo.parse(
@@ -1091,7 +1092,7 @@ class PreparationService : Service() {
     private suspend fun prepareWindows(
         book: JSONObject, libraryRef: JSONObject, selectedVoice: String, voiceWanted: Boolean, requestedVoice: String?,
         settings: JSONObject, neural: Boolean, engine: TextToSpeech?,
-        voiceModule: String?, available: List<String>, run: (String, String, JSONObject, JSONObject) -> List<JSONObject>,
+        voiceModule: String?, available: List<String>, run: (String, String, JSONObject, JSONObject, PassagePlace?) -> List<JSONObject>,
         prepareVoice: (String, JSONObject, JSONObject) -> (() -> List<JSONObject>),
         voiceWhere: () -> Where,
     ) {
@@ -1170,15 +1171,28 @@ class PreparationService : Service() {
             }
         }
 
-        /** One passage's Voice work: its render request, its take and the take's checks, then its timing. */
-        suspend fun voiceWork(work: JSONObject, scriptRef: JSONObject, utterance: JSONObject, itemSettings: JSONObject): Voiced {
-            val renderRef = if (work.getString("operation_id") == "voice.synthesize") work.getJSONObject("payload").getJSONObject("render_request")
-                else run("voice", "voice.prepare", JSONObject().put("script", scriptRef).put("utterance_id", utterance.getString("utterance_id")), itemSettings)
+        /**
+         * One passage's Voice work: its render request, its take and the take's checks, then its timing.
+         * Its synthesis runs where its render request was made ([place]).
+         */
+        suspend fun voicePassage(work: JSONObject, scriptRef: JSONObject, utterance: JSONObject, itemSettings: JSONObject,
+                                 place: PassagePlace): Voiced {
+            fun prepare(at: PassagePlace) =
+                run("voice", "voice.prepare", JSONObject().put("script", scriptRef).put("utterance_id", utterance.getString("utterance_id")), itemSettings, at)
                     .first { it.getString("schema_id") == "whisperbook.render_request" }
+            fun synthesizeNeural(ref: JSONObject, at: PassagePlace) =
+                run("voice", "voice.synthesize", JSONObject().put("render_request", ref), itemSettings, at)
+                    .first { it.getString("schema_id") == "whisperbook.take" }
+            // A render request the Conductor already holds was made earlier, where is not known: it is
+            // voiced where its synthesis runs now, or prepared again there ([PassagePlace.voiceHeld]).
+            val held = if (work.getString("operation_id") == "voice.synthesize") work.getJSONObject("payload").getJSONObject("render_request") else null
+            val (renderRef, neuralTake) =
+                if (!neural) (held ?: prepare(place)) to null
+                else if (held != null) PassagePlace.voiceHeld(place, held, ::prepare, ::synthesizeNeural)
+                else prepare(place).let { it to synthesizeNeural(it, place) }
             val render = composition.artifact(renderRef)
             val takeRef = if (neural) {
-                val take = run("voice", "voice.synthesize", JSONObject().put("render_request", renderRef), itemSettings)
-                    .first { it.getString("schema_id") == "whisperbook.take" }
+                val take = neuralTake!!
                 val audio = composition.objectFile(composition.artifact(take).getJSONObject("audio")).readBytes()
                 val info = WavInfo.parse(audio)
                 check(info.sampleRate == itemSettings.getInt("sample_rate") && info.frames > 0) { "Neural speech returned an incompatible WAV." }
@@ -1206,6 +1220,15 @@ class PreparationService : Service() {
             val timing = prepareVoice("voice.timing", JSONObject().put("take", takeRef).put("render_request", renderRef), itemSettings)().first()
             return Voiced(renderRef, takeRef, timing)
         }
+
+        /**
+         * [voicePassage], where it can finish: a passage the server prepared that must now be voiced on
+         * this phone is prepared again here first ([PassagePlace.voiced]).
+         */
+        suspend fun voiceWork(work: JSONObject, scriptRef: JSONObject, utterance: JSONObject, itemSettings: JSONObject): Voiced =
+            PassagePlace.voiced(onMoved = { moved ->
+                android.util.Log.i("WhisperbookPreparation", "Preparing a passage again: it was prepared at ${moved.madeAt} and is voiced at ${moved.now}")
+            }) { place -> voicePassage(work, scriptRef, utterance, itemSettings, place) }
 
         // One long-lived thread for the Voice work, so that the next passage is voiced while this one's
         // Conductor commands run on the loop's (whisperbook-speaker-model, phase 4, step 3).
@@ -1380,7 +1403,7 @@ class PreparationService : Service() {
                             val gap = nextGap(nextChapter, from) ?: continue@preparation
                             status("preparing", "Preparing the next part of chapter $index", operation = "conductor.plan_window", chapterIndex = index, chapterCount = order.size)
                             val outputs = run("conductor", "conductor.plan_window", JSONObject(inputs.toString())
-                                .put("start_ordinal", gap.start).put("max_utterances", gap.maximumUtterances).put("max_script_bytes", WindowReader.MAX_BYTES), settings)
+                                .put("start_ordinal", gap.start).put("max_utterances", gap.maximumUtterances).put("max_script_bytes", WindowReader.MAX_BYTES), settings, null)
                             val fragment = outputs.single { it.getString("schema_id") == "whisperbook.script_fragment" }
                             val manifest = composition.artifact(fragment)
                             val scriptRef = manifest.getJSONObject("script")

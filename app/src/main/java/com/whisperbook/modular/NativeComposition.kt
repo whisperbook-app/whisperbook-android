@@ -972,12 +972,21 @@ class NativeComposition(val context: Context) {
         documentObserver: NativeDocumentObserver? = null,
         requiredFeatures: List<String> = emptyList(),
         onNativeStart: ((Int) -> Unit)? = null,
+        /**
+         * The passage this step belongs to: the first step records where it ran, and a later one
+         * runs there too, or throws [PassageMoved] ([StageRouting.continuing]).
+         */
+        place: PassagePlace? = null,
     ): List<JSONObject> = NativeTiming.measure(context, "stage", operation = operation) {
         val stage = Stage.values().firstOrNull { it.module == module }
         val profileId = pinnedProfile?.optString("profile_id") ?: ""
-        fun decide(reachable: Boolean): Where =
-            if (stage == null || stage !in route.remote) Where.LOCAL
-            else routeStage(stage, route, module, pinnedProfile, reachable)
+        fun decide(reachable: Boolean): Where {
+            val alone =
+                if (stage == null || stage !in route.remote) Where.LOCAL
+                else routeStage(stage, route, module, pinnedProfile, reachable)
+            val madeAt = place?.madeAt ?: return alone
+            return StageRouting.continuing(madeAt, alone) ?: throw PassageMoved(madeAt, alone)
+        }
         fun execute(where: Where): JSONObject {
             val local = where == Where.LOCAL
             val executionProfile =
@@ -1018,7 +1027,9 @@ class NativeComposition(val context: Context) {
                     )
             val call =
                 StageCall(localScope, executionProfile.getString("profile_id"), documentObserver, onNativeStart)
-            return (if (local) localStages else remoteStages).execute(module, invocation, granted, call)
+            val result = (if (local) localStages else remoteStages).execute(module, invocation, granted, call)
+            if (place != null && place.madeAt == null) place.madeAt = where
+            return result
         }
         fun routed(): JSONObject {
             var where = decide(reachable = true)
@@ -1032,8 +1043,11 @@ class NativeComposition(val context: Context) {
                     execute(where)
                 } catch (e: PairAgain) {
                     // Only a new pairing helps with that server: a phone that can run the step
-                    // runs it here, with the same profile.
+                    // runs it here, with the same profile (a passage the server began starts again).
                     if (!localCapable(module, pinnedProfile)) throw e
+                    place?.madeAt?.let { madeAt ->
+                        if (StageRouting.continuing(madeAt, Where.LOCAL) == null) throw PassageMoved(madeAt, Where.LOCAL)
+                    }
                     execute(Where.LOCAL)
                 }
             else execute(where)
