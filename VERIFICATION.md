@@ -1,5 +1,18 @@
 # Verification — 2026-11-23
 
+## 1.6.25 / code 92 — documentation only: 1.6.24 on the owner's phone, 2026-11-24
+
+Same code as 1.6.24 / 91 (every commit bumps the version). Only this entry changed. It records the phone check that 1.6.24's entry lists as not run.
+
+**Setup:** the owner's A024 on **1.6.24** (`.targets/app-1.6.24-apk/`, `app-debug.apk` `653f1730…`, signed `d296b24a`), installed with `adb install -r` over 1.6.21: data, pairing (`a024-owner`) and licence acceptance kept. Companion 0.2.5 on `127.0.0.1:9443` through `adb reverse` over wireless debugging. The owner unlocked the phone, turned on the server switch and deleted the test book.
+
+**Seen and measured:**
+- **The companion panel** (licence accepted for this pairing): "Server: 127.0.0.1", the switch on, "Read the Supertonic 3 licence", "You accepted its use restrictions for 127.0.0.1.", then the copy line. The accepted wording had not been seen on a screen before.
+- **A routed story goes to its own server** (the real pairing record, not a test fake): `book_en_12.txt` imported with the switch on at 17:32:15; Cast ran on the server (book `abac3e26`: 12 segment, 12 mentions, 1 reconcile, 1 attribute). "Prepare narration" at 17:32:45; by 17:33:54 the server had completed 26 `voice.synthesize` (27 prepare, 26 timing), and the phone ran none itself; no "no longer paired", no `invalid_render`.
+- **Deletion:** the phone forgot the book at 17:34:24.8; the server's copy was gone 0.9 s later.
+
+**Not run:** a second server, a certificate change, or a pairing restored from the remembered list on the phone (the emulator and JVM tests cover them).
+
 ## 1.6.24 / code 91 — a story's server is the one it was imported with; the panel asks again after a re-pair, 2026-11-24
 
 **Branch:** `feature/remote-stages`, on 1.6.23 (710151b). Android only. The two findings parked at the final whole-branch review (rulings record, "parked — I2 same-name inheritance" and "panel status after same-client re-pair").
