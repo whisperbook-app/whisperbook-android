@@ -262,8 +262,11 @@ class CompanionClient(context: Context) {
     }
 
     /** Removes [bookId] from the server and forgets what was uploaded to it. */
-    fun deleteBook(bookId: String) {
+    fun deleteBook(bookId: String, expectedPairing: String? = null) {
+        // The connection is read once, under the credential lock: a re-pair after the caller looked
+        // is seen here, and the book's id is then not sent to the new server.
         val c = requireConnection(false)
+        if (expectedPairing != null && c.pairingId != expectedPairing) return
         try {
             jsonRequest(c.endpoint, c.pin, c.token, "DELETE", "/v1/books/${component(bookId)}")
         } catch (e: HttpException) {

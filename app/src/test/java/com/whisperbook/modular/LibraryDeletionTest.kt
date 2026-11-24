@@ -32,7 +32,13 @@ class LibraryDeletionTest {
         val rows = mutableMapOf<String, MutableSet<String>>()
         var models = emptySet<String>()
 
-        override fun <T> locked(action: () -> T): T = synchronized(this) { action() }
+        /** Makes every locked section fail, as a write that cannot finish does. */
+        var lockedFails = false
+
+        override fun <T> locked(action: () -> T): T {
+            if (lockedFails) throw java.io.IOException("no space left")
+            return synchronized(this) { action() }
+        }
 
         override fun currentBookId() = current
 
@@ -328,6 +334,27 @@ class LibraryDeletionTest {
         // Told once: not asked again.
         deletion(library, host).resume()
         assertEquals(3, host.remoteCalls.size)
+    }
+
+    @Test
+    fun a_failed_write_in_the_background_telling_is_logged_and_leaves_the_list() {
+        val library = Library()
+        val host = FakeHost(library)
+        twoCopies(library, host)
+        host.routes["copy-1"] = "pairing-1"
+        val queued = mutableListOf<() -> Unit>()
+        val logged = mutableListOf<String>()
+        LibraryDeletion(library.home, host, { queued += it }, { message, _ -> logged += message }) { now }
+            .delete("copy-1")
+        val pending = File(library.home, "pending-remote-deletions")
+
+        // The server answers, but the list cannot be written: nothing escapes the thread.
+        host.lockedFails = true
+        queued.single()()
+
+        assertEquals(listOf("copy-1"), host.remoteCalls)
+        assertEquals(1, logged.size)
+        assertEquals("copy-1\tpairing-1", pending.readText())
     }
 
     @Test

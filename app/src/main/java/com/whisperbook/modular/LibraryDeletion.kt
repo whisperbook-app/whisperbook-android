@@ -34,6 +34,10 @@ internal class LibraryDeletion(
     private val background: (() -> Unit) -> Unit = { task ->
         Thread(task, "forget-remote").apply { isDaemon = true }.start()
     },
+    /** Where a failure of the background telling is noted; it never reaches the caller. */
+    private val log: (String, Throwable) -> Unit = { message, error ->
+        runCatching { android.util.Log.w("LibraryDeletion", message, error) }
+    },
     private val now: () -> Long = System::currentTimeMillis,
 ) {
     interface Host {
@@ -183,9 +187,15 @@ internal class LibraryDeletion(
      */
     private fun sendPending() =
         synchronized(REMOTE_ONE_AT_A_TIME) {
-            for ((id, pairing) in pendingRemote()) {
-                if (runCatching { host.forgetRemote(id, pairing) }.isSuccess)
-                    host.locked { writePendingRemote(pendingRemote() - id) }
+            // A failure here (a write that cannot finish) must not end the process: the list stays
+            // as it was and the next resume asks again.
+            try {
+                for ((id, pairing) in pendingRemote()) {
+                    if (runCatching { host.forgetRemote(id, pairing) }.isSuccess)
+                        host.locked { writePendingRemote(pendingRemote() - id) }
+                }
+            } catch (e: Exception) {
+                log("The server was not told of a deletion", e)
             }
         }
 

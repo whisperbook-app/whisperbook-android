@@ -16,8 +16,11 @@ internal interface ServerFacts {
     /** Asks the server again what it can do. */
     fun refresh()
 
-    /** Removes the server's copy of [bookId]; throws when the server cannot be told. */
-    fun deleteBook(bookId: String)
+    /**
+     * Removes the server's copy of [bookId] if the pairing is still [pairingId] (nothing is sent
+     * otherwise); throws when the server cannot be told.
+     */
+    fun deleteBook(bookId: String, pairingId: String)
 }
 
 /** [ServerFacts] from the paired [client]. */
@@ -30,7 +33,8 @@ internal class ClientFacts(private val client: CompanionClient) : ServerFacts {
 
     override fun refresh() = client.refreshCapabilities()
 
-    override fun deleteBook(bookId: String) = client.deleteBook(bookId)
+    override fun deleteBook(bookId: String, pairingId: String) =
+        client.deleteBook(bookId, pairingId)
 }
 
 /**

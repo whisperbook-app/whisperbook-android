@@ -10,6 +10,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.whisperbook.modular.ui.ServerChoices
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -150,45 +151,54 @@ internal fun CompanionPanel(
             summary?.let { connection ->
                 val server = ServerName.of(connection.endpoint)
                 Text("Server: $server", style = MaterialTheme.typography.titleSmall)
-                when (val now = status) {
-                    ServerStatus.Asking -> Text("Asking $server what it can run…")
-                    ServerStatus.Unreachable ->
-                        Text("$server did not answer. Nothing is sent to it.")
-                    ServerStatus.NoOwnBooks ->
+                val offerNow = (status as? ServerStatus.Offered)?.offer
+                // Answered: the server said something, so a chosen route it does not offer is stale.
+                val asked =
+                    ServerChoices.Asked(
+                        settled = status != ServerStatus.Asking && status != ServerStatus.Unreachable,
+                        offer = offerNow,
+                    )
+                LaunchedEffect(status, route) { if (ServerChoices.stale(route, asked)) onRoute(null) }
+                val choice = ServerChoices.choice(route, offerNow, server)
+                if (choice != null) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                         Text(
-                            "$server cannot take books from this phone (it does not offer client_books), so there is nothing to switch on. Update the companion to use it."
+                            when {
+                                choice.cast && choice.voice ->
+                                    "Run character and voice models on ${choice.server}"
+                                choice.cast -> "Run character models on ${choice.server}"
+                                else -> "Run voice models on ${choice.server}"
+                            },
+                            modifier = Modifier.weight(1f),
                         )
-                    ServerStatus.NothingToRun ->
-                        Text(
-                            "Nothing to run on $server for this language: this phone runs the models itself, or $server does not hold them."
-                        )
-                    is ServerStatus.Offered -> {
-                        val stages = now.offer.route.remote
-                        Row(
-                            Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                when {
-                                    Stage.CAST in stages && Stage.VOICE in stages ->
-                                        "Run character and voice models on $server"
-                                    Stage.CAST in stages -> "Run character models on $server"
-                                    else -> "Run voice models on $server"
-                                },
-                                modifier = Modifier.weight(1f),
-                            )
-                            Switch(
-                                checked = route == now.offer.route,
-                                onCheckedChange = { onRoute(if (it) now.offer.route else null) },
-                            )
-                        }
-                        Text(
-                            "Turning this on sends the next story's text to $server, which keeps a copy until you delete the story here.",
-                            style = MaterialTheme.typography.bodySmall,
+                        Switch(
+                            checked = choice.chosen,
+                            onCheckedChange = { onRoute(if (it) offerNow?.route else null) },
                         )
                     }
-                }
+                    Text(
+                        "Turning this on sends the next story's text to ${choice.server}, which keeps a copy until you delete the story here.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                } else
+                    when (status) {
+                        ServerStatus.Asking -> Text("Asking $server what it can run…")
+                        ServerStatus.Unreachable ->
+                            Text("$server did not answer. Nothing is sent to it.")
+                        ServerStatus.NoOwnBooks ->
+                            Text(
+                                "$server cannot take books from this phone (it does not offer client_books), so there is nothing to switch on. Update the companion to use it."
+                            )
+                        ServerStatus.NothingToRun ->
+                            Text(
+                                "Nothing to run on $server for this language: this phone runs the models itself, or $server does not hold them."
+                            )
+                        is ServerStatus.Offered -> Unit
+                    }
                 TextButton(
                     onClick = {
                         client.disconnect()

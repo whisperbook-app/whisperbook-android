@@ -28,7 +28,7 @@ class RemoteImportTest {
 
         override fun paired() = pairing?.let { "https://nas.local:8443" to it }
 
-        override fun deleteBook(bookId: String) {
+        override fun deleteBook(bookId: String, pairingId: String) {
             deleted += bookId
             if (serverDown) throw java.io.IOException("down")
         }
@@ -303,25 +303,7 @@ class RemoteImportTest {
         val client = CompanionClient(composition.context)
         var now = 1_000_000L
         client.clock = { now }
-        val type = Class.forName("com.whisperbook.modular.CompanionClient\$Connection")
-        val connection =
-            type.declaredConstructors
-                .first()
-                .apply { isAccessible = true }
-                .newInstance(
-                    "https://127.0.0.1:1",
-                    "a".repeat(64),
-                    "t".repeat(32),
-                    "synthetic-android",
-                    listOf("book-a"),
-                    "book-a",
-                    UUID.randomUUID().toString(),
-                )
-        CompanionClient::class
-            .java
-            .getDeclaredMethod("saveConnection", type)
-            .apply { isAccessible = true }
-            .invoke(client, connection)
+        connectionTo(client, UUID.randomUUID().toString())
         try {
             assertTrue(runCatching { client.ownBooks() }.isFailure)
             assertEquals(1, client.capabilityAttempts)
@@ -334,5 +316,52 @@ class RemoteImportTest {
         } finally {
             client.disconnect()
         }
+    }
+
+    private fun connectionTo(client: CompanionClient, pairing: String) {
+        val type = Class.forName("com.whisperbook.modular.CompanionClient\$Connection")
+        val connection =
+            type.declaredConstructors
+                .first()
+                .apply { isAccessible = true }
+                .newInstance(
+                    "https://127.0.0.1:1",
+                    "a".repeat(64),
+                    "t".repeat(32),
+                    "synthetic-android",
+                    listOf("book-a"),
+                    "book-a",
+                    pairing,
+                )
+        CompanionClient::class
+            .java
+            .getDeclaredMethod("saveConnection", type)
+            .apply { isAccessible = true }
+            .invoke(client, connection)
+    }
+
+    @Test
+    fun a_book_id_is_not_sent_to_a_server_paired_since() {
+        val client = CompanionClient(composition.context)
+        connectionTo(client, "pairing-now")
+        try {
+            // Paired again since the book went out: dropped, nothing sent (a send would fail here).
+            client.deleteBook("some-book", "pairing-before")
+            assertTrue(runCatching { client.deleteBook("some-book", "pairing-now") }.isFailure)
+        } finally {
+            client.disconnect()
+        }
+    }
+
+    @Test
+    fun a_routed_record_that_cannot_be_read_is_still_sent() {
+        val facts = Facts()
+        composition.serverFactsOverride = facts
+        val id = "unreadable-${UUID.randomUUID()}"
+        val record = File(composition.home, "books/$id.json")
+        record.parentFile?.mkdirs()
+        record.writeText("{ not json")
+        composition.deleteBook(id)
+        waitFor("sent anyway") { facts.deleted.toList() == listOf(id) }
     }
 }

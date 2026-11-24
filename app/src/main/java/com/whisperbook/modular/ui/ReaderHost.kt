@@ -789,12 +789,18 @@ internal fun MainActivity.ReaderHost() {
                     snapshot.optJSONObject("reading") ?: open.optJSONObject("reading")
                 val storyRoute = StageRoute.parse(open.optJSONObject("route"))
                 // A story with no route asks nothing; one with a route names the paired server.
-                val storyServer =
-                    if (storyRoute.remote.isEmpty()) null
-                    else
-                        remember(storyRoute) {
-                            ServerLine(composition.serverNameForRoute(), Stage.VOICE in storyRoute.remote)
-                        }
+                val storyServer by
+                    produceState<ServerLine?>(null, storyRoute) {
+                        value =
+                            if (storyRoute.remote.isEmpty()) null
+                            else
+                                withContext(Dispatchers.IO) {
+                                    ServerLine(
+                                        composition.serverNameForRoute(),
+                                        Stage.VOICE in storyRoute.remote,
+                                    )
+                                }
+                    }
                 StorySettings(
                     title = storyTitle(open.optString("name"), open.optString("title")),
                     french = open.optString("language") == "fr",

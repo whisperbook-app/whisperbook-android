@@ -399,7 +399,10 @@ class NativeComposition(val context: Context) {
                 if (!record.exists()) return null
                 val route =
                     runCatching { StageRoute.parse(readBook(record).optJSONObject("route")) }.getOrNull()
-                if (route == null || route.remote.isEmpty()) return null
+                // A record that cannot be read may have gone to the server: it is asked, with the
+                // pairing now current, rather than left there.
+                    ?: return serverFacts.paired()?.second
+                if (route.remote.isEmpty()) return null
                 return route.pairingId.orEmpty()
             }
 
@@ -408,7 +411,7 @@ class NativeComposition(val context: Context) {
                 val facts = serverFacts
                 // A server this book was not sent to is not told anything.
                 if (facts.paired()?.second != pairingId) return
-                facts.deleteBook(bookId)
+                facts.deleteBook(bookId, pairingId)
             }
 
             override fun outsideFiles(): List<File> =
