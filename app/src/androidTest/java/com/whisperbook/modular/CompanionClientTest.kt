@@ -575,4 +575,47 @@ class CompanionClientTest {
             client.disconnect()
         }
     }
+
+    @Test
+    fun a_server_paired_again_after_another_gets_its_pairing_id_back() {
+        // Review of the pairing fix: without the earlier pairings, a story of server A stopped for
+        // good once B was paired, even after A was paired again.
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val client = CompanionClient(context)
+        val known = File(context.noBackupFilesDir, "companion/pairings-known.json")
+        val keptKnown = known.takeIf { it.exists() }?.readBytes()
+        val save =
+            CompanionClient::class.java.declaredMethods.first { it.name == "savePaired" }.apply { isAccessible = true }
+        fun pairingOf(connection: Any): String =
+            connection.javaClass.getDeclaredField("pairingId").apply { isAccessible = true }.get(connection) as String
+        fun pair(endpoint: String, pin: String, client_: String = "phone"): String =
+            pairingOf(save.invoke(client, endpoint, pin, "t".repeat(32), client_, emptyList<String>(), null)!!)
+        try {
+            known.delete()
+            client.disconnect()
+            val a = pair("https://a.local:8443", "a".repeat(64))
+            // The same server again, at another address: the same pairing.
+            assertEquals(a, pair("https://192.168.1.20:8443", "a".repeat(64)))
+            // Another server at the same address (another certificate): a new pairing.
+            val b = pair("https://192.168.1.20:8443", "b".repeat(64))
+            assertNotEquals(a, b)
+            // A again, after B: A's pairing comes back; then B's.
+            assertEquals(a, pair("https://a.local:8443", "a".repeat(64)))
+            assertEquals(b, pair("https://b.local:8443", "b".repeat(64)))
+            // Another device name with A's server is another client: a new pairing.
+            assertNotEquals(a, pair("https://a.local:8443", "a".repeat(64), "tablet"))
+            // Pairing again as the same client is one remembered entry, not two.
+            assertEquals(a, pair("https://a.local:8443", "a".repeat(64)))
+            val entries = JSONArray(known.readText())
+            val keys = (0 until entries.length()).map { entries.getJSONObject(it).let { e -> e.getString("client_id") + "/" + e.getString("certificate_sha256") } }
+            assertEquals(keys.distinct(), keys)
+            assertEquals(3, keys.size)
+            // What is remembered holds no address and no token.
+            val text = known.readText()
+            assertFalse(text.contains("a.local") || text.contains("192.168") || text.contains("t".repeat(32)))
+        } finally {
+            client.disconnect()
+            if (keptKnown != null) known.writeBytes(keptKnown) else known.delete()
+        }
+    }
 }

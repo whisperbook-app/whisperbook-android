@@ -304,20 +304,48 @@ class OffloadRulesTest {
         assertFalse(Offload.shouldRetry(retryable = false, attempt = 1, maxAttempts = 100))
     }
 
+    // A pairing is the device name and the server's certificate; the address is not part of it.
+    private val home = Offload.Pairing("phone", "a".repeat(64))
+
     @Test
-    fun pairing_again_as_the_same_client_keeps_the_pairing_id() {
-        // Companion's invite rotation: the same client, its books kept, a new token.
-        assertEquals("p-1", Offload.pairingIdFor("phone" to "p-1", "phone") { "fresh" })
-        // Another client, or nothing paired: a new pairing.
-        assertEquals("fresh", Offload.pairingIdFor("phone" to "p-1", "tablet") { "fresh" })
-        assertEquals("fresh", Offload.pairingIdFor(null, "phone") { "fresh" })
+    fun pairing_again_as_the_same_client_with_the_same_server_keeps_the_pairing_id() {
+        // Companion's invite rotation: the same client, its books kept, a new token; at any
+        // address (the server moved), with the fingerprint in either case.
+        assertEquals("p-1", Offload.pairingIdFor(listOf(home to "p-1"), home) { "fresh" })
+        assertEquals("p-1", Offload.pairingIdFor(listOf(home to "p-1"), home.copy(pin = "A".repeat(64))) { "fresh" })
     }
 
     @Test
-    fun only_a_pairing_as_another_client_replaces_the_current_one() {
-        assertFalse(Offload.replacesPairing(null, "phone"))
-        assertFalse(Offload.replacesPairing("phone", "phone"))
-        assertTrue(Offload.replacesPairing("phone", "tablet"))
+    fun a_different_server_under_the_same_device_name_gets_a_new_pairing() {
+        // Parked at the final review: the device name alone let another server inherit the stories'
+        // routes and the deletions owed to the first. Its review: nor is the address enough (another
+        // server can answer there); the certificate is the server's identity.
+        assertEquals("fresh", Offload.pairingIdFor(listOf(home to "p-1"), home.copy(pin = "c".repeat(64))) { "fresh" })
+        // Another client, or nothing paired: a new pairing.
+        assertEquals("fresh", Offload.pairingIdFor(listOf(home to "p-1"), home.copy(clientId = "tablet")) { "fresh" })
+        assertEquals("fresh", Offload.pairingIdFor(emptyList(), home) { "fresh" })
+        // A pairing saved with no id has none to give.
+        assertEquals("fresh", Offload.pairingIdFor(listOf(home to ""), home) { "fresh" })
+    }
+
+    @Test
+    fun a_server_paired_again_after_another_gets_its_own_pairing_id_back() {
+        // Its review: a story of server A stopped for good once B was paired, even after A was paired
+        // again; the phone now remembers its earlier pairings (no tokens), the latest first.
+        val other = home.copy(pin = "c".repeat(64))
+        val known = listOf(home to "p-a", other to "p-b")
+        assertEquals("p-a", Offload.pairingIdFor(known, home) { "fresh" })
+        assertEquals("p-b", Offload.pairingIdFor(known, other) { "fresh" })
+        assertEquals("p-a2", Offload.pairingIdFor(listOf(home to "p-a", home to "p-a2"), home) { "fresh" })
+    }
+
+    @Test
+    fun a_pairing_as_another_client_or_with_another_server_replaces_the_current_one() {
+        assertFalse(Offload.replacesPairing(null, home))
+        assertFalse(Offload.replacesPairing(home, home))
+        assertTrue(Offload.replacesPairing(home, home.copy(clientId = "tablet")))
+        // Another certificate is another server, even at the same address.
+        assertTrue(Offload.replacesPairing(home, home.copy(pin = "c".repeat(64))))
     }
 
     @Test

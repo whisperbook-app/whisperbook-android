@@ -9,6 +9,8 @@ internal data class StageCall(
     val profileId: String,
     val documentObserver: NativeDocumentObserver?,
     val onNativeStart: ((Int) -> Unit)?,
+    /** The pairing the step's route names; a server call refuses a pairing that changed since. */
+    val pairingId: String? = null,
 )
 
 /**
@@ -39,6 +41,16 @@ internal class PairAgain(val server: String, cause: Throwable? = null) :
     IllegalStateException(
         "$server no longer accepts this phone's pairing. Pair $server again in Settings, Companion server.",
         cause,
+    )
+
+/**
+ * A story's stage belongs to a server that is no longer the paired one (another was paired since,
+ * or none is), and this phone cannot run it: pairing that server again as the same device (its id
+ * comes back, [Offload.pairingIdFor]) or importing the story again helps.
+ */
+internal class RouteUnpaired :
+    IllegalStateException(
+        "This story was imported with a server that is no longer paired here (another server was paired since, or its certificate changed). Import the story again, or pair the original server again in Settings, Companion server, with the same device name."
     )
 
 /** This phone's own processors, as every stage ran before servers. */
@@ -188,6 +200,7 @@ internal class RemoteStages(
                     }
                 },
                 bookId = scope,
+                expectedPairing = call.pairingId,
             )
         } catch (e: IOException) {
             throw RemoteErrors.map(

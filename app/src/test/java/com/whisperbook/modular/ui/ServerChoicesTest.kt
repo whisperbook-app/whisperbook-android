@@ -74,7 +74,7 @@ class ServerChoicesTest {
         )
         assertTrue(
             ServerChoices.copiesLeft(2, "nas.local", replacing = true)
-                .endsWith("Once you pair as another device, this phone cannot delete them.")
+                .endsWith("Once you pair as another device or with another server, this phone cannot delete them.")
         )
     }
 

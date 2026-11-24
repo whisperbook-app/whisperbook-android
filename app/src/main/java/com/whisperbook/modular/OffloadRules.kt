@@ -72,16 +72,28 @@ internal object Offload {
         retryable && attempt < maxAttempts
 
     /**
-     * The pairing id a pairing as [clientId] gets: the current one ([current] is its client id and
-     * pairing id) when the phone pairs again as the same client (Companion's `invite` rotation: its
-     * books kept, a new token), so books' routes and owed deletions carry over; [fresh] otherwise.
+     * A pairing as this phone knows it: the client it pairs as, and the pinned certificate of the
+     * server, which is the server's identity (its address may change; another server may answer at
+     * the same address, but not with the same certificate).
      */
-    fun pairingIdFor(current: Pair<String, String>?, clientId: String, fresh: () -> String): String =
-        current?.takeIf { it.first == clientId }?.second ?: fresh()
+    data class Pairing(val clientId: String, val pin: String)
 
-    /** Whether pairing as [clientId] replaces the current pairing (as [currentClientId]) with another. */
-    fun replacesPairing(currentClientId: String?, clientId: String): Boolean =
-        currentClientId != null && currentClientId != clientId
+    /** Whether pairing as [next] is pairing as [known] again: the same client with the same server. */
+    fun samePairing(known: Pairing?, next: Pairing): Boolean =
+        known != null && known.clientId == next.clientId && known.pin.equals(next.pin, ignoreCase = true)
+
+    /**
+     * The pairing id a pairing as [next] gets: that of the pairing it repeats ([samePairing]), the
+     * most recent first among [known] (the current pairing and earlier ones, each with its id), so
+     * books' routes and owed deletions carry over (Companion's `invite` rotation keeps the client's
+     * books), and the stories of a server paired again resume; [fresh] for a new pairing.
+     */
+    fun pairingIdFor(known: List<Pair<Pairing, String>>, next: Pairing, fresh: () -> String): String =
+        known.lastOrNull { (pairing, id) -> id.isNotEmpty() && samePairing(pairing, next) }?.second ?: fresh()
+
+    /** Whether pairing as [next] replaces the [current] pairing with another. */
+    fun replacesPairing(current: Pairing?, next: Pairing): Boolean =
+        current != null && !samePairing(current, next)
 
     /** What a client does with an execution the server reports failed or cancelled. */
     enum class AfterFailure {

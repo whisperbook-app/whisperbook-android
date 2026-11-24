@@ -30,11 +30,82 @@ class StagesRoutingTest {
         }
     }
 
+    /** A server paired now under [pairingId] (none when null) that holds everything. */
+    private class Paired(private val pairingId: String?) : ServerFacts {
+        override fun paired() = pairingId?.let { "https://nas.local:8443" to it }
+
+        override fun ownBooks() = true
+
+        override fun holds(profile: JSONObject) = true
+
+        override fun refresh() {}
+
+        override fun deleteBook(bookId: String, pairingId: String) {}
+    }
+
     private lateinit var composition: NativeComposition
 
     @Before
     fun setUp() {
         composition = NativeComposition(InstrumentationRegistry.getInstrumentation().targetContext)
+        // The routes below are pairing "p"'s, whatever this device is paired with.
+        composition.serverFactsOverride = Paired("p")
+    }
+
+    @Test
+    fun a_story_of_another_pairing_runs_here_and_never_on_the_paired_server() {
+        // Parked at the final review: a story's stages went to whichever server was paired now.
+        composition.serverFactsOverride = Paired("another")
+        val local = Fake()
+        val remote = Fake()
+        run("cast", remoteAll, castDefault, local, remote)
+        run("voice", remoteAll, voiceSystem, local, remote)
+        assertEquals(2, local.calls)
+        assertEquals(0, remote.calls)
+    }
+
+    @Test
+    fun an_unreadable_pairing_runs_here_or_stops_and_never_waits() {
+        // Review of the pairing fix: nothing can be sent without the pairing record, so a step is
+        // not left waiting for a server it cannot reach.
+        composition.serverFactsOverride =
+            object : ServerFacts {
+                override fun paired(): Pair<String, String>? = throw IOException("unreadable")
+
+                override fun ownBooks() = true
+
+                override fun holds(profile: JSONObject) = true
+
+                override fun refresh() {}
+
+                override fun deleteBook(bookId: String, pairingId: String) {}
+            }
+        val local = Fake()
+        val remote = Fake()
+        run("cast", remoteAll, castDefault, local, remote)
+        assertEquals(1, local.calls)
+        assertEquals(0, remote.calls)
+        assumeFalse(ModelPacks(composition.context).installed(CastRouting.RANKER))
+        val stopped =
+            runCatching { run("cast", remoteAll, profile("en-speaker-ranker-v1", "whisperbook-cast"), local, remote) }
+                .exceptionOrNull()
+        assertTrue("$stopped", stopped is RouteUnpaired)
+    }
+
+    @Test
+    fun a_story_of_another_pairing_stops_when_this_phone_cannot_run_it() {
+        // The ranker pack is not installed on the test emulator, so this phone cannot run it.
+        assumeFalse(ModelPacks(composition.context).installed(CastRouting.RANKER))
+        val ranker = profile("en-speaker-ranker-v1", "whisperbook-cast")
+        for (pairing in listOf("another", null)) {
+            composition.serverFactsOverride = Paired(pairing)
+            val local = Fake()
+            val remote = Fake()
+            val stopped = runCatching { run("cast", remoteAll, ranker, local, remote) }.exceptionOrNull()
+            // Not "Waiting for": waiting cannot bring that server back; pairing it again can.
+            assertTrue("$pairing: $stopped", stopped is RouteUnpaired)
+            assertEquals(0, local.calls + remote.calls)
+        }
     }
 
     private fun profile(id: String, adapter: String) =
@@ -242,7 +313,7 @@ class StagesRoutingTest {
         assertEquals(1, local.calls)
         assertEquals(0, remote.calls)
         // A 401 answered to the call itself, likewise: stopped, or run here when it can be.
-        composition.serverFactsOverride = null
+        composition.serverFactsOverride = Paired("p")
         val answered401 = Fake(failure = RemoteErrors.map("cast", "cast.attribute", "p", "https://nas.local:8443",
             CompanionClient.HttpException(401, JSONObject())))
         assertTrue(

@@ -36,6 +36,11 @@ class CompanionClient(context: Context) {
     private val root = File(context.noBackupFilesDir, "companion").apply { mkdirs() }
     private val credentials = AtomicFile(File(root, "connection.enc"))
     private val databaseFile = File(root, "remote-executions.sqlite")
+    /**
+     * Earlier pairings, so that pairing a server again restores its pairing id ([Offload.pairingIdFor]):
+     * the device name, the certificate fingerprint and the pairing id of each; no address, no token.
+     */
+    private val knownPairings = AtomicFile(File(root, "pairings-known.json"))
 
     data class ConnectionSummary(
         val endpoint: String,
@@ -133,10 +138,11 @@ class CompanionClient(context: Context) {
     }
 
     /**
-     * Saves a pairing the server granted. Pairing again as the same client (Companion's `invite`
-     * rotation: the same client, its books kept, the old token dead) keeps the current pairing id,
-     * so books' routes and the deletions owed to that server carry over; another client gets a new
-     * one.
+     * Saves a pairing the server granted. Pairing again as the same client with the same server (the
+     * same certificate, at any address; Companion's `invite` rotation: the same client, its books
+     * kept, the old token dead) keeps that pairing's id, the current one's or an earlier one's, so
+     * books' routes and the deletions owed to that server carry over; another client, or another
+     * server under the same device name, gets a new one ([Offload.samePairing]).
      */
     private fun savePaired(
         endpoint: String,
@@ -147,12 +153,62 @@ class CompanionClient(context: Context) {
         selected: String?,
     ): Connection {
         val current = runCatching { loadConnection() }.getOrNull()
+        val currentEntry = current?.let { Offload.Pairing(it.clientId, it.pin) to it.pairingId }
+        val next = Offload.Pairing(clientId, pin)
         val pairingId =
-            Offload.pairingIdFor(current?.let { it.clientId to it.pairingId }, clientId) {
+            Offload.pairingIdFor(readKnownPairings() + listOfNotNull(currentEntry), next) {
                 UUID.randomUUID().toString()
             }
+        // Remembered first: a pairing replaced below stays known even if the process ends between
+        // the two writes. A list that cannot be written costs only a later restore, never this one.
+        runCatching { rememberPairings(listOfNotNull(currentEntry) + (next to pairingId)) }
         return Connection(endpoint, pin, token, clientId, books, selected, pairingId)
             .also(::saveConnection)
+    }
+
+    /** The earlier pairings this phone remembers, oldest first; none when the file is unreadable. */
+    private fun readKnownPairings(): List<Pair<Offload.Pairing, String>> =
+        runCatching {
+                val array = JSONArray(String(knownPairings.readFully(), Charsets.UTF_8))
+                (0 until array.length()).map {
+                    val entry = array.getJSONObject(it)
+                    Offload.Pairing(entry.getString("client_id"), entry.getString("certificate_sha256")) to
+                        entry.getString("pairing_id")
+                }
+            }
+            .getOrDefault(emptyList())
+
+    /**
+     * Adds [pairings] as the latest known ones, each replacing an earlier entry for the same pairing
+     * (among [pairings] too: the last one wins, so pairing again as the same client is one entry).
+     */
+    private fun rememberPairings(pairings: List<Pair<Offload.Pairing, String>>) {
+        val latest =
+            pairings
+                .filter { it.second.isNotEmpty() }
+                .foldRight(emptyList<Pair<Offload.Pairing, String>>()) { entry, later ->
+                    if (later.any { Offload.samePairing(it.first, entry.first) }) later else listOf(entry) + later
+                }
+        val kept =
+            (readKnownPairings().filterNot { (known, _) -> latest.any { Offload.samePairing(known, it.first) } } + latest)
+                .takeLast(KNOWN_PAIRINGS)
+        val array =
+            JSONArray(
+                kept.map { (pairing, id) ->
+                    JSONObject()
+                        .put("client_id", pairing.clientId)
+                        .put("certificate_sha256", pairing.pin.lowercase())
+                        .put("pairing_id", id)
+                }
+            )
+        val out = knownPairings.startWrite()
+        try {
+            out.write(array.toString().toByteArray(Charsets.UTF_8))
+            knownPairings.finishWrite(out)
+        } catch (e: Exception) {
+            knownPairings.failWrite(out)
+            throw e
+        }
     }
 
     fun selectBook(bookId: String): ConnectionSummary {
@@ -393,10 +449,17 @@ class CompanionClient(context: Context) {
         storeBytes: (JSONObject, ByteArray) -> Unit,
         onEvent: (JSONObject) -> Unit = {},
         bookId: String? = null,
+        /**
+         * The pairing routing chose this server for (the story's route): on the record this call
+         * uses, a pairing replaced since is refused before anything is asked or sent.
+         */
+        expectedPairing: String? = null,
     ): JSONObject {
         // The pairing record is read once for the whole call, and what the server holds is worked
         // out once: every check, upload and download below reuses them.
         val paired = requireConnection(bookId == null)
+        if (expectedPairing != null && paired.pairingId != expectedPairing)
+            throw IOException("The paired server changed")
         // With a book of its own the work runs in that book, made on the server from the local id.
         val c = paired.forBook(bookId)
         val capabilities = cachedCapabilities(c)
@@ -968,6 +1031,9 @@ class CompanionClient(context: Context) {
 
     companion object {
         private const val MAX_BYTES = 64 * 1024 * 1024
+
+        /** How many earlier pairings are remembered. */
+        private const val KNOWN_PAIRINGS = 16
 
         /** How long a failed ask for capabilities is kept before the server is asked again. */
         internal const val FAILURE_TTL_MS = 60_000L

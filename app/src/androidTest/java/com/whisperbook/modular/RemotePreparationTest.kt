@@ -45,6 +45,19 @@ class RemotePreparationTest {
     @Before
     fun setUp() {
         composition = NativeComposition(InstrumentationRegistry.getInstrumentation().targetContext)
+        // The routes below are pairing "p"'s, whatever this device is paired with.
+        composition.serverFactsOverride =
+            object : ServerFacts {
+                override fun paired() = "https://nas.local:8443" to "p"
+
+                override fun ownBooks() = true
+
+                override fun holds(profile: JSONObject) = true
+
+                override fun refresh() {}
+
+                override fun deleteBook(bookId: String, pairingId: String) {}
+            }
     }
 
     private val ranker =
@@ -297,6 +310,41 @@ class RemotePreparationTest {
             .apply { isAccessible = true }
             .invoke(client, connection)
         return connection
+    }
+
+    @Test
+    fun a_remote_call_refuses_a_pairing_replaced_since_routing() {
+        // Review of the pairing fix: between routing's check and the send, another server could be
+        // paired; the call compares the route's pairing with the one it would use.
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val client = CompanionClient(context)
+        try {
+            connectionTo(client, "https://127.0.0.1:1")
+            val request =
+                JSONObject()
+                    .put("operation_id", "cast.reconcile")
+                    .put("operation_version", 1)
+                    .put("payload", JSONObject())
+                    .put("input_artifacts", JSONArray())
+                    .put("required_features", JSONArray())
+                    .put("execution_profile", ranker)
+            val failure =
+                runCatching {
+                        RemoteStages(composition, client)
+                            .execute(
+                                "cast",
+                                JSONObject().put("request", request),
+                                emptyList(),
+                                StageCall("book-a", "en-speaker-ranker-v1", null, null, pairingId = "another"),
+                            )
+                    }
+                    .exceptionOrNull()
+            assertTrue("$failure", failure is ServerUnreachable)
+            assertEquals("The paired server changed", failure!!.cause?.message)
+            assertEquals("nothing was asked of the server", 0, client.capabilityAttempts)
+        } finally {
+            client.disconnect()
+        }
     }
 
     private val heldModel =

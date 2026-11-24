@@ -63,7 +63,7 @@ internal object ServerChoices {
         val stories =
             if (count == 1) "1 deleted story still has its copy"
             else "$count deleted stories still have their copies"
-        val after = if (replacing) "Once you pair as another device" else "Once you disconnect"
+        val after = if (replacing) "Once you pair as another device or with another server" else "Once you disconnect"
         return "$stories on $server, which could not be told to delete $them. $after, this phone cannot delete $them."
     }
 }

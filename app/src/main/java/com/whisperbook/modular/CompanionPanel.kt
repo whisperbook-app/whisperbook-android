@@ -72,6 +72,8 @@ internal fun CompanionPanel(
     var clientId by remember { mutableStateOf(summary?.clientId ?: "android-reader") }
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
+    // Successful pairings while the panel is open; the server's status is asked again after each.
+    var pairings by remember { mutableIntStateOf(0) }
     var leaving by remember { mutableStateOf<Leaving?>(null) }
     // Before the pairing goes or is replaced by another device's, the copies still owed to its
     // server are asked for; when some stay there, the listener confirms first.
@@ -112,6 +114,9 @@ internal fun CompanionPanel(
                     summary = it
                     token = ""
                     onRoute(null, "")
+                    // Asked again even when the pairing id is kept (pairing again as the same
+                    // client): the server's answer to the old token was "Pair again".
+                    pairings++
                 }
                 .onFailure { error = it.message }
             busy = false
@@ -119,7 +124,7 @@ internal fun CompanionPanel(
         Unit
     }
     val status by
-        produceState<ServerStatus>(ServerStatus.Asking, summary?.pairingId, language) {
+        produceState<ServerStatus>(ServerStatus.Asking, summary?.pairingId, pairings, language) {
             if (summary == null) return@produceState
             value = ServerStatus.Asking
             value =
@@ -198,8 +203,11 @@ internal fun CompanionPanel(
                         pin.length == 64 &&
                         token.length >= 16,
                 onClick = {
-                    // Pairing again as the same device keeps the pairing; as another, it replaces it.
-                    if (Offload.replacesPairing(summary?.clientId, clientId))
+                    // Pairing again as the same device with the same server (its certificate) keeps
+                    // the pairing; as another device, or with another server, it replaces it.
+                    val next = Offload.Pairing(clientId, pin.trim())
+                    val current = summary?.let { Offload.Pairing(it.clientId, it.certificateSha256) }
+                    if (Offload.replacesPairing(current, next))
                         beforeLeaving(replacing = true, proceed = pair)
                     else pair()
                 },

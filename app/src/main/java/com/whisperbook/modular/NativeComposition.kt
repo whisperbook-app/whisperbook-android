@@ -914,6 +914,10 @@ class NativeComposition(val context: Context) {
         reachable: Boolean,
     ): Where {
         val capable = localCapable(module, pinnedProfile)
+        // A story's stages go only to the server it was imported with: another server paired since
+        // (or none) holds nothing of it. A phone that can run the step runs it here; one that cannot
+        // stops, since waiting cannot bring that server back.
+        if (!routePaired(route)) return if (capable) Where.LOCAL else throw RouteUnpaired()
         val holds =
             try {
                 serverHolds(stage, pinnedProfile)
@@ -921,6 +925,24 @@ class NativeComposition(val context: Context) {
                 if (capable) false else throw e
             }
         return StageRouting.where(stage, route, capable, reachable, holds)
+    }
+
+    /**
+     * Whether [route] is the current pairing's: its pairing id is the paired server's. A pairing
+     * that cannot be read is not it (nothing could be sent without it anyway): the step runs here,
+     * or stops, instead of waiting for a server it cannot reach.
+     */
+    private fun routePaired(route: StageRoute): Boolean {
+        val current =
+            try {
+                serverFacts.paired()
+            } catch (e: java.util.concurrent.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (isInterruption(e)) throw java.util.concurrent.CancellationException("Interrupted")
+                return false
+            }
+        return current != null && route.pairingId != null && current.second == route.pairingId
     }
 
     /**
@@ -1026,7 +1048,13 @@ class NativeComposition(val context: Context) {
                             .put("execution_profile", executionProfile),
                     )
             val call =
-                StageCall(localScope, executionProfile.getString("profile_id"), documentObserver, onNativeStart)
+                StageCall(
+                    localScope,
+                    executionProfile.getString("profile_id"),
+                    documentObserver,
+                    onNativeStart,
+                    pairingId = route.pairingId.takeIf { stage != null && stage in route.remote },
+                )
             val result = (if (local) localStages else remoteStages).execute(module, invocation, granted, call)
             if (place != null && place.madeAt == null) place.madeAt = where
             return result
