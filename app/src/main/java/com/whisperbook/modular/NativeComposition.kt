@@ -490,7 +490,8 @@ class NativeComposition(val context: Context) {
     internal fun warmCastReconcile(bookId: String): JSONObject {
         val saved = savedBook(bookId)
         // A server runs this book's Cast: nothing to warm in this process.
-        if (Stage.CAST in StageRoute.parse(saved.optJSONObject("route")).remote) return JSONObject().put("ok", false)
+        if (Stage.CAST in StageRoute.parse(saved.optJSONObject("route")).remote)
+            return JSONObject().put("ok", false)
         val candidates = saved.getJSONObject("candidates")
         val head = windowHeadOrNull(bookId)
         val accepted = head?.takeIf { it.optLong("cast_revision") > 0 }?.optJSONObject("cast_snapshot_ref")
@@ -611,7 +612,7 @@ class NativeComposition(val context: Context) {
     private val catalogPacks by lazy { ModelPacks(context) }
 
     /** A catalog model file this phone does not hold (a remote stage's pack); a present file is never one. */
-    private fun unheldModel(ref: JSONObject): Boolean {
+    private fun absentCatalogModel(ref: JSONObject): Boolean {
         val sha = ref.optString("sha256")
         return ref.optString("schema_id") == "whisperbook.model_asset" &&
             sha.matches(Regex("[a-f0-9]{64}")) &&
@@ -619,10 +620,35 @@ class NativeComposition(val context: Context) {
             catalogPacks.catalogAsset(sha, ref.getLong("byte_length"))
     }
 
-    private val grantDiscovery by lazy { GrantDiscovery(::objectFile, unheld = ::unheldModel) }
+    private val grantDiscovery by lazy { GrantDiscovery(::objectFile) }
 
-    internal fun operationGrants(payload: JSONObject): List<JSONObject> =
-        NativeTiming.measure(context, "grants") { grantDiscovery.discover(ArtifactReferences.scan(payload.toString().reader())) }
+    /**
+     * What [book] may be granted without holding the file: a model file of the pinned profile of a
+     * stage its route runs remotely (its Cast profile; its Voice pack's catalog files), if absent
+     * from the store and in a bundled catalog. A book with no route gets nothing, as ever.
+     */
+    internal fun unheldModels(book: JSONObject): (JSONObject) -> Boolean {
+        val remote = StageRoute.parse(book.optJSONObject("route")).remote
+        val pinned = mutableSetOf<Pair<String, Long>>()
+        fun pin(assets: List<JSONObject>) =
+            assets.forEach { pinned.add(it.getString("sha256") to it.getLong("byte_length")) }
+        if (Stage.CAST in remote)
+            pin(
+                ReaderLibrary.objects(
+                    book.optJSONObject("cast_profile")?.optJSONArray("model_assets")
+                )
+            )
+        if (Stage.VOICE in remote)
+            pin(catalogPacks.refs(VoiceRouting.moduleForLanguage(book.getString("language"))))
+        if (pinned.isEmpty()) return { false }
+        return { ref ->
+            ref.optString("sha256") to ref.optLong("byte_length", -1) in pinned &&
+                absentCatalogModel(ref)
+        }
+    }
+
+    internal fun operationGrants(payload: JSONObject, unheld: (JSONObject) -> Boolean = { false }): List<JSONObject> =
+        NativeTiming.measure(context, "grants") { grantDiscovery.discover(ArtifactReferences.scan(payload.toString().reader()), unheld) }
 
     fun objectFile(ref: JSONObject): File {
         val sha = ref.getString("sha256")
@@ -638,11 +664,11 @@ class NativeComposition(val context: Context) {
      * Resolve only an explicitly accepted root's verified transitive closure, never the whole
      * store.
      */
-    fun closure(root: JSONObject): List<JSONObject> {
-        return NativeTiming.measure(context, "closure") { grantDiscovery.discover(ArtifactReferences.scan(root.toString().reader())) }
+    fun closure(root: JSONObject, unheld: (JSONObject) -> Boolean = { false }): List<JSONObject> {
+        return NativeTiming.measure(context, "closure") { grantDiscovery.discover(ArtifactReferences.scan(root.toString().reader()), unheld) }
     }
 
-    internal fun closure(roots: List<JSONObject>): List<JSONObject> = NativeTiming.measure(context, "closure") { grantDiscovery.discover(roots) }
+    internal fun closure(roots: List<JSONObject>, unheld: (JSONObject) -> Boolean = { false }): List<JSONObject> = NativeTiming.measure(context, "closure") { grantDiscovery.discover(roots, unheld) }
 
     fun put(bytes: ByteArray, schema: String, media: String, version: Int = 1): JSONObject {
         val sha = digest(bytes)
@@ -1271,7 +1297,10 @@ class NativeComposition(val context: Context) {
         requireActiveImport()
         val existing = runCatching { observeForUi(bookId) }.getOrNull()
         VoiceReadingPolicy.profileToOpen(existing) {
-                if (RemoteProfiles.catalogOnly(route, Stage.VOICE) || ModelPacks(context).selected(VoiceRouting.moduleForLanguage(language)))
+                if (
+                    RemoteProfiles.catalogOnly(route, Stage.VOICE) ||
+                        ModelPacks(context).selected(VoiceRouting.moduleForLanguage(language))
+                )
                     ModelPacks(context)
                         .pinnedProfile(VoiceRouting.moduleForLanguage(language), JSONObject())
                 else baselineProfile("voice", JSONObject())

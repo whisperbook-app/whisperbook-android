@@ -356,7 +356,10 @@ class PreparationService : Service() {
                     voiceCatalog!!.getLong("expanded_bytes") + 8L * 1024 * 1024
                 )
             val availableProfile =
-                if (remoteVoice) packs.pinnedProfile(voiceModule!!, JSONObject())
+                // Only where the pack is absent: profile() also names the voice runtime's library
+                // folder, which a remote-Voice book that falls back to local needs after an update.
+                if (remoteVoice && !packs.installed(voiceModule!!))
+                    packs.pinnedProfile(voiceModule, JSONObject())
                 else packs.profile(voiceModule!!, JSONObject())
             check(
                 NativeComposition.canonical(availableProfile.getJSONArray("model_assets")) ==
@@ -465,6 +468,7 @@ class PreparationService : Service() {
                     "The book’s assigned offline voice is unavailable. Restore it before preparing this book."
                 )
         val bookRoute = StageRoute.parse(book.optJSONObject("route"))
+        val unheld = composition.unheldModels(book)
         val grants = book.getJSONArray("grants")
         val all = (0 until grants.length()).map { grants.getJSONObject(it) }.toMutableList()
         // Version 2 states each voice's gender, so Voice can suggest by gender.
@@ -522,7 +526,7 @@ class PreparationService : Service() {
             val features = if (operation == "conductor.plan_window") listOf(WindowReader.FEATURE) else emptyList()
             if (windowPath) operationStatus("Checking saved inputs", "host.grants.$operation")
             val inputs = if (directWindowGrants) listOf("reading_book", "segmentation", "attribution", "voice_assignment").map { payload.getJSONObject(it) }
-                else if (windowPath) composition.operationGrants(payload) else all
+                else if (windowPath) composition.operationGrants(payload, unheld) else all
             val output =
                 composition.invoke(
                     module,
@@ -540,7 +544,7 @@ class PreparationService : Service() {
             return output
         }
         fun prepareVoice(operation: String, payload: JSONObject, voiceSettings: JSONObject = settings): () -> List<JSONObject> =
-            composition.preparedInvocation("voice", operation, payload, composition.operationGrants(payload), voiceSettings, executionProfile, bookRoute, book.getString("id"))
+            composition.preparedInvocation("voice", operation, payload, composition.operationGrants(payload, unheld), voiceSettings, executionProfile, bookRoute, book.getString("id"))
         if (windowPath) {
             book.put("voices", JSONArray(voices.map {
                 JSONObject().put("name", it.name).put("language", it.language).put("label", it.label)
@@ -714,7 +718,7 @@ class PreparationService : Service() {
             val ref = effectiveScripts.optJSONObject(chapterId) ?: continue
             status("preparing", "Checking chapter ${readingOrder.indexOf(chapterId) + 1} of ${readingOrder.size}",
                 operation = "host.closure.script", chapterIndex = readingOrder.indexOf(chapterId) + 1, chapterCount = readingOrder.size)
-            for (dependency in composition.closure(ref)) if (
+            for (dependency in composition.closure(ref, unheld)) if (
                 all.none { it.optString("sha256") == dependency.getString("sha256") }
             )
                 all.add(dependency)
@@ -839,7 +843,7 @@ class PreparationService : Service() {
                     ?: currentSnapshot
                         .getJSONObject("script_refs")
                         .getJSONObject(target.getString("chapter_id"))
-            for (dependency in composition.closure(scriptRef)) if (
+            for (dependency in composition.closure(scriptRef, unheld)) if (
                 all.none { it.getString("sha256") == dependency.getString("sha256") }
             )
                 all.add(dependency)
@@ -1073,6 +1077,7 @@ class PreparationService : Service() {
     ) {
         // The storyteller's voice: the listener's, else the one Voice suggests below.
         var voice = selectedVoice
+        val unheld = composition.unheldModels(book)
         val id = book.getString("id")
         val order = ReaderLibrary.objects(book.getJSONObject("reading").getJSONArray("chapters")).map { it.getString("chapter_id") }
         // An explicitly completed step in this invocation's DAG, never an authority cache.
@@ -1362,7 +1367,7 @@ class PreparationService : Service() {
                             check(scriptRef.getLong("byte_length") <= WindowReader.MAX_BYTES)
                             check(composition.artifact(scriptRef).getJSONArray("utterances").length() <= 64)
                             status("preparing", "Checking the next part’s saved inputs", operation = "host.grants.fragment", chapterIndex = index, chapterCount = order.size)
-                            val grants = composition.closure(fragment)
+                            val grants = composition.closure(fragment, unheld)
                             val registrationHead = composition.windowHead(id)
                             val registrationPage = composition.windowPage(registrationHead, "chapters", chapter = chapterId, maxItems = 1)
                             if (registrationPage.optBoolean("reset_required")) continue@preparation
@@ -1471,7 +1476,7 @@ class PreparationService : Service() {
                             }
                         }
                         val registration = JSONObject().put("artifacts", JSONArray().put(voiced.renderRef))
-                            .put("input_artifacts", JSONArray(composition.closure(voiced.renderRef)))
+                            .put("input_artifacts", JSONArray(composition.closure(voiced.renderRef, unheld)))
                         status("preparing", "Checking and finishing the next recording", priorReady, total, operation = "conductor.accept_artifacts")
                         composition.commandBounded(id, "accept_artifacts", registration)
                         currentCoroutineContext().ensureActive()
@@ -1487,7 +1492,7 @@ class PreparationService : Service() {
                         status("preparing", "Saving the next recording", operation = "conductor.adopt_take")
                         composition.commandBounded(id, "adopt_take", JSONObject().put("logical_utterance_id", target.getString("logical_utterance_id"))
                             .put("take", voiced.takeRef).put("derivation_key", target.getString("wanted_key"))
-                            .put("input_artifacts", JSONArray(composition.closure(listOf(voiced.takeRef, voiced.timing))))
+                            .put("input_artifacts", JSONArray(composition.closure(listOf(voiced.takeRef, voiced.timing), unheld)))
                             .put("timing", voiced.timing).put("quality", JSONObject().put("accepted", true).put("diagnostic", false)
                                 .put("reason", if (neural) "Actual offline ${if (voiceModule == "voice-fr") "Piper French" else "Supertonic 3"} neural speech; app speech quality not reviewed"
                                     else "Actual offline Android system voice; speech quality not reviewed")))

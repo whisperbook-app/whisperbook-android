@@ -264,50 +264,93 @@ class GrantDiscoveryAcceptanceTest {
 
     private fun context() = ApplicationProvider.getApplicationContext<Context>()
 
-    /** A model file of a bundled catalog, which the emulator's store must not hold for these tests. */
-    private fun catalogModel(): JSONObject {
-        val ref = ModelPacks(context()).refs("voice").first()
+    /** A model file of the voice pack's catalog, which the emulator's store must not hold. */
+    private fun catalogModel(module: String = "voice"): JSONObject {
+        val ref = ModelPacks(context()).refs(module).first()
         val file = File(NativeComposition(context()).store, "objects/${ref.getString("sha256")}")
-        assumeFalse("the voice pack's file is installed here", file.exists())
+        assumeFalse("the $module pack's file is installed here", file.exists())
         return ref
     }
 
-    @Test
-    fun unheld_catalog_model_is_granted_without_file() {
-        val ref = catalogModel()
-        val grants = NativeComposition(context()).operationGrants(JSONObject().put("model", ref))
-        assertEquals(listOf(key(ref)), grants.map(::key))
+    private fun book(vararg remote: String): JSONObject =
+        JSONObject().put("language", "en").apply {
+            if (remote.isNotEmpty())
+                put("route", JSONObject().put("remote", JSONArray(remote.toList())).put("pairing_id", "p"))
+        }
+
+    private fun grants(book: JSONObject, ref: JSONObject): List<JSONObject> {
+        val host = NativeComposition(context())
+        return host.operationGrants(JSONObject().put("model", ref), host.unheldModels(book))
     }
 
-    @Test
-    fun unheld_unknown_model_still_fails() {
-        val ref =
-            JSONObject(catalogModel().toString()).put("sha256", UUID.randomUUID().toString().let {
-                MessageDigest.getInstance("SHA-256").digest(it.toByteArray()).joinToString("") { b -> "%02x".format(b) }
-            })
-        val failure =
-            runCatching { NativeComposition(context()).operationGrants(JSONObject().put("model", ref)) }
-                .exceptionOrNull()
+    private fun assertIntegrityFailure(block: () -> Unit) {
+        val failure = runCatching(block).exceptionOrNull()
         assertNotNull(failure)
         assertTrue(failure!!.message!!.contains("Artifact integrity check failed"))
     }
 
     @Test
+    fun unheld_catalog_model_is_granted_without_file() {
+        val ref = catalogModel()
+        assertEquals(listOf(key(ref)), grants(book("voice"), ref).map(::key))
+    }
+
+    @Test
+    fun unheld_unknown_model_still_fails() {
+        val ref =
+            JSONObject(catalogModel().toString())
+                .put("sha256", "d".repeat(64))
+        assertIntegrityFailure { grants(book("voice"), ref) }
+    }
+
+    @Test
     fun present_model_file_is_still_verified() {
         val ref = catalogModel()
-        val composition = NativeComposition(context())
-        val file = File(composition.store, "objects/${ref.getString("sha256")}")
+        val file = File(NativeComposition(context()).store, "objects/${ref.getString("sha256")}")
         file.parentFile!!.mkdirs()
         file.writeBytes(byteArrayOf(1, 2, 3))
         try {
-            val failure =
-                runCatching { composition.operationGrants(JSONObject().put("model", ref)) }
-                    .exceptionOrNull()
-            assertNotNull(failure)
-            assertTrue(failure!!.message!!.contains("Artifact integrity check failed"))
+            assertIntegrityFailure { grants(book("voice"), ref) }
         } finally {
             file.delete()
         }
+    }
+
+    @Test
+    fun aNoRouteBookWithAnAbsentCatalogModelStillFails() {
+        val ref = catalogModel()
+        assertIntegrityFailure { grants(book(), ref) }
+        // A bare call, with no book, grants nothing unheld either.
+        assertIntegrityFailure {
+            NativeComposition(context()).operationGrants(JSONObject().put("model", ref))
+        }
+        // A route that runs only Document remotely names no model file.
+        assertIntegrityFailure { grants(book("document"), ref) }
+    }
+
+    @Test
+    fun aRemoteBooksAbsentModelOutsideItsPinnedProfileIsNotGranted() {
+        // A catalog file of the Cast ranker pack, in a book whose route runs only Voice.
+        val ref = catalogModel("cast-ranker")
+        assertIntegrityFailure { grants(book("voice"), ref) }
+    }
+
+    @Test
+    fun aRemoteCastBookGrantsItsPinnedCastProfilesAbsentModel() {
+        val ref = catalogModel("cast-ranker")
+        val cast = JSONObject().put("model_assets", JSONArray().put(ref))
+        val remote = book("cast").put("cast_profile", cast)
+        assertEquals(listOf(key(ref)), grants(remote, ref).map(::key))
+    }
+
+    @Test
+    fun pinnedProfileNeedsNoInstalledMarker() {
+        val packs = ModelPacks(context())
+        val module = CastRouting.RANKER
+        assertFalse(packs.installed(module))
+        val profile = packs.pinnedProfile(module, JSONObject())
+        val assets = profile.getJSONArray("model_assets")
+        assertEquals(packs.refs(module).map(::key), (0 until assets.length()).map { key(assets.getJSONObject(it)) })
     }
 
     @Test
@@ -321,11 +364,12 @@ class GrantDiscoveryAcceptanceTest {
                 .put("schema_id", "whisperbook.model_asset")
                 .put("schema_version", 1)
         val root = fixture.node("root", model)
-        val discovery = GrantDiscovery(fixture::resolve, unheld = { it.getString("sha256") == "e".repeat(64) })
-        assertEquals(listOf(root, model).map(::key), discovery.discover(listOf(root)).map(::key))
+        val discovery = GrantDiscovery(fixture::resolve)
+        val unheld = { ref: JSONObject -> ref.getString("sha256") == "e".repeat(64) }
+        assertEquals(listOf(root, model).map(::key), discovery.discover(listOf(root), unheld).map(::key))
         assertNull(fixture.resolutions[key(model)])
-        // Without the predicate the same absent file fails as before.
-        assertTrue(runCatching { GrantDiscovery(fixture::resolve).discover(listOf(root)) }.isFailure)
+        // The predicate is per call: the next call, with none, fails as before on the shared cache.
+        assertTrue(runCatching { discovery.discover(listOf(root)) }.isFailure)
     }
 
     private fun legacyClosure(fixture: Fixture, roots: List<JSONObject>): List<JSONObject> {

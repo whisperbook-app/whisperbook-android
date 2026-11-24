@@ -1,6 +1,9 @@
 package com.whisperbook.modular
 
-/** Raised when a remote Voice book would name model files that this app's Conductor cannot take unheld. */
+/**
+ * Raised when a remote Voice book would name model files that this app's Conductor cannot take
+ * unheld.
+ */
 class UnheldModelsUnsupported :
     IllegalStateException(
         "This app's library cannot yet read a story whose voices run on your server. Update the app."
@@ -17,8 +20,10 @@ internal object RemoteProfiles {
     /** Whether [stage]'s profile is pinned from the catalog, never from installed files. */
     fun catalogOnly(route: StageRoute, stage: Stage): Boolean = stage in route.remote
 
-    /** A route with Voice takes render requests that name unheld model files; [supported] is asked
-     * only then, so a book with no route never asks the Conductor. */
+    /**
+     * A route with Voice takes render requests that name unheld model files; [supported] is asked
+     * only then, so a book with no route never asks the Conductor.
+     */
     fun requireUnheldSupport(route: StageRoute, supported: () -> Boolean) {
         if (Stage.VOICE in route.remote && !supported()) throw UnheldModelsUnsupported()
     }
