@@ -26,6 +26,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import com.whisperbook.modular.R
+import com.whisperbook.modular.Stage
+import com.whisperbook.modular.StageRoute
 
 /** What belongs to the open story alone: shown inside it, reached from the reading page. */
 internal data class StorySettings(
@@ -48,12 +50,33 @@ internal data class StorySettings(
     val longBook: Boolean,
     val hasNextPart: Boolean,
     val allPeopleShown: Boolean,
-    /** Where this story's characters or voices come from, when a server runs them. */
+    /** The server that runs this story's characters or voices, when it has a route. */
     val server: ServerLine? = null,
+    /** Where the page says this story's work happens. */
+    val place: StoryPlace = StoryPlace.DEVICE,
 )
 
-/** A server that runs a stage of this story; [voice] says Voice, else Cast alone. */
-internal data class ServerLine(val server: String, val voice: Boolean)
+/** The paired server a routed story's stages run on, by its host. */
+internal data class ServerLine(val server: String)
+
+/**
+ * Where the page says a story's work happens: "On this device" only for a story with no route; a
+ * routed story names what its server makes (its voices, else its characters).
+ */
+internal enum class StoryPlace {
+    DEVICE,
+    CHARACTERS_ON_SERVER,
+    VOICES_ON_SERVER;
+
+    companion object {
+        fun of(route: StageRoute): StoryPlace =
+            when {
+                Stage.VOICE in route.remote -> VOICES_ON_SERVER
+                route.remote.isNotEmpty() -> CHARACTERS_ON_SERVER
+                else -> DEVICE
+            }
+    }
+}
 
 internal data class ChapterToggle(val id: String, val title: String, val included: Boolean)
 
@@ -110,30 +133,37 @@ internal fun BookScreen(
                     onApp = actions.onAppSettings,
                     Modifier.padding(start = Measure.TextStart, end = Measure.TextEnd, top = Measure.GapSmall),
                 )
+                val server = story.server?.server ?: stringResource(R.string.the_server)
                 PageHeader(
                     story.title,
                     below =
-                        stringResource(
-                            if (story.french) R.string.story_language_fr
-                            else R.string.story_language_en
-                        ),
+                        when (story.place) {
+                            StoryPlace.DEVICE ->
+                                stringResource(
+                                    if (story.french) R.string.story_language_fr
+                                    else R.string.story_language_en
+                                )
+                            StoryPlace.VOICES_ON_SERVER ->
+                                stringResource(R.string.story_language_en_voices, server)
+                            StoryPlace.CHARACTERS_ON_SERVER ->
+                                stringResource(
+                                    if (story.french) R.string.story_language_fr_characters
+                                    else R.string.story_language_en_characters,
+                                    server,
+                                )
+                        },
                 )
                 Column(
                     Modifier.padding(start = Measure.TextStart, end = Measure.TextEnd),
                     verticalArrangement = Arrangement.spacedBy(Measure.GapSmall),
                 ) {
                     story.legacyWarning?.let { Text(it, style = Type.Secondary, color = wb.ink) }
-                    story.server?.let {
+                    if (story.place != StoryPlace.DEVICE)
                         Text(
-                            stringResource(
-                                if (it.voice) R.string.story_voices_from
-                                else R.string.story_characters_from,
-                                it.server,
-                            ),
+                            stringResource(R.string.story_server_copy, server),
                             style = Type.Secondary,
                             color = wb.soft,
                         )
-                    }
                     Narration(story, actions)
                     Chapters(story, actions)
                     Changes(story, actions)

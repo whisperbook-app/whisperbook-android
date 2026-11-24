@@ -303,4 +303,49 @@ class OffloadRulesTest {
         assertFalse(Offload.shouldRetry(retryable = false, attempt = 1, maxAttempts = 3))
         assertFalse(Offload.shouldRetry(retryable = false, attempt = 1, maxAttempts = 100))
     }
+
+    @Test
+    fun pairing_again_as_the_same_client_keeps_the_pairing_id() {
+        // Companion's invite rotation: the same client, its books kept, a new token.
+        assertEquals("p-1", Offload.pairingIdFor("phone" to "p-1", "phone") { "fresh" })
+        // Another client, or nothing paired: a new pairing.
+        assertEquals("fresh", Offload.pairingIdFor("phone" to "p-1", "tablet") { "fresh" })
+        assertEquals("fresh", Offload.pairingIdFor(null, "phone") { "fresh" })
+    }
+
+    @Test
+    fun only_a_pairing_as_another_client_replaces_the_current_one() {
+        assertFalse(Offload.replacesPairing(null, "phone"))
+        assertFalse(Offload.replacesPairing("phone", "phone"))
+        assertTrue(Offload.replacesPairing("phone", "tablet"))
+    }
+
+    @Test
+    fun a_failure_that_is_not_retried_is_forgotten_so_the_next_try_is_a_new_execution() {
+        // Retryable with attempts left: a new attempt of the same execution.
+        assertEquals(
+            Offload.AfterFailure.RETRY,
+            Offload.afterFailure(cancelled = false, retryable = true, attempt = 1, lastRetried = 0, maxAttempts = 3),
+        )
+        // Not retryable, attempts used up, or cancelled: no output exists, so the saved execution
+        // goes and "Try again" submits a new one.
+        assertEquals(
+            Offload.AfterFailure.FORGET,
+            Offload.afterFailure(cancelled = false, retryable = false, attempt = 1, lastRetried = 0, maxAttempts = 3),
+        )
+        assertEquals(
+            Offload.AfterFailure.FORGET,
+            Offload.afterFailure(cancelled = false, retryable = true, attempt = 3, lastRetried = 0, maxAttempts = 3),
+        )
+        assertEquals(
+            Offload.AfterFailure.FORGET,
+            Offload.afterFailure(cancelled = true, retryable = true, attempt = 1, lastRetried = 0, maxAttempts = 3),
+        )
+        // The attempt a retry was just sent for, seen again: thrown as it is, the execution kept
+        // (its next attempt may still run).
+        assertEquals(
+            Offload.AfterFailure.KEEP,
+            Offload.afterFailure(cancelled = false, retryable = true, attempt = 1, lastRetried = 1, maxAttempts = 3),
+        )
+    }
 }

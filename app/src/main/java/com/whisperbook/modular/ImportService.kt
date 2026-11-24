@@ -204,8 +204,9 @@ private suspend fun NativeComposition.importOnWorkerLocked(
                 ) delay(25)
             }
             // Ended without a book (cancel, kill, timeout, failure): what the attempt owed a server
-            // can be sent now. A saved book's entry went when its record was saved.
-            if (!succeeded) runCatching { deletion.endAttempt(id) }
+            // can be sent now. A saved book's entry went when its record was saved. An import with
+            // no route owes nothing and takes no lock for it (check 1).
+            if (!succeeded && RemoteImport.owesServer(route)) runCatching { deletion.endAttempt(id) }
         }
     }
 }

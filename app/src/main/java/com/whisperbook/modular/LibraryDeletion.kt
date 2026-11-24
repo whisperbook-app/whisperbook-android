@@ -186,6 +186,20 @@ internal class LibraryDeletion(
         if (changed != owed) writePendingRemote(changed)
     }
 
+    /**
+     * Before the pairing [pairingId] is forgotten or replaced (a disconnect, or a pairing as another
+     * client): asks now, on the caller's thread, for every copy still owed. Returns how many
+     * stories' copies stay on that server: those it could not be told of, and those an import still
+     * works on. Takes no lock when nothing is owed.
+     */
+    fun sendOwed(pairingId: String): Int {
+        if (!pendingRemote.exists()) return 0
+        // An attempt that is no longer running owes its copy now, as at a resume.
+        runCatching { host.locked { unmark { !host.attemptRunning(it) } } }
+        sendPending()
+        return pendingRemote().values.count { it.pairing == pairingId }
+    }
+
     /** Notes that [bookId]'s server copy is still to be removed, with the pairing it was sent to. */
     private fun queueRemote(bookId: String) {
         val pairing = host.remoteRoute(bookId) ?: return
@@ -273,7 +287,8 @@ internal class LibraryDeletion(
     fun resume(): Sweep? =
         synchronized(ONE_AT_A_TIME) {
             // An attempt that is no longer running (killed, cancelled, timed out) owes its copy now.
-            host.locked { unmark { !host.attemptRunning(it) } }
+            // Nothing owed (a phone that never sent a book to a server): no lock is taken (check 1).
+            if (pendingRemote.exists()) host.locked { unmark { !host.attemptRunning(it) } }
             val unfinished =
                 books
                     .listFiles()

@@ -126,20 +126,33 @@ class CompanionClient(context: Context) {
         require(books.all { it.isNotBlank() } && books.distinct().size == books.size)
         val selected = bookId?.takeIf { it in books } ?: books.singleOrNull()
         // Persist even if the requested book was absent: the one-time token has been consumed.
-        val connection =
-            Connection(
-                normalized,
-                pin,
-                token,
-                clientId,
-                books,
-                selected,
-                UUID.randomUUID().toString(),
-            )
-        saveConnection(connection)
+        val connection = savePaired(normalized, pin, token, clientId, books, selected)
         if (bookId != null && bookId !in books)
             error("This pairing does not grant the selected book; choose an authorized book")
         return connection.summary()
+    }
+
+    /**
+     * Saves a pairing the server granted. Pairing again as the same client (Companion's `invite`
+     * rotation: the same client, its books kept, the old token dead) keeps the current pairing id,
+     * so books' routes and the deletions owed to that server carry over; another client gets a new
+     * one.
+     */
+    private fun savePaired(
+        endpoint: String,
+        pin: String,
+        token: String,
+        clientId: String,
+        books: List<String>,
+        selected: String?,
+    ): Connection {
+        val current = runCatching { loadConnection() }.getOrNull()
+        val pairingId =
+            Offload.pairingIdFor(current?.let { it.clientId to it.pairingId }, clientId) {
+                UUID.randomUUID().toString()
+            }
+        return Connection(endpoint, pin, token, clientId, books, selected, pairingId)
+            .also(::saveConnection)
     }
 
     fun selectBook(bookId: String): ConnectionSummary {
@@ -152,7 +165,10 @@ class CompanionClient(context: Context) {
      * Removes local credentials. Remote executions keep running and can be resumed after re-pairing
      * as the same server-side client; this is not an implicit remote cancellation/revocation.
      */
-    fun disconnect() = credentialIo { credentials.delete() }
+    fun disconnect() = credentialIo {
+        loaded = null
+        credentials.delete()
+    }
 
     fun capabilities(): JSONObject {
         val c = requireConnection(false)
@@ -231,8 +247,10 @@ class CompanionClient(context: Context) {
     }
 
     /** Whether the server lets this phone create its own books. */
-    fun ownBooks(): Boolean {
-        val features = cachedCapabilities(requireConnection(false)).optJSONArray("features")
+    fun ownBooks(): Boolean = ownBooks(cachedCapabilities(requireConnection(false)))
+
+    private fun ownBooks(capabilities: JSONObject): Boolean {
+        val features = capabilities.optJSONArray("features")
         return features != null &&
             (0 until features.length()).any { features.optString(it) == "client_books" }
     }
@@ -376,12 +394,15 @@ class CompanionClient(context: Context) {
         onEvent: (JSONObject) -> Unit = {},
         bookId: String? = null,
     ): JSONObject {
+        // The pairing record is read once for the whole call, and what the server holds is worked
+        // out once: every check, upload and download below reuses them.
         val paired = requireConnection(bookId == null)
         // With a book of its own the work runs in that book, made on the server from the local id.
         val c = paired.forBook(bookId)
-        validateOffloadRequest(request) { adapter, shas ->
-            Offload.holds(residentModelAssets()[adapter], shas)
-        }
+        val capabilities = cachedCapabilities(c)
+        val residentAll = residentModelAssets(capabilities)
+        val holds = { adapter: String, shas: List<String> -> Offload.holds(residentAll[adapter], shas) }
+        validateOffloadRequest(request, holds)
         val immutableRequest = JSONObject(canonical(request))
         val job = job(c, localKey, immutableRequest)
         val inputs = immutableRequest.getJSONArray("input_artifacts")
@@ -390,10 +411,9 @@ class CompanionClient(context: Context) {
                 inputs.getJSONObject(it).let { ref -> ref.getString("sha256") to ref }
             }
         val resident =
-            residentModelAssets()[
-                immutableRequest.getJSONObject("execution_profile").getString("adapter_id")]
+            residentAll[immutableRequest.getJSONObject("execution_profile").getString("adapter_id")]
                 ?: emptySet()
-        val ownBook = bookId != null && ownBooks()
+        val ownBook = bookId != null && ownBooks(capabilities)
         val submitted =
             Offload.submit(
                 references.keys.toList(),
@@ -452,7 +472,7 @@ class CompanionClient(context: Context) {
                     ) {
                         "Remote execution changed the requested profile"
                     }
-                    materialize(c, immutableRequest, result, storeBytes)
+                    materialize(c, immutableRequest, result, holds, storeBytes)
                     return result
                 }
                 "failed",
@@ -462,19 +482,26 @@ class CompanionClient(context: Context) {
                     // A job a server restart interrupted is reported failed and retryable: one
                     // explicit retry per attempt (a new attempt of the same execution, never a new
                     // execution), as many as the server allows; then the failure as it is.
-                    if (
-                        snapshot.getString("state") == "failed" &&
-                            attempt > lastRetried &&
-                            Offload.shouldRetry(
-                                error.optBoolean("retryable", false),
-                                attempt,
-                                cachedCapabilities(c).optJSONObject("limits")?.optInt("max_attempts", 0) ?: 0,
-                            )
+                    when (
+                        Offload.afterFailure(
+                            cancelled = snapshot.getString("state") == "cancelled",
+                            retryable = error.optBoolean("retryable", false),
+                            attempt = attempt,
+                            lastRetried = lastRetried,
+                            maxAttempts =
+                                capabilities.optJSONObject("limits")?.optInt("max_attempts", 0) ?: 0,
+                        )
                     ) {
-                        control(localKey, "retry-$attempt", "retry", bookId)
-                        // The same failed attempt seen again (the retry changed nothing): not asked again.
-                        lastRetried = attempt
-                        continue
+                        Offload.AfterFailure.RETRY -> {
+                            controlFor(c, localKey, "retry-$attempt", "retry")
+                            // The same failed attempt seen again (the retry changed nothing): not
+                            // asked again.
+                            lastRetried = attempt
+                            continue
+                        }
+                        // No output exists: the next try is a new execution, not this failure again.
+                        Offload.AfterFailure.FORGET -> forgetJob(c, localKey)
+                        Offload.AfterFailure.KEEP -> Unit
                     }
                     throw RemoteExecutionException(error, receipt)
                 }
@@ -532,7 +559,15 @@ class CompanionClient(context: Context) {
             "Only cancel/retry controls are supported"
         }
         require(commandKey.isNotBlank())
-        val c = requireConnection(bookId == null).forBook(bookId)
+        return controlFor(requireConnection(bookId == null).forBook(bookId), localKey, commandKey, action)
+    }
+
+    private fun controlFor(
+        c: Connection,
+        localKey: String,
+        commandKey: String,
+        action: String,
+    ): JSONObject {
         val job = existingJob(c, localKey)
         val prior = database { db ->
             db.rawQuery(
@@ -621,12 +656,13 @@ class CompanionClient(context: Context) {
         c: Connection,
         request: JSONObject,
         result: JSONObject,
+        holds: (adapter: String, shas: List<String>) -> Boolean,
         writer: (JSONObject, ByteArray) -> Unit,
     ) =
         materializeWith(
             request,
             result,
-            holds = { adapter, shas -> Offload.holds(residentModelAssets()[adapter], shas) },
+            holds = holds,
             fetch = { request(c.endpoint, c.pin, c.token, "GET", artifactPath(c, it)) },
             writer = writer,
         )
@@ -672,6 +708,15 @@ class CompanionClient(context: Context) {
                 db.endTransaction()
             }
         }
+    }
+
+    /**
+     * A failed or cancelled execution that is not retried leaves no output: its saved row and
+     * controls go, so the same stage asked again submits a new execution.
+     */
+    private fun forgetJob(c: Connection, localKey: String) = database {
+        it.execSQL("DELETE FROM jobs WHERE scope=? AND local_key=?", arrayOf(c.scope(), localKey))
+        it.execSQL("DELETE FROM controls WHERE scope=? AND local_key=?", arrayOf(c.scope(), localKey))
     }
 
     private fun existingJob(c: Connection, localKey: String): Job = database {
@@ -728,6 +773,7 @@ class CompanionClient(context: Context) {
     }
 
     private fun saveConnection(c: Connection) = credentialIo {
+        loaded = null
         val document =
             JSONObject()
                 .put("endpoint", c.endpoint)
@@ -752,8 +798,39 @@ class CompanionClient(context: Context) {
         }
     }
 
+    /** How many times the pairing record was read and decrypted; tests count them. */
+    @Volatile internal var connectionLoads = 0
+
+    /** The record last read, and the state of its file then (another process may write it). */
+    private class Loaded(val stamp: List<Long>, val connection: Connection)
+
+    @Volatile private var loaded: Loaded? = null
+
+    /** The file's inode, modification time and length: a save writes a new file. */
+    private fun fileStamp(file: File): List<Long> =
+        listOf(
+            runCatching { android.system.Os.stat(file.path).st_ino }.getOrDefault(-1L),
+            file.lastModified(),
+            file.length(),
+        )
+
+    /**
+     * The saved pairing, decrypted once and reused while its file is unchanged: routing asks for
+     * it several times per passage, and each decryption is a keystore call.
+     */
     private fun loadConnection(): Connection? = credentialIo {
-        if (!credentials.baseFile.exists()) return@credentialIo null
+        if (!credentials.baseFile.exists()) {
+            loaded = null
+            return@credentialIo null
+        }
+        val stamp = fileStamp(credentials.baseFile)
+        loaded?.takeIf { it.stamp == stamp }?.let { return@credentialIo it.connection }
+        connectionLoads++
+        decrypt().also { loaded = Loaded(stamp, it) }
+    }
+
+    /** Reads and decrypts the saved pairing; call under [credentialIo]. */
+    private fun decrypt(): Connection {
         val data = credentials.openRead().use { it.readBytes() }
         require(data.size >= 30 && data[0].toInt() == 1 && data[1].toInt() == 12) {
             "Unsupported encrypted pairing record"
@@ -765,7 +842,7 @@ class CompanionClient(context: Context) {
         val endpoint = validateEndpoint(json.getString("endpoint"))
         val pin = validatePin(json.getString("pin"))
         val clientId = json.getString("client_id")
-        Connection(
+        return Connection(
             endpoint,
             pin,
             json.getString("token"),

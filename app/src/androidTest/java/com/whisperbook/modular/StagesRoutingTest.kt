@@ -122,6 +122,65 @@ class StagesRoutingTest {
         assertEquals(0, local.calls)
     }
 
+    /** A server that no longer accepts this phone's token: every question is answered 401. */
+    private class Revoked : ServerFacts {
+        override fun paired() = "https://nas.local:8443" to "p"
+
+        override fun ownBooks(): Boolean = throw CompanionClient.HttpException(401, JSONObject())
+
+        override fun holds(profile: JSONObject): Boolean =
+            throw CompanionClient.HttpException(401, JSONObject())
+
+        override fun refresh() {}
+
+        override fun deleteBook(bookId: String, pairingId: String) {}
+    }
+
+    private fun withModel(profile: JSONObject) =
+        profile.put(
+            "model_assets",
+            JSONArray()
+                .put(
+                    JSONObject()
+                        .put("schema_id", "whisperbook.model_file")
+                        .put("schema_version", 1)
+                        .put("sha256", "c".repeat(64))
+                        .put("media_type", "application/octet-stream")
+                        .put("byte_length", 4)
+                ),
+        )
+
+    @Test
+    fun a_refused_pairing_stops_with_pair_again_and_a_capable_phone_runs_here() {
+        // The ranker pack is not installed on the test emulator, so this phone cannot run it.
+        assumeFalse(ModelPacks(composition.context).installed(CastRouting.RANKER))
+        composition.serverFactsOverride = Revoked()
+        val local = Fake()
+        val remote = Fake()
+        val stopped =
+            runCatching {
+                    run("cast", remoteAll, withModel(profile("en-speaker-ranker-v1", "whisperbook-cast")), local, remote)
+                }
+                .exceptionOrNull()
+        // Not "Waiting for": only a new pairing helps.
+        assertTrue("$stopped", stopped is PairAgain)
+        assertEquals(0, local.calls + remote.calls)
+        // A step this phone can run goes on here, with the same profile.
+        run("cast", remoteAll, withModel(profile("default", "whisperbook-cast")), local, remote)
+        assertEquals(1, local.calls)
+        assertEquals(0, remote.calls)
+        // A 401 answered to the call itself, likewise: stopped, or run here when it can be.
+        composition.serverFactsOverride = null
+        val answered401 = Fake(failure = RemoteErrors.map("cast", "cast.attribute", "p", "https://nas.local:8443",
+            CompanionClient.HttpException(401, JSONObject())))
+        assertTrue(
+            runCatching { run("cast", remoteAll, profile("en-speaker-ranker-v1", "whisperbook-cast"), local, answered401) }
+                .exceptionOrNull() is PairAgain
+        )
+        run("cast", remoteAll, castDefault, local, answered401)
+        assertEquals(2, local.calls)
+    }
+
     @Test
     fun voice_quality_screening_applies_to_remote_results() {
         val flagged =
@@ -246,6 +305,16 @@ class StagesRoutingTest {
         assertTrue(map(java.net.SocketException("reset")) is ServerUnreachable)
         for (status in listOf(502, 503, 504)) assertTrue(
             map(CompanionClient.HttpException(status, JSONObject())) is ServerUnreachable
+        )
+        // A revoked or rotated token: pair again, never wait.
+        assertTrue(map(CompanionClient.HttpException(401, JSONObject())) is PairAgain)
+        // A certificate that is not the pinned one, as the handshake reports it.
+        assertTrue(
+            map(
+                javax.net.ssl.SSLHandshakeException("x").apply {
+                    initCause(java.security.cert.CertificateException("Companion certificate fingerprint mismatch"))
+                }
+            ) is PairAgain
         )
         val http =
             map(

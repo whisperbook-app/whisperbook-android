@@ -42,8 +42,20 @@ internal class ClientFacts(private val client: CompanionClient) : ServerFacts {
  * sends anything: a route is written only after the listener's tap.
  */
 internal object RemoteImport {
-    /** A server the listener can choose for one import, and what it would run. */
-    data class Offer(val server: String, val route: StageRoute)
+    /**
+     * A server the listener can choose for one import: [route] is every stage it holds the models
+     * for (the companion panel's offer, whatever this phone holds); [needed] is the part of it this
+     * phone cannot run itself.
+     */
+    data class Offer(
+        val server: String,
+        val route: StageRoute,
+        val needed: Set<Stage> = route.remote,
+    ) {
+        /** What "Add a story" offers: only the stages this phone cannot run, or nothing. */
+        fun forImport(): Offer? =
+            if (needed.isEmpty()) null else Offer(server, StageRoute(needed, route.pairingId), needed)
+    }
 
     /**
      * The Cast pack a remote route pins, taken from what the server holds and not from this phone's
@@ -57,9 +69,35 @@ internal object RemoteImport {
     }
 
     /**
-     * The stages to offer: Cast when this phone cannot run it and the server holds a Cast model;
-     * Voice, English only (French Voice stays on the phone), when this phone has no Voice pack and
-     * the server holds the voice.
+     * The stages a server can run for an import in [language]: Cast when it holds a Cast model;
+     * Voice, English only (French Voice stays on the phone), when it holds the voice.
+     */
+    fun held(language: String, castHeld: Boolean, voiceHeld: Boolean): Set<Stage> = buildSet {
+        if (castHeld) add(Stage.CAST)
+        if (language == "en" && voiceHeld) add(Stage.VOICE)
+    }
+
+    /**
+     * What [server] (pairing [pairingId]) offers for an import in [language]: every stage it holds,
+     * with the part this phone cannot run marked; null when it holds nothing for the language.
+     */
+    fun offer(
+        server: String,
+        language: String,
+        pairingId: String,
+        castLocal: Boolean,
+        voiceLocal: Boolean,
+        castHeld: Boolean,
+        voiceHeld: Boolean,
+    ): Offer? {
+        val route = route(language, held(language, castHeld, voiceHeld), pairingId) ?: return null
+        return Offer(server, route, stages(language, castLocal, voiceLocal, castHeld, voiceHeld))
+    }
+
+    /**
+     * The stages this phone needs the server for: Cast when this phone cannot run it and the server
+     * holds a Cast model; Voice, English only, when this phone has no Voice pack and the server
+     * holds the voice.
      */
     fun stages(
         language: String,
@@ -71,6 +109,12 @@ internal object RemoteImport {
         if (!castLocal && castHeld) add(Stage.CAST)
         if (language == "en" && !voiceLocal && voiceHeld) add(Stage.VOICE)
     }
+
+    /**
+     * Whether an import with [route] can leave a copy on a server, and so owes its deletion; an
+     * import with no route never touches what is owed (check 1).
+     */
+    fun owesServer(route: StageRoute?): Boolean = route != null && route.remote.isNotEmpty()
 
     /**
      * The route for [stages] on the server named [pairingId]; null when there is nothing to run.

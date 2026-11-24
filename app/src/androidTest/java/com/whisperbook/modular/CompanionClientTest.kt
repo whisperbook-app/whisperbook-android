@@ -233,6 +233,137 @@ class CompanionClientTest {
         }
     }
 
+    private val connectionType = Class.forName("com.whisperbook.modular.CompanionClient\$Connection")
+
+    /** Saves a synthetic pairing through the real encrypted record, as `pair` does. */
+    private fun saveSynthetic(client: CompanionClient, token: String = "t".repeat(32)) {
+        val connection =
+            connectionType.declaredConstructors
+                .first()
+                .apply { isAccessible = true }
+                .newInstance(
+                    "https://127.0.0.1:1",
+                    "a".repeat(64),
+                    token,
+                    "synthetic-android",
+                    listOf("book-a"),
+                    "book-a",
+                    UUID.randomUUID().toString(),
+                )
+        CompanionClient::class
+            .java
+            .getDeclaredMethod("saveConnection", connectionType)
+            .apply { isAccessible = true }
+            .invoke(client, connection)
+    }
+
+    private fun method(name: String, vararg types: Class<*>?) =
+        CompanionClient::class.java.getDeclaredMethod(name, *types).apply { isAccessible = true }
+
+    @Test
+    fun a_forgotten_failed_job_gives_the_next_try_a_new_execution() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val client = CompanionClient(context)
+        saveSynthetic(client)
+        try {
+            val c = method("requireConnection", Boolean::class.javaPrimitiveType).invoke(client, false)
+            val key = "book-a:cast.attribute:${UUID.randomUUID()}"
+            val call = request("cast.attribute", JSONObject().put("n", 1))
+            val job = method("job", connectionType, String::class.java, JSONObject::class.java)
+            fun executionId(): String =
+                job.invoke(client, c, key, JSONObject(CompanionClient.canonical(call))).let {
+                    it.javaClass.getDeclaredMethod("getId").apply { isAccessible = true }.invoke(it) as String
+                }
+            val first = executionId()
+            assertEquals("one execution per request digest", first, executionId())
+            // Failed and not retried: forgotten, so "Try again" submits a new execution.
+            method("forgetJob", connectionType, String::class.java).invoke(client, c, key)
+            assertNotEquals(first, executionId())
+        } finally {
+            client.disconnect()
+        }
+    }
+
+    @Test
+    fun one_connection_load_per_remote_call() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val client = CompanionClient(context)
+        val token = "t".repeat(32)
+        saveSynthetic(client, token)
+        val models =
+            listOf("a", "b", "c").map {
+                JSONObject()
+                    .put("schema_id", "whisperbook.model_file")
+                    .put("schema_version", 1)
+                    .put("sha256", it.repeat(64))
+                    .put("media_type", "application/octet-stream")
+                    .put("byte_length", 78_000_000L)
+            }
+        // What the server said it can do, as asked earlier: it holds the three model files.
+        val capabilities =
+            JSONObject()
+                .put("features", JSONArray().put("client_books"))
+                .put(
+                    "modules",
+                    JSONArray()
+                        .put(
+                            JSONObject()
+                                .put("adapter_id", "whisperbook-voice")
+                                .put(
+                                    "resident_model_assets",
+                                    JSONArray(models.map { JSONObject().put("sha256", it.getString("sha256")) }),
+                                )
+                        ),
+                )
+        val cacheType = Class.forName("com.whisperbook.modular.CompanionClient\$CapabilityCache")
+        val cache =
+            cacheType.declaredConstructors
+                .first()
+                .apply { isAccessible = true }
+                .newInstance(
+                    CompanionClient.sha256("https://127.0.0.1:1\n${"a".repeat(64)}\n$token".toByteArray()),
+                    capabilities,
+                    null,
+                    client.clock(),
+                )
+        CompanionClient::class
+            .java
+            .getDeclaredField("capabilityCache")
+            .apply { isAccessible = true }
+            .set(client, cache)
+        val call = request("voice.synthesize", JSONObject(), models)
+        call.getJSONObject("execution_profile")
+            .put("profile_id", "supertonic3-v1")
+            .put("model_assets", JSONArray(models))
+        try {
+            client.connectionLoads = 0
+            // Validated, journaled, then stopped at the first request (nothing listens here).
+            val failure =
+                runCatching {
+                        client.execute(
+                            "book-x:voice.synthesize:${UUID.randomUUID()}",
+                            call,
+                            { ByteArray(0) },
+                            { _, _ -> },
+                            bookId = "book-x",
+                        )
+                    }
+                    .exceptionOrNull()
+            assertTrue("$failure", failure is java.io.IOException)
+            assertEquals("one load for the whole call", 1, client.connectionLoads)
+            // Reused within a passage while the record is unchanged: routing's questions add none.
+            client.connectionSummary()
+            assertTrue(client.holds(call.getJSONObject("execution_profile")))
+            assertEquals(1, client.connectionLoads)
+            // A new record (paired again) is read again.
+            saveSynthetic(client, token)
+            client.connectionSummary()
+            assertEquals(2, client.connectionLoads)
+        } finally {
+            client.disconnect()
+        }
+    }
+
     @Test
     fun canonicalIdentityUsesExactSafeBytes() {
         assertEquals(

@@ -35,7 +35,11 @@ class LibraryDeletionTest {
         /** Makes every locked section fail, as a write that cannot finish does. */
         var lockedFails = false
 
+        /** How many times the library lock was taken. */
+        var locks = 0
+
         override fun <T> locked(action: () -> T): T {
+            locks++
             if (lockedFails) throw java.io.IOException("no space left")
             return synchronized(this) { action() }
         }
@@ -430,6 +434,59 @@ class LibraryDeletionTest {
         queued.last()()
         assertEquals(emptyList<String>(), host.remoteCalls)
         assertFalse(File(library.home, "pending-remote-deletions").exists())
+    }
+
+    @Test
+    fun a_resume_with_nothing_owed_to_a_server_takes_no_library_lock() {
+        // Check 1: a phone that never paired a server resumes exactly as before the remote work.
+        val library = Library()
+        val host = FakeHost(library)
+        twoCopies(library, host)
+        assertNull(deletion(library, host).resume())
+        assertEquals(0, host.locks)
+        assertEquals(0, deletion(library, host).sendOwed("pairing-1"))
+        assertEquals(0, host.locks)
+    }
+
+    @Test
+    fun owed_copies_are_sent_before_the_pairing_goes() {
+        val library = Library()
+        val host = FakeHost(library)
+        twoCopies(library, host)
+        host.routes["copy-1"] = "pairing-1"
+        val queued = mutableListOf<() -> Unit>()
+        val deletion = deletion(library, host) { queued += it }
+        // Deleted here; the background telling has not run yet.
+        deletion.delete("copy-1")
+        assertEquals(emptyList<String>(), host.remoteCalls)
+
+        // Before a disconnect: sent now, on the caller's thread, and nothing remains owed.
+        assertEquals(0, deletion.sendOwed("pairing-1"))
+        assertEquals(listOf("copy-1"), host.remoteCalls)
+        assertFalse(File(library.home, "pending-remote-deletions").exists())
+    }
+
+    @Test
+    fun copies_that_cannot_be_sent_are_counted_and_kept() {
+        val library = Library()
+        val host = FakeHost(library)
+        val deletion = deletion(library, host) { }
+        val pending = File(library.home, "pending-remote-deletions")
+        deletion.owe("copy-8", "pairing-1", "attempt-1")
+        deletion.endAttempt("attempt-1")
+        deletion.owe("copy-9", "pairing-1", "attempt-2")
+        host.running += "attempt-2"
+        deletion.owe("copy-7", "pairing-0", "attempt-3")
+        deletion.endAttempt("attempt-3")
+        host.serverDown = true
+
+        // copy-8 could not be told, copy-9's import still works on it; copy-7 is another pairing's.
+        assertEquals(2, deletion.sendOwed("pairing-1"))
+        assertTrue(pending.readText().contains("copy-8\tpairing-1"))
+        assertTrue(pending.readText().contains("copy-9\tpairing-1\tattempt-2"))
+
+        // Nothing is owed to another pairing.
+        assertEquals(0, deletion(library, host).sendOwed("pairing-9"))
     }
 
     @Test

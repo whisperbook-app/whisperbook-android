@@ -797,12 +797,7 @@ internal fun MainActivity.ReaderHost() {
                         value =
                             if (storyRoute.remote.isEmpty()) null
                             else
-                                withContext(Dispatchers.IO) {
-                                    ServerLine(
-                                        composition.serverNameForRoute(),
-                                        Stage.VOICE in storyRoute.remote,
-                                    )
-                                }
+                                withContext(Dispatchers.IO) { ServerLine(composition.serverNameForRoute()) }
                     }
                 StorySettings(
                     title = storyTitle(open.optString("name"), open.optString("title")),
@@ -864,6 +859,7 @@ internal fun MainActivity.ReaderHost() {
                     hasNextPart = nextPart != null,
                     allPeopleShown = showAllCharacters,
                     server = storyServer,
+                    place = StoryPlace.of(storyRoute),
                 ).let { story ->
                     BookScreen(
                         story,
@@ -1174,8 +1170,10 @@ internal fun MainActivity.ReaderHost() {
                         },
                     )
         }
-    val serverOffer = offerState.offer
-    // A route chosen earlier that the server no longer offers is dropped, not kept out of sight.
+    // The sheet offers the server only for what this phone cannot run; a route chosen in the
+    // companion panel is still shown, and is kept while the server holds it.
+    val serverOffer = offerState.offer?.forImport()
+    // A route chosen earlier that the server no longer holds is dropped, not kept out of sight.
     LaunchedEffect(addStory, offerState, nextImportRoute) {
         if (addStory && ServerChoices.stale(nextImportRoute, offerState)) nextImportRoute = null
     }
@@ -1287,6 +1285,7 @@ internal fun MainActivity.ReaderHost() {
             language = language,
             route = nextImportRoute,
             offer = { composition.remoteOffer(it) },
+            sendOwed = { composition.sendOwedDeletions() },
             onRoute = { route, server -> chooseRoute(route, server) },
             onOpenLicence = { licenceView = true },
             onDismiss = { companionPanel = false },

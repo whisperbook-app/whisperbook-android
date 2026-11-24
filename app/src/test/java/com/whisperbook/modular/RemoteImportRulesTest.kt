@@ -3,6 +3,7 @@ package com.whisperbook.modular
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class RemoteImportRulesTest {
@@ -89,5 +90,56 @@ class RemoteImportRulesTest {
                 voiceHeld = true,
             ),
         )
+    }
+
+    @Test
+    fun a_phone_that_holds_the_packs_is_offered_what_the_server_holds_in_the_panel() {
+        // The owner's phone runs every model itself: the panel still offers the server.
+        val offer =
+            RemoteImport.offer(
+                "nas.local",
+                "en",
+                "p",
+                castLocal = true,
+                voiceLocal = true,
+                castHeld = true,
+                voiceHeld = true,
+            )!!
+        assertEquals(StageRoute(setOf(Stage.CAST, Stage.VOICE), "p"), offer.route)
+        // "Add a story" offers the server only for what this phone cannot run: nothing here.
+        assertNull(offer.forImport())
+        // French: Cast only, whatever the phone holds.
+        assertEquals(
+            setOf(Stage.CAST),
+            RemoteImport.offer("nas.local", "fr", "p", true, true, castHeld = true, voiceHeld = true)!!
+                .route
+                .remote,
+        )
+        // A server that holds nothing is offered nowhere.
+        assertNull(RemoteImport.offer("nas.local", "en", "p", true, true, castHeld = false, voiceHeld = false))
+    }
+
+    @Test
+    fun add_a_story_offers_only_what_this_phone_cannot_run() {
+        val offer =
+            RemoteImport.offer(
+                "nas.local",
+                "en",
+                "p",
+                castLocal = true,
+                voiceLocal = false,
+                castHeld = true,
+                voiceHeld = true,
+            )!!
+        assertEquals(setOf(Stage.CAST, Stage.VOICE), offer.route.remote)
+        assertEquals(StageRoute(setOf(Stage.VOICE), "p"), offer.forImport()!!.route)
+        assertEquals("nas.local", offer.forImport()!!.server)
+    }
+
+    @Test
+    fun only_an_import_with_a_remote_route_owes_a_server_anything() {
+        assertFalse(RemoteImport.owesServer(null))
+        assertFalse(RemoteImport.owesServer(StageRoute.LOCAL))
+        assertTrue(RemoteImport.owesServer(StageRoute(setOf(Stage.CAST), "p")))
     }
 }

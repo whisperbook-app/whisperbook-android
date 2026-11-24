@@ -32,12 +32,27 @@ internal object ServerChoices {
     }
 
     /**
-     * A chosen route that the answered server no longer offers. A route with fewer stages than the
-     * offer (Voice declined) is still offered.
+     * A chosen route that the answered server no longer holds the models for. [Asked.offer] is what
+     * the server holds, whatever this phone's packs: a route chosen on a phone that runs the models
+     * itself stays. A route with fewer stages than the offer (Voice declined) is still offered.
      */
     fun stale(route: StageRoute?, asked: Asked): Boolean {
         if (route == null || !asked.settled) return false
         val offered = asked.offer?.route ?: return true
         return offered.pairingId != route.pairingId || !offered.remote.containsAll(route.remote)
+    }
+
+    /**
+     * What the companion panel says before a disconnect (or a pairing as another device,
+     * [replacing]) when [count] deleted stories' copies are still on [server]: after it, this phone
+     * cannot delete them.
+     */
+    fun copiesLeft(count: Int, server: String, replacing: Boolean = false): String {
+        val them = if (count == 1) "it" else "them"
+        val stories =
+            if (count == 1) "1 deleted story still has its copy"
+            else "$count deleted stories still have their copies"
+        val after = if (replacing) "Once you pair as another device" else "Once you disconnect"
+        return "$stories on $server, which could not be told to delete $them. $after, this phone cannot delete $them."
     }
 }

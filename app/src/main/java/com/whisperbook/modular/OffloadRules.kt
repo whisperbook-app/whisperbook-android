@@ -71,6 +71,48 @@ internal object Offload {
     fun shouldRetry(retryable: Boolean, attempt: Int, maxAttempts: Int): Boolean =
         retryable && attempt < maxAttempts
 
+    /**
+     * The pairing id a pairing as [clientId] gets: the current one ([current] is its client id and
+     * pairing id) when the phone pairs again as the same client (Companion's `invite` rotation: its
+     * books kept, a new token), so books' routes and owed deletions carry over; [fresh] otherwise.
+     */
+    fun pairingIdFor(current: Pair<String, String>?, clientId: String, fresh: () -> String): String =
+        current?.takeIf { it.first == clientId }?.second ?: fresh()
+
+    /** Whether pairing as [clientId] replaces the current pairing (as [currentClientId]) with another. */
+    fun replacesPairing(currentClientId: String?, clientId: String): Boolean =
+        currentClientId != null && currentClientId != clientId
+
+    /** What a client does with an execution the server reports failed or cancelled. */
+    enum class AfterFailure {
+        /** A new attempt of the same execution. */
+        RETRY,
+        /**
+         * Thrown, and the saved execution forgotten: no output exists, so the next try submits a
+         * new execution instead of observing this failure again.
+         */
+        FORGET,
+        /** Thrown as it is: the attempt a retry was just sent for, seen again; its next may run. */
+        KEEP,
+    }
+
+    /**
+     * A failed execution is retried while [shouldRetry] allows and its [attempt] was not retried yet
+     * ([lastRetried]); one that is cancelled, not retryable, or out of attempts is forgotten.
+     */
+    fun afterFailure(
+        cancelled: Boolean,
+        retryable: Boolean,
+        attempt: Int,
+        lastRetried: Int,
+        maxAttempts: Int,
+    ): AfterFailure =
+        when {
+            cancelled || !shouldRetry(retryable, attempt, maxAttempts) -> AfterFailure.FORGET
+            attempt > lastRetried -> AfterFailure.RETRY
+            else -> AfterFailure.KEEP
+        }
+
     /** The attempt number in an attempt id (`<execution>-attempt-<n>`); 1 when it states none. */
     fun attemptOf(attemptId: String?): Int =
         attemptId?.let { Regex("-attempt-(\\d+)$").find(it)?.groupValues?.get(1)?.toIntOrNull() } ?: 1

@@ -31,6 +31,16 @@ internal class ServerUnreachable(val server: String, cause: IOException) :
 /** The stage can run only on the server, and the server cannot be reached right now. */
 internal class WaitingForServer(val server: String) : IllegalStateException("Waiting for $server")
 
+/**
+ * The server no longer accepts this phone's pairing: its token was revoked or replaced (HTTP 401),
+ * or its certificate is not the pinned one. Waiting cannot help; pairing again does.
+ */
+internal class PairAgain(val server: String, cause: Throwable? = null) :
+    IllegalStateException(
+        "$server no longer accepts this phone's pairing. Pair $server again in Settings, Companion server.",
+        cause,
+    )
+
 /** This phone's own processors, as every stage ran before servers. */
 internal class LocalStages(private val composition: NativeComposition) : Stages {
     override fun execute(
@@ -196,6 +206,58 @@ internal class RemoteStages(
 internal object RemoteErrors {
     private val UNREACHABLE_STATUS = setOf(502, 503, 504)
 
+    /** What a failure of a server call means to the listener. */
+    enum class Kind {
+        /** The server is away (or a connection dropped): waited for, or run here. */
+        UNREACHABLE,
+        /** The server no longer accepts this pairing: only pairing again helps. */
+        PAIR_AGAIN,
+        /** The server answered and refused: its answer, with its code. */
+        REFUSED,
+    }
+
+    /**
+     * [status] is the HTTP status the server answered with, null when it did not answer. A 401 is a
+     * token revoked or replaced; a certificate the pinned trust refused (the pin's check, the
+     * hostname's, the validity) is a server that changed: both need a new pairing.
+     */
+    fun kind(status: Int?, e: Throwable): Kind =
+        when {
+            status == 401 || trustFailed(e) -> Kind.PAIR_AGAIN
+            status == null || status in UNREACHABLE_STATUS -> Kind.UNREACHABLE
+            else -> Kind.REFUSED
+        }
+
+    private fun trustFailed(e: Throwable): Boolean =
+        generateSequence(e) { it.cause }.take(8).any {
+            it is javax.net.ssl.SSLPeerUnverifiedException ||
+                it is java.security.cert.CertificateException
+        }
+
+    /** The HTTP status of a failure the server answered, else null. */
+    fun statusOf(e: Throwable): Int? = (e as? CompanionClient.HttpException)?.status
+
+    fun needsPairing(e: Throwable): Boolean = kind(statusOf(e), e) == Kind.PAIR_AGAIN
+
+    /**
+     * Why an import could not start on [server] ([status] and [code] of its answer, if any): a new
+     * pairing, the server's refusal named by its code, or a server that cannot be reached.
+     */
+    fun startFailure(server: String, status: Int?, code: String?, e: Exception): Exception =
+        when (kind(status, e)) {
+            Kind.PAIR_AGAIN -> PairAgain(server, e)
+            Kind.REFUSED ->
+                IllegalStateException(
+                    "$server refused this import (${code?.takeIf { it.isNotEmpty() } ?: "HTTP $status"}). Try again, or keep it on the phone.",
+                    e,
+                )
+            Kind.UNREACHABLE ->
+                IllegalStateException(
+                    "Cannot reach $server to start this import. Try again, or keep it on the phone.",
+                    e,
+                )
+        }
+
     fun map(
         module: String,
         operation: String,
@@ -220,20 +282,25 @@ internal object RemoteErrors {
                     e.error.optString("code", "unknown"),
                     e.error.optString("message", "Remote execution failed"),
                 )
-            e is CompanionClient.HttpException ->
-                if (e.status in UNREACHABLE_STATUS) ServerUnreachable(server, e)
-                else {
-                    val error = e.response.optJSONObject("error")
-                    ProcessorFailure(
-                        module,
-                        operation,
-                        profileId,
-                        error?.optString("code")?.takeIf { it.isNotEmpty() } ?: "http_${e.status}",
-                        e.message ?: "Companion HTTP ${e.status}",
-                    )
+            else ->
+                when (kind(statusOf(e), e)) {
+                    // Never waited for: the pairing is what must change.
+                    Kind.PAIR_AGAIN -> PairAgain(ServerName.of(server), e)
+                    Kind.REFUSED -> {
+                        val http = e as CompanionClient.HttpException
+                        val error = http.response.optJSONObject("error")
+                        ProcessorFailure(
+                            module,
+                            operation,
+                            profileId,
+                            error?.optString("code")?.takeIf { it.isNotEmpty() } ?: "http_${http.status}",
+                            e.message ?: "Companion HTTP ${http.status}",
+                        )
+                    }
+                    // Any other transport failure is a connection that dropped (a stopped server
+                    // ends a request with "unexpected end of stream", an EOFException): the server
+                    // is waited for.
+                    Kind.UNREACHABLE -> ServerUnreachable(server, e)
                 }
-            // Any other transport failure is a connection that dropped (a stopped server ends a
-            // request with "unexpected end of stream", an EOFException): the server is waited for.
-            else -> ServerUnreachable(server, e)
         }
 }

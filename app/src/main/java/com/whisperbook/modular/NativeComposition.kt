@@ -766,8 +766,9 @@ class NativeComposition(val context: Context) {
 
     /**
      * The server the listener may choose for a new import in [language], and what it would run:
-     * only when it lets this phone own books, this phone cannot run the models itself, and the
-     * server holds them. Asks the server (blocking); null when there is no offer. Sends no book.
+     * every stage it holds the models for when it lets this phone own books, whatever this phone
+     * holds ([RemoteImport.Offer.needed] marks what this phone cannot run, all "Add a story"
+     * offers). Asks the server (blocking); null when there is no offer. Sends no book.
      */
     internal fun remoteOffer(language: String): RemoteImport.Offer? {
         if (!pairingExists()) return null
@@ -785,18 +786,16 @@ class NativeComposition(val context: Context) {
                     CastRouting.npuDevice(CastRouting.deviceSoc()),
                     CastRouting.gpuDevice(CastRouting.deviceSocManufacturer()),
                 )
-            val stages =
-                RemoteImport.stages(
-                    language,
-                    castLocal = castModule != null && packs.installed(castModule),
-                    voiceLocal = packs.installed(VoiceRouting.moduleForLanguage(language)),
-                    castHeld =
-                        RemoteImport.castModule(language) { facts.holds(packs.pinnedProfile(it, JSONObject())) } != null,
-                    voiceHeld = language == "en" && facts.holds(packs.pinnedProfile("voice", JSONObject())),
-                )
-            return RemoteImport.route(language, stages, paired.second)?.let {
-                RemoteImport.Offer(ServerName.of(paired.first), it)
-            }
+            return RemoteImport.offer(
+                ServerName.of(paired.first),
+                language,
+                paired.second,
+                castLocal = castModule != null && packs.installed(castModule),
+                voiceLocal = packs.installed(VoiceRouting.moduleForLanguage(language)),
+                castHeld =
+                    RemoteImport.castModule(language) { facts.holds(packs.pinnedProfile(it, JSONObject())) } != null,
+                voiceHeld = language == "en" && facts.holds(packs.pinnedProfile("voice", JSONObject())),
+            )
         } catch (e: java.util.concurrent.CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -859,11 +858,26 @@ class NativeComposition(val context: Context) {
             throw e
         } catch (e: java.io.IOException) {
             if (isInterruption(e)) throw java.util.concurrent.CancellationException("Interrupted")
-            throw IllegalStateException(
-                "Cannot reach $name to start this import. Try again, or keep it on the phone.",
+            // A token or certificate the server refuses needs a new pairing; another answer is the
+            // server's refusal, named by its code; only no answer is "cannot reach".
+            throw RemoteErrors.startFailure(
+                name,
+                RemoteErrors.statusOf(e),
+                (e as? CompanionClient.HttpException)?.response?.optJSONObject("error")?.optString("code"),
                 e,
             )
         }
+    }
+
+    /**
+     * Before the paired server is forgotten or replaced by another client's pairing: asks it now to
+     * delete every copy still owed to it. Returns how many stories' copies stay there; 0 when none
+     * is paired or nothing is owed (then nothing is built or sent).
+     */
+    internal fun sendOwedDeletions(): Int {
+        if (!pairingExists()) return 0
+        val pairing = serverFacts.paired()?.second ?: return 0
+        return deletion.sendOwed(pairing)
     }
 
     /** Whether a server was ever paired here (a file check; builds nothing). */
@@ -884,13 +898,29 @@ class NativeComposition(val context: Context) {
     internal fun stageWhere(module: String, route: StageRoute, pinnedProfile: JSONObject?): Where {
         val stage = Stage.values().firstOrNull { it.module == module }
         if (stage == null || stage !in route.remote) return Where.LOCAL
-        return StageRouting.where(
-            stage,
-            route,
-            localCapable(module, pinnedProfile),
-            true,
-            serverHolds(stage, pinnedProfile),
-        )
+        return routeStage(stage, route, module, pinnedProfile, reachable = true)
+    }
+
+    /**
+     * Where a routed [stage] runs now. A server that no longer accepts this pairing holds nothing
+     * for a phone that can run the step itself; for one that cannot, waiting would not help, so it
+     * stops with [PairAgain].
+     */
+    private fun routeStage(
+        stage: Stage,
+        route: StageRoute,
+        module: String,
+        pinnedProfile: JSONObject?,
+        reachable: Boolean,
+    ): Where {
+        val capable = localCapable(module, pinnedProfile)
+        val holds =
+            try {
+                serverHolds(stage, pinnedProfile)
+            } catch (e: PairAgain) {
+                if (capable) false else throw e
+            }
+        return StageRouting.where(stage, route, capable, reachable, holds)
     }
 
     /**
@@ -908,6 +938,8 @@ class NativeComposition(val context: Context) {
         } catch (e: java.util.concurrent.CancellationException) {
             throw e
         } catch (e: Exception) {
+            // Not a server that is away: one that refuses this pairing is never waited for.
+            if (RemoteErrors.needsPairing(e)) throw PairAgain(pairedServerName(), e)
             if (!isInterruption(e)) return false
             // Stopping the service ends a wait: keep the interrupt for whoever is sleeping next.
             Thread.currentThread().interrupt()
@@ -945,14 +977,7 @@ class NativeComposition(val context: Context) {
         val profileId = pinnedProfile?.optString("profile_id") ?: ""
         fun decide(reachable: Boolean): Where =
             if (stage == null || stage !in route.remote) Where.LOCAL
-            else
-                StageRouting.where(
-                    stage,
-                    route,
-                    localCapable(module, pinnedProfile),
-                    reachable,
-                    serverHolds(stage, pinnedProfile),
-                )
+            else routeStage(stage, route, module, pinnedProfile, reachable)
         fun execute(where: Where): JSONObject {
             val local = where == Where.LOCAL
             val executionProfile =
@@ -1005,6 +1030,11 @@ class NativeComposition(val context: Context) {
                     where = decide(reachable = false)
                     if (where == Where.WAIT) throw WaitingForServer(ServerName.of(e.server))
                     execute(where)
+                } catch (e: PairAgain) {
+                    // Only a new pairing helps with that server: a phone that can run the step
+                    // runs it here, with the same profile.
+                    if (!localCapable(module, pinnedProfile)) throw e
+                    execute(Where.LOCAL)
                 }
             else execute(where)
         }
@@ -1328,7 +1358,12 @@ class NativeComposition(val context: Context) {
                             .put("source_digest", digest(bytes))
                             .put("name", name)
                             .put("language", language)
-                            .put("route", if (chosenRoute == StageRoute.LOCAL) JSONObject.NULL else chosenRoute.json())
+                            .apply {
+                                // A local import keeps 1.5.x's key ("target": null), so an import cut
+                                // short before the update resumes the same book id (check 1).
+                                if (chosenRoute.remote.isEmpty()) put("target", JSONObject.NULL)
+                                else put("route", chosenRoute.json())
+                            }
                     )
                     .toByteArray()
             )

@@ -21,16 +21,28 @@ private sealed interface ServerStatus {
 
     data object Unreachable : ServerStatus
 
+    /** The server refuses this pairing (its token revoked or replaced, or a new certificate). */
+    data object PairAgain : ServerStatus
+
     /** The server does not list `client_books`: it cannot take this phone's books. */
     data object NoOwnBooks : ServerStatus
 
-    /**
-     * Nothing to run there for this language: the phone runs the models, or the server lacks them.
-     */
+    /** Nothing to run there for this language: the server holds none of its models. */
     data object NothingToRun : ServerStatus
 
     data class Offered(val offer: RemoteImport.Offer) : ServerStatus
 }
+
+/**
+ * A disconnect, or a pairing as another device, held until the listener confirms it: [count]
+ * deleted stories' copies are still on [server].
+ */
+private class Leaving(
+    val count: Int,
+    val server: String,
+    val replacing: Boolean,
+    val proceed: () -> Unit,
+)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -39,6 +51,11 @@ internal fun CompanionPanel(
     language: String,
     route: StageRoute?,
     offer: (String) -> RemoteImport.Offer?,
+    /**
+     * Asks the paired server now to delete the copies owed to it; returns how many stay there.
+     * Blocking: called on an IO worker.
+     */
+    sendOwed: () -> Int,
     onRoute: (StageRoute?, String) -> Unit,
     onOpenLicence: () -> Unit,
     onDismiss: () -> Unit,
@@ -53,6 +70,52 @@ internal fun CompanionPanel(
     var clientId by remember { mutableStateOf(summary?.clientId ?: "android-reader") }
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
+    var leaving by remember { mutableStateOf<Leaving?>(null) }
+    // Before the pairing goes or is replaced by another device's, the copies still owed to its
+    // server are asked for; when some stay there, the listener confirms first.
+    fun beforeLeaving(replacing: Boolean, proceed: () -> Unit) {
+        val server = summary?.endpoint?.let(ServerName::of)
+        busy = true
+        error = null
+        scope.launch {
+            val left = withContext(Dispatchers.IO) { runCatching { sendOwed() }.getOrDefault(0) }
+            busy = false
+            if (left > 0 && server != null) leaving = Leaving(left, server, replacing, proceed)
+            else proceed()
+        }
+    }
+    val disconnect = {
+        busy = true
+        scope.launch {
+            runCatching { withContext(Dispatchers.IO) { client.disconnect() } }
+                .onSuccess {
+                    summary = null
+                    onRoute(null, "")
+                }
+                .onFailure { error = it.message }
+            busy = false
+        }
+        Unit
+    }
+    val pair = {
+        busy = true
+        error = null
+        scope.launch {
+            runCatching {
+                    withContext(Dispatchers.IO) {
+                        client.pair(endpoint, pin, token, clientId)
+                    }
+                }
+                .onSuccess {
+                    summary = it
+                    token = ""
+                    onRoute(null, "")
+                }
+                .onFailure { error = it.message }
+            busy = false
+        }
+        Unit
+    }
     val status by
         produceState<ServerStatus>(ServerStatus.Asking, summary?.pairingId, language) {
             if (summary == null) return@produceState
@@ -66,7 +129,10 @@ internal fun CompanionPanel(
                                 if (client.ownBooks()) ServerStatus.NothingToRun
                                 else ServerStatus.NoOwnBooks
                             }
-                            .getOrDefault(ServerStatus.Unreachable)
+                            .getOrElse {
+                                if (RemoteErrors.needsPairing(it)) ServerStatus.PairAgain
+                                else ServerStatus.Unreachable
+                            }
                 }
         }
     ModalBottomSheet(
@@ -80,7 +146,7 @@ internal fun CompanionPanel(
         ) {
             Text("Companion server", style = MaterialTheme.typography.headlineSmall)
             Text(
-                "Pair a server to run the character and voice models this phone cannot run. Nothing is sent to it until you turn it on for an import.",
+                "Pair a server to run the character and voice models of new imports. Nothing is sent to it until you turn it on for an import.",
                 fontSize = 16.sp,
                 lineHeight = 24.sp,
             )
@@ -125,26 +191,15 @@ internal fun CompanionPanel(
             Button(
                 enabled =
                     !busy &&
+                        leaving == null &&
                         endpoint.startsWith("https://") &&
                         pin.length == 64 &&
                         token.length >= 16,
                 onClick = {
-                    busy = true
-                    error = null
-                    scope.launch {
-                        runCatching {
-                                withContext(Dispatchers.IO) {
-                                    client.pair(endpoint, pin, token, clientId)
-                                }
-                            }
-                            .onSuccess {
-                                summary = it
-                                token = ""
-                                onRoute(null, "")
-                            }
-                            .onFailure { error = it.message }
-                        busy = false
-                    }
+                    // Pairing again as the same device keeps the pairing; as another, it replaces it.
+                    if (Offload.replacesPairing(summary?.clientId, clientId))
+                        beforeLeaving(replacing = true, proceed = pair)
+                    else pair()
                 },
             ) {
                 Text(if (busy) "Pairing…" else "Pair companion")
@@ -184,7 +239,7 @@ internal fun CompanionPanel(
                     if (choice.voice)
                         TextButton(onClick = onOpenLicence) { Text("Supertonic 3 licence") }
                     Text(
-                        "Turning this on sends the next story's text to ${choice.server}, which keeps a copy until you delete the story here.",
+                        "Turning this on sends the next story's text to ${choice.server}, which keeps a copy. Deleting the story here while ${choice.server} is paired deletes that copy.",
                         style = MaterialTheme.typography.bodySmall,
                     )
                 } else
@@ -192,22 +247,40 @@ internal fun CompanionPanel(
                         ServerStatus.Asking -> Text("Asking $server what it can run…")
                         ServerStatus.Unreachable ->
                             Text("$server did not answer. Nothing is sent to it.")
+                        ServerStatus.PairAgain ->
+                            Text(
+                                "$server no longer accepts this phone's pairing. Pair $server again above, with a new token from it. Nothing is sent to it until then."
+                            )
                         ServerStatus.NoOwnBooks ->
                             Text(
                                 "$server cannot take books from this phone (it does not offer client_books), so there is nothing to switch on. Update the companion to use it."
                             )
                         ServerStatus.NothingToRun ->
                             Text(
-                                "Nothing to run on $server for this language: this phone runs the models itself, or $server does not hold them."
+                                "Nothing to run on $server for this language: $server does not hold its character or voice models."
                             )
                         is ServerStatus.Offered -> Unit
                     }
-                TextButton(
-                    onClick = {
-                        client.disconnect()
-                        summary = null
-                        onRoute(null, "")
+                leaving?.let { left ->
+                    Text(
+                        ServerChoices.copiesLeft(left.count, left.server, left.replacing),
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(onClick = { leaving = null }) { Text("Keep this pairing") }
+                        TextButton(
+                            onClick = {
+                                leaving = null
+                                left.proceed()
+                            }
+                        ) {
+                            Text(if (left.replacing) "Pair anyway" else "Disconnect anyway")
+                        }
                     }
+                }
+                TextButton(
+                    enabled = !busy && leaving == null,
+                    onClick = { beforeLeaving(replacing = false, proceed = disconnect) },
                 ) {
                     Text("Disconnect companion")
                 }

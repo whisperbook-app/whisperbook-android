@@ -86,7 +86,7 @@
     <string name="server_switch">Run character and voice models on %1$s</string>
     <string name="server_switch_cast">Run character models on %1$s</string>
     <string name="server_switch_voice">Run voice models on %1$s</string>
-    <string name="server_switch_note">Turning this on sends this story\'s text to %1$s, which keeps a copy until you delete the story here.</string>
+    <string name="server_switch_note">Turning this on sends this story\'s text to %1$s, which keeps a copy. Deleting the story here while %1$s is paired deletes that copy.</string>
     <string name="licence_title">Before %1$s speaks for you</string>
     <string name="licence_note">%1$s will make the voice with Supertonic 3, a model licensed under OpenRAIL-M. You must not use it, or what it makes, for the uses below.</string>
     <string name="licence_read_full">Read the full licence</string>
@@ -95,8 +95,7 @@
     <string name="licence_save_failed">The acceptance could not be saved, so the voice stays on this phone.</string>
     <string name="licence_accept">I accept these restrictions</string>
     <string name="licence_decline">Not now, keep the voice on this phone</string>
-    <string name="story_voices_from">Voices come from %1$s</string>
-    <string name="story_characters_from">Characters come from %1$s</string>
+    <string name="story_server_copy">%1$s keeps a copy of this story\'s text. Deleting the story here while %1$s is paired deletes that copy.</string>
     <string name="offload_keep_local">Keep this import on the phone</string>
 
     <!-- A chapter being read -->
@@ -272,6 +271,9 @@
     <string name="delete_failed">The book could not be deleted. Try again.</string>
     <string name="story_language_en">English · On this device</string>
     <string name="story_language_fr">French · On this device</string>
+    <string name="story_language_en_voices">English · Voices on %1$s</string>
+    <string name="story_language_en_characters">English · Characters on %1$s</string>
+    <string name="story_language_fr_characters">French · Characters on %1$s</string>
     <string name="settings_preparation">Narration</string>
     <string name="try_preparing_again">Try preparing again</string>
     <string name="settings_chapters">Chapters read aloud</string>

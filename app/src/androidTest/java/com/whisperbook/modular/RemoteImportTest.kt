@@ -124,10 +124,25 @@ class RemoteImportTest {
         CastRouting.MODULES.forEach { packs.select(it, false) }
     }
 
+    /** The names these tests give the books they make, an interrupted run's included. */
+    private val testBook =
+        Regex(
+            "(Offered|Chosen|Choisi|Refused|Empty|Resumed|CastOnly|Routed|Local|Failing|Cancelled|Resent|Interrupted) [0-9a-f-]{36}\\.txt"
+        )
+
     @After
     fun tearDown() {
         if (!::composition.isInitialized) return
         savedSelection?.let { NativeComposition.atomic(selection, it) } ?: selection.delete()
+        // The library keeps only its own books: what these tests made goes, and no server is told.
+        composition.serverFactsOverride = Facts().apply { pairing = null }
+        File(composition.home, "books")
+            .listFiles()
+            .orEmpty()
+            .filter { it.extension == "json" && LibraryDeletion.field(it, "name")?.matches(testBook) == true }
+            .forEach { runCatching { composition.deleteBook(it.nameWithoutExtension) } }
+        val end = System.currentTimeMillis() + 10_000
+        while (pending.exists() && System.currentTimeMillis() < end) Thread.sleep(50)
     }
 
     @Test
@@ -165,6 +180,31 @@ class RemoteImportTest {
         )
         assertTrue("Cast ran on the server", standIn.calls > 0)
         assertTrue("the import asked the server again first", facts.refreshes >= 2)
+    }
+
+    @Test
+    fun an_interrupted_local_import_from_1_5_keeps_its_book_id() {
+        // Check 1: an import cut short on 1.5.x left the fingerprint it made then, with the key
+        // "target" (null for a local import); the same import after the update resumes that book.
+        val name = "Interrupted ${UUID.randomUUID()}.txt"
+        val bytes = MainActivity.SAMPLE_EN.toByteArray()
+        val fingerprint =
+            NativeComposition.digest(
+                NativeComposition.canonical(
+                        JSONObject()
+                            .put("source_digest", NativeComposition.digest(bytes))
+                            .put("name", name)
+                            .put("language", "en")
+                            .put("target", JSONObject.NULL)
+                    )
+                    .toByteArray()
+            )
+        val id = UUID.randomUUID().toString()
+        NativeComposition.atomic(
+            File(composition.home, "pending-import.json"),
+            JSONObject().put("fingerprint", fingerprint).put("book_id", id).toString().toByteArray(),
+        )
+        assertEquals(id, composition.importDocument(name, bytes, "text/plain", "en").getString("id"))
     }
 
     @Test
@@ -468,15 +508,41 @@ class RemoteImportTest {
     }
 
     @Test
-    fun a_changed_pairing_drops_the_entry_and_sends_nothing() {
+    fun before_the_pairing_goes_what_is_owed_is_sent_or_counted() {
         val facts = Facts()
         composition.serverFactsOverride = facts
         composition.remoteStages = StandIn(composition)
         val id = routedBook()
-        facts.pairing = "pairing-2"
+        facts.serverDown = true
         composition.deleteBook(id)
+        waitFor("first send") { facts.deleted.size == 1 }
+        // Before a disconnect, with the server still down: counted for the listener, and kept.
+        assertEquals(1, composition.sendOwedDeletions())
+        assertEquals(listOf(id, id), facts.deleted.toList())
+        assertTrue(pending.readText().startsWith("$id\tpairing-1"))
+        // Back up: sent now, before the pairing goes, and nothing stays.
+        facts.serverDown = false
+        assertEquals(0, composition.sendOwedDeletions())
+        assertEquals(listOf(id, id, id), facts.deleted.toList())
+        assertFalse(pending.exists())
+    }
+
+    @Test
+    fun a_pairing_replaced_after_the_listeners_yes_drops_the_entry_and_sends_nothing() {
+        val facts = Facts()
+        composition.serverFactsOverride = facts
+        composition.remoteStages = StandIn(composition)
+        val id = routedBook()
+        facts.serverDown = true
+        composition.deleteBook(id)
+        waitFor("first send") { facts.deleted.size == 1 }
+        assertEquals(1, composition.sendOwedDeletions())
+        // The listener disconnected anyway and paired another device: the new server is told nothing.
+        facts.serverDown = false
+        facts.pairing = "pairing-2"
+        composition.sweepIfPending()
         waitFor("entry dropped") { !pending.exists() }
-        assertEquals(emptyList<String>(), facts.deleted.toList())
+        assertEquals(listOf(id, id), facts.deleted.toList())
     }
 
     @Test
@@ -521,14 +587,38 @@ class RemoteImportTest {
             .invoke(client, connection)
     }
 
+    /** Saves a pairing the server granted, as `pair` does after the server's answer. */
+    private fun savePaired(client: CompanionClient, clientId: String) {
+        CompanionClient::class
+            .java
+            .getDeclaredMethod(
+                "savePaired",
+                String::class.java,
+                String::class.java,
+                String::class.java,
+                String::class.java,
+                List::class.java,
+                String::class.java,
+            )
+            .apply { isAccessible = true }
+            .invoke(client, "https://127.0.0.1:1", "a".repeat(64), "u".repeat(32), clientId, listOf("book-a"), "book-a")
+    }
+
     @Test
-    fun a_book_id_is_not_sent_to_a_server_paired_since() {
+    fun a_book_id_is_sent_after_pairing_again_as_the_same_client_and_not_as_another() {
         val client = CompanionClient(composition.context)
         connectionTo(client, "pairing-now")
         try {
-            // Paired again since the book went out: dropped, nothing sent (a send would fail here).
-            client.deleteBook("some-book", "pairing-before")
+            // Companion's invite rotation: the same client pairs again with a new token, and keeps
+            // the pairing, so the book's copy is still asked for (the send fails here: nothing
+            // listens).
+            savePaired(client, "synthetic-android")
+            assertEquals("pairing-now", client.connectionSummary()!!.pairingId)
             assertTrue(runCatching { client.deleteBook("some-book", "pairing-now") }.isFailure)
+            // Paired as another client since: a new pairing, and the book's id is not sent to it.
+            savePaired(client, "another-android")
+            assertNotEquals("pairing-now", client.connectionSummary()!!.pairingId)
+            client.deleteBook("some-book", "pairing-now")
         } finally {
             client.disconnect()
         }
