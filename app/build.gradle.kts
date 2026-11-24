@@ -10,8 +10,8 @@ android {
         applicationId = "com.whisperbook.modular"
         minSdk = 26
         targetSdk = 36
-        versionCode = 78
-        versionName = "1.6.11"
+        versionCode = 79
+        versionName = "1.6.12"
         ndk { abiFilters += "arm64-v8a" }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         externalNativeBuild { cmake { cppFlags += "-std=c++17" } }

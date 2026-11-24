@@ -39,7 +39,7 @@ internal fun CompanionPanel(
     language: String,
     route: StageRoute?,
     offer: (String) -> RemoteImport.Offer?,
-    onRoute: (StageRoute?) -> Unit,
+    onRoute: (StageRoute?, String) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -139,7 +139,7 @@ internal fun CompanionPanel(
                             .onSuccess {
                                 summary = it
                                 token = ""
-                                onRoute(null)
+                                onRoute(null, "")
                             }
                             .onFailure { error = it.message }
                         busy = false
@@ -158,7 +158,7 @@ internal fun CompanionPanel(
                         settled = status != ServerStatus.Asking && status != ServerStatus.Unreachable,
                         offer = offerNow,
                     )
-                LaunchedEffect(status, route) { if (ServerChoices.stale(route, asked)) onRoute(null) }
+                LaunchedEffect(status, route) { if (ServerChoices.stale(route, asked)) onRoute(null, "") }
                 val choice = ServerChoices.choice(route, offerNow, server)
                 if (choice != null) {
                     Row(
@@ -177,7 +177,7 @@ internal fun CompanionPanel(
                         )
                         Switch(
                             checked = choice.chosen,
-                            onCheckedChange = { onRoute(if (it) offerNow?.route else null) },
+                            onCheckedChange = { onRoute(if (it) offerNow?.route else null, choice.server) },
                         )
                     }
                     Text(
@@ -203,7 +203,7 @@ internal fun CompanionPanel(
                     onClick = {
                         client.disconnect()
                         summary = null
-                        onRoute(null)
+                        onRoute(null, "")
                     }
                 ) {
                     Text("Disconnect companion")
@@ -211,7 +211,7 @@ internal fun CompanionPanel(
             }
             TextButton(
                 onClick = {
-                    onRoute(null)
+                    onRoute(null, "")
                     onDismiss()
                 }
             ) {

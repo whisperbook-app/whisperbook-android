@@ -32,6 +32,8 @@ import com.whisperbook.modular.SessionPlanner
 import com.whisperbook.modular.Stage
 import com.whisperbook.modular.StageRoute
 import com.whisperbook.modular.UiReaderPolling
+import com.whisperbook.modular.VoiceLicence
+import com.whisperbook.modular.VoiceLicenceAcceptances
 import com.whisperbook.modular.VoiceRouting
 import com.whisperbook.modular.WindowReader
 import java.io.File
@@ -1100,6 +1102,48 @@ internal fun MainActivity.ReaderHost() {
             onDismiss = { editLine = null },
         )
 
+    // A route with Voice waits for the listener's acceptance of the use restrictions (this pairing,
+    // this licence text); declining leaves Voice on the phone.
+    var licenceAsk by remember { mutableStateOf<Pair<StageRoute, String>?>(null) }
+    val chooseRoute: (StageRoute?, String) -> Unit = { route, server ->
+        if (route == null) nextImportRoute = null
+        else {
+            val needs =
+                runCatching {
+                        VoiceLicence.needsAcceptance(
+                            route,
+                            route.pairingId.orEmpty(),
+                            VoiceLicence.sha256(this),
+                            VoiceLicenceAcceptances(this).all(),
+                        )
+                    }
+                    .getOrDefault(true)
+            if (needs) licenceAsk = route to server else nextImportRoute = route
+        }
+    }
+    licenceAsk?.let { (asked, server) ->
+        val licence = remember { runCatching { VoiceLicence.text(this) }.getOrDefault("") }
+        val decline = {
+            nextImportRoute = VoiceLicence.withoutVoice(asked)
+            licenceAsk = null
+        }
+        ServerLicenceSheet(
+            server = server,
+            attachmentA = VoiceLicence.attachmentA(licence),
+            fullLicence = licence,
+            onAccept = {
+                // Without a readable licence nothing is accepted: Voice stays on the phone.
+                if (licence.isEmpty()) decline()
+                else {
+                    VoiceLicenceAcceptances(this).accept(asked.pairingId.orEmpty(), VoiceLicence.sha256(this))
+                    nextImportRoute = asked
+                    licenceAsk = null
+                }
+            },
+            onDecline = decline,
+        )
+    }
+
     // Asked when the sheet opens or the language changes; the server is told no book.
     val offerState by
         produceState(ServerChoices.Asked(false, null), addStory, language) {
@@ -1145,7 +1189,7 @@ internal fun MainActivity.ReaderHost() {
                                 importSample()
                             }
                         } else null,
-                    onServer = { on -> nextImportRoute = if (on) serverOffer?.route else null },
+                    onServer = { on -> chooseRoute(if (on) serverOffer?.route else null, serverOffer?.server ?: chosenServer.orEmpty()) },
                     onDismiss = { addStory = false },
                 ),
         )
@@ -1226,7 +1270,7 @@ internal fun MainActivity.ReaderHost() {
             language = language,
             route = nextImportRoute,
             offer = { composition.remoteOffer(it) },
-            onRoute = { nextImportRoute = it },
+            onRoute = { route, server -> chooseRoute(route, server) },
             onDismiss = { companionPanel = false },
         )
 }

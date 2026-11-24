@@ -1,5 +1,22 @@
 # Verification — 2026-11-23
 
+## 1.6.12 / code 79 — Supertonic 3's use restrictions and licence before a server's Voice is used, 2026-11-24
+
+**Branch:** `feature/remote-stages`, on 1.6.11 (2bc5321). Android only (C7).
+
+**Changed:**
+- `assets/licences/supertonic3-openrail-m.txt`: Supertonic 3's OpenRAIL-M licence, byte for byte the file in `whisperbook-voice/models/` (15,007 bytes, SHA-256 `0d944a91…2275e9f`, equal to Voice's pin; `cmp` showed no difference).
+- `VoiceLicence` (decision, Attachment A extraction, licence hash) and `VoiceLicenceAcceptances` (one line per pairing id and licence hash in `noBackupFilesDir/companion/voice-licence-accepted.txt`, not in the encrypted credentials).
+- `ui/ServerLicenceSheet`: names the server, says the voice is Supertonic 3 under OpenRAIL-M, shows Attachment A verbatim, "Read the full licence", accept / decline. `ReaderHost.chooseRoute` is the one way the add-story switch and the companion panel choose a route: a route with Voice asks first when this pairing and licence hash were not accepted; accept stores and chooses; decline (or an unreadable licence) leaves Cast only, or no route if the route was Voice only. `ServerChoices.stale` no longer drops a route that is a subset of the offer (Voice declined). A route without Voice, no route, and a never-paired phone are unchanged.
+
+**Checked here:**
+- TDD: `VoiceLicenceTest` (JVM) did not compile before `VoiceLicence` existed ("Unresolved reference 'VoiceLicence'") and passes after.
+- `testDebugUnitTest`: **321 tests, 0 failures** (new: `voice_route_needs_accepted_licence`, route-without-voice, decline, Attachment A extraction, `a_route_with_voice_declined_is_still_offered`). `lintDebug`: 0 errors, 15 warnings. `assembleDebug assembleDebugAndroidTest`: built.
+- **Emulator** (`emulator-5580`), class `VoiceLicenceTest`: 3 tests, 0 failures: `licence_asset_matches_pin` (SHA-256 written into the test), `accepting_once_per_pairing` (another pairing or hash is not accepted; a new store reads the file), and `licence_sheet_screenshot` (composes the sheet over `MainActivity` and runs `screencap`).
+- The sheet's screenshot was read on the emulator (title, note, Attachment A text; buttons are below the fold of the scrolling sheet and the full-licence toggle was not tapped in the shot).
+
+**Not run:** anything on a phone; the screen was not looked at on a phone. The accept and decline taps were not driven on a screen (no Compose UI tests); their logic is the JVM decision function and the store. `importDocument` / `settleRoute` do not re-check the acceptance (a route is only written by the sheet or panel). No real Companion server.
+
 ## 1.6.11 / code 78 — choosing the server at import, the book page, deleting the server's copy, 2026-11-24
 
 **Branch:** `feature/remote-stages`, on 1.6.8 (36c44c1). Android only; the last Android task of the remote-engine work (C6).

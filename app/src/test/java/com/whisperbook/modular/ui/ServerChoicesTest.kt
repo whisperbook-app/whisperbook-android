@@ -43,4 +43,11 @@ class ServerChoicesTest {
         )
         assertFalse(ServerChoices.stale(null, ServerChoices.Asked(true, null)))
     }
+
+    @Test
+    fun a_route_with_voice_declined_is_still_offered() {
+        val castOnly = StageRoute(setOf(Stage.CAST), "p")
+        assertFalse(ServerChoices.stale(castOnly, ServerChoices.Asked(true, offer)))
+        assertTrue(ServerChoices.stale(StageRoute(setOf(Stage.CAST), "other"), ServerChoices.Asked(true, offer)))
+    }
 }

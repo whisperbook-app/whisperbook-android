@@ -31,7 +31,13 @@ internal object ServerChoices {
         }
     }
 
-    /** A chosen route that the answered server no longer offers. */
-    fun stale(route: StageRoute?, asked: Asked): Boolean =
-        route != null && asked.settled && asked.offer?.route != route
+    /**
+     * A chosen route that the answered server no longer offers. A route with fewer stages than the
+     * offer (Voice declined) is still offered.
+     */
+    fun stale(route: StageRoute?, asked: Asked): Boolean {
+        if (route == null || !asked.settled) return false
+        val offered = asked.offer?.route ?: return true
+        return offered.pairingId != route.pairingId || !offered.remote.containsAll(route.remote)
+    }
 }
