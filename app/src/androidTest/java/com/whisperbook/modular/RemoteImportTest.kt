@@ -330,6 +330,112 @@ class RemoteImportTest {
     }
 
     @Test
+    fun a_cancelled_routed_import_leaves_an_owed_deletion_and_a_retry_clears_it() {
+        val facts = Facts()
+        composition.serverFactsOverride = facts
+        val name = "Cancelled ${UUID.randomUUID()}.txt"
+        val route = StageRoute(setOf(Stage.CAST), "pairing-1")
+        fun run() =
+            composition.importDocument(
+                name,
+                MainActivity.SAMPLE_EN.toByteArray(),
+                "text/plain",
+                "en",
+                chosenRoute = route,
+            )
+        var seen: String? = null
+        composition.remoteStages =
+            object : Stages {
+                override fun execute(
+                    module: String,
+                    invocation: JSONObject,
+                    granted: List<JSONObject>,
+                    call: StageCall,
+                ): JSONObject {
+                    // Owed before the first stage, and not sent while the attempt works.
+                    seen = pending.readText()
+                    throw java.util.concurrent.CancellationException("Cancelled by the listener")
+                }
+            }
+        facts.serverDown = true
+        try {
+            run()
+            fail("The import should have been cancelled")
+        } catch (_: java.util.concurrent.CancellationException) {}
+        val id = JSONObject(File(composition.home, "pending-import.json").readText()).getString("book_id")
+        assertEquals("$id\tpairing-1\tdirect", seen)
+        waitFor("the cancelled import's copy was asked for") { facts.deleted.size == 1 }
+        assertEquals("$id\tpairing-1", pending.readText())
+
+        // The same import again marks the same entry active; its success removes it.
+        composition.remoteStages =
+            object : Stages {
+                val inner = StandIn(composition)
+
+                override fun execute(
+                    module: String,
+                    invocation: JSONObject,
+                    granted: List<JSONObject>,
+                    call: StageCall,
+                ): JSONObject {
+                    assertEquals("$id\tpairing-1\tdirect", pending.readText())
+                    return inner.execute(module, invocation, granted, call)
+                }
+            }
+        assertEquals(id, run().getString("id"))
+        assertFalse(pending.exists())
+    }
+
+    @Test
+    fun an_attempt_that_was_killed_owes_its_copy_at_the_next_resume() {
+        val facts = Facts()
+        composition.serverFactsOverride = facts
+        val id = UUID.randomUUID().toString()
+        // A worker that died: its entry still carries the attempt's mark, and no import runs.
+        NativeComposition.atomic(pending, "$id\tpairing-1\t${UUID.randomUUID()}".toByteArray())
+        composition.sweepIfPending()
+        waitFor("the copy was asked for") { facts.deleted.toList() == listOf(id) }
+        waitFor("nothing owed") { !pending.exists() }
+    }
+
+    @Test
+    fun a_copy_already_deleted_does_not_stop_the_same_import_from_succeeding() {
+        val facts = Facts()
+        composition.serverFactsOverride = facts
+        val name = "Resent ${UUID.randomUUID()}.txt"
+        val route = StageRoute(setOf(Stage.CAST), "pairing-1")
+        fun run() =
+            composition.importDocument(
+                name,
+                MainActivity.SAMPLE_EN.toByteArray(),
+                "text/plain",
+                "en",
+                chosenRoute = route,
+            )
+        composition.remoteStages =
+            object : Stages {
+                override fun execute(
+                    module: String,
+                    invocation: JSONObject,
+                    granted: List<JSONObject>,
+                    call: StageCall,
+                ): JSONObject = throw IllegalStateException("The server refused the request")
+            }
+        try {
+            run()
+            fail("The import should have failed")
+        } catch (_: IllegalStateException) {}
+        val id = JSONObject(File(composition.home, "pending-import.json").readText()).getString("book_id")
+        // The entry is sent now (the server is up): its copy is gone.
+        waitFor("the copy was deleted and the entry gone") { facts.deleted.toList() == listOf(id) && !pending.exists() }
+        // The same import, with a server that answers (a stand-in: the saved executions are cleared
+        // by the client's own deleteBook, covered in RemotePreparationTest), succeeds.
+        composition.remoteStages = StandIn(composition)
+        assertEquals(id, run().getString("id"))
+        assertFalse(pending.exists())
+    }
+
+    @Test
     fun an_unpaired_phone_makes_no_call_and_queues_nothing() {
         val facts = Facts()
         composition.serverFactsOverride = facts

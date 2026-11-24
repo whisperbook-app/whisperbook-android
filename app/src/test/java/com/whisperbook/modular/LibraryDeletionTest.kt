@@ -80,6 +80,11 @@ class LibraryDeletionTest {
 
         override fun remoteRoute(bookId: String) = routes[bookId]
 
+        /** The import attempts that still run. */
+        val running = mutableSetOf<String>()
+
+        override fun attemptRunning(attempt: String) = attempt in running
+
         override fun forgetRemote(bookId: String, pairingId: String) {
             remoteCalls += bookId
             pairings += pairingId
@@ -358,28 +363,73 @@ class LibraryDeletionTest {
     }
 
     @Test
-    fun a_failed_import_owes_its_server_copy_and_a_retry_takes_it_back() {
+    fun an_owed_copy_is_not_sent_while_its_attempt_runs_and_is_after_it_ends() {
         val library = Library()
         val host = FakeHost(library)
         val queued = mutableListOf<() -> Unit>()
         val deletion = deletion(library, host) { queued += it }
         val pending = File(library.home, "pending-remote-deletions")
 
-        deletion.owe("copy-9", "pairing-1")
-        assertEquals("copy-9\tpairing-1", pending.readText())
-        assertEquals(1, queued.size)
-
-        // The same import starts again before the entry was sent: the copy is kept for it.
-        deletion.release("copy-9")
-        assertFalse(pending.exists())
-        queued.single()()
+        deletion.owe("copy-9", "pairing-1", "attempt-1")
+        assertEquals("copy-9\tpairing-1\tattempt-1", pending.readText())
+        assertEquals(emptyList<() -> Unit>(), queued)
+        // Even a resume sees an attempt that still runs.
+        host.running += "attempt-1"
+        deletion.resume()
         assertEquals(emptyList<String>(), host.remoteCalls)
+        assertEquals("copy-9\tpairing-1\tattempt-1", pending.readText())
 
-        // Owed again and sent: the server is asked once.
-        deletion.owe("copy-9", "pairing-1")
+        // Cancelled: the mark goes and the deletion is sendable.
+        deletion.endAttempt("attempt-1")
+        assertEquals("copy-9\tpairing-1", pending.readText())
         queued.last()()
         assertEquals(listOf("copy-9"), host.remoteCalls)
         assertFalse(pending.exists())
+    }
+
+    @Test
+    fun an_attempt_that_died_is_released_by_the_next_resume() {
+        val library = Library()
+        val host = FakeHost(library)
+        val queued = mutableListOf<() -> Unit>()
+        val deletion = deletion(library, host) { queued += it }
+        deletion.owe("copy-9", "pairing-1", "attempt-1")
+        // Killed: nothing ended it, and no worker runs.
+        deletion.resume()
+        queued.last()()
+        assertEquals(listOf("copy-9"), host.remoteCalls)
+    }
+
+    @Test
+    fun a_retry_marks_the_same_entry_again_and_a_saved_book_removes_it() {
+        val library = Library()
+        val host = FakeHost(library)
+        val queued = mutableListOf<() -> Unit>()
+        val deletion = deletion(library, host) { queued += it }
+        val pending = File(library.home, "pending-remote-deletions")
+        deletion.owe("copy-9", "pairing-1", "attempt-1")
+        deletion.endAttempt("attempt-1")
+        deletion.owe("copy-9", "pairing-1", "attempt-2")
+        assertEquals("copy-9\tpairing-1\tattempt-2", pending.readText())
+        // The task queued by the first ending finds it marked: nothing is sent.
+        queued.forEach { it() }
+        assertEquals(emptyList<String>(), host.remoteCalls)
+        deletion.settle("copy-9")
+        assertFalse(pending.exists())
+    }
+
+    @Test
+    fun a_book_the_phone_kept_is_never_removed_from_the_server() {
+        val library = Library()
+        val host = FakeHost(library)
+        val queued = mutableListOf<() -> Unit>()
+        val deletion = deletion(library, host) { queued += it }
+        deletion.owe("copy-9", "pairing-1", "attempt-1")
+        library.record("copy-9").apply { parentFile?.mkdirs(); writeText("{}") }
+        deletion.endAttempt("attempt-1")
+        queued.last()()
+        assertEquals(emptyList<String>(), host.remoteCalls)
+        assertFalse(File(library.home, "pending-remote-deletions").exists())
     }
 
     @Test

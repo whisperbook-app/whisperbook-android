@@ -12,6 +12,7 @@ internal object ServerName {
 /** An interrupted call, as HttpURLConnection reports one; a timeout is not an interruption. */
 internal fun isInterruption(e: Exception): Boolean =
     e is InterruptedException ||
+        e is java.nio.channels.FileLockInterruptionException ||
         (e is java.io.InterruptedIOException && e !is java.net.SocketTimeoutException)
 
 /**

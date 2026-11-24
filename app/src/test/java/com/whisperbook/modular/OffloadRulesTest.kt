@@ -241,4 +241,19 @@ class OffloadRulesTest {
         // Another failure with the same text is the transport's.
         assertTrue(mapped(IOException("No space left on device"), local = disk) is ServerUnreachable)
     }
+
+    @Test
+    fun an_interruption_is_not_the_server_being_away() {
+        for (stop in
+            listOf<IOException>(
+                java.io.InterruptedIOException("interrupted"),
+                java.nio.channels.FileLockInterruptionException(),
+            )) {
+            assertTrue("$stop", mapped(stop) is java.util.concurrent.CancellationException)
+            assertTrue("the interrupt stays set", Thread.interrupted())
+        }
+        // A timeout is the server being away, and a plain "Canceled" is a transport failure.
+        assertTrue(mapped(java.net.SocketTimeoutException("slow")) is ServerUnreachable)
+        assertFalse(Thread.interrupted())
+    }
 }

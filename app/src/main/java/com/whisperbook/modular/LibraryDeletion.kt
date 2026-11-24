@@ -89,6 +89,9 @@ internal class LibraryDeletion(
          * the library lock or while a deletion runs.
          */
         fun forgetRemote(bookId: String, pairingId: String) {}
+
+        /** Whether the import attempt [attempt] still runs (its worker is alive and it is the requested one). */
+        fun attemptRunning(attempt: String): Boolean = false
     }
 
     /**
@@ -145,57 +148,91 @@ internal class LibraryDeletion(
         }
 
     /**
-     * Owes the server named [pairingId] the removal of [bookId], a copy made for an import that
-     * ended before the phone kept a record of it, and starts telling it in the background. A
-     * server that never had the book answers "not found", which counts as done.
+     * Owes the server named [pairingId] the removal of [bookId], a copy an import with a remote
+     * route makes before the phone keeps a record of it. The entry is marked active for [attempt]:
+     * it is never sent while that attempt runs. The same import started again marks the same entry
+     * for its own attempt; nothing is dropped.
      */
-    fun owe(bookId: String, pairingId: String) {
-        require(bookId.matches(ID) && pairingId.matches(PAIRING)) { "Not a book or pairing id" }
-        host.locked { writePendingRemote(pendingRemote() + (bookId to pairingId)) }
+    fun owe(bookId: String, pairingId: String, attempt: String) {
+        require(bookId.matches(ID) && pairingId.matches(PAIRING) && attempt.matches(PAIRING)) {
+            "Not a book, pairing or attempt id"
+        }
+        require(attempt.isNotEmpty()) { "An attempt id is required" }
+        host.locked { writePendingRemote(pendingRemote() + (bookId to Owed(pairingId, attempt))) }
+    }
+
+    /** The book's record is saved: its server copy is kept, so what an attempt owed for it goes. */
+    fun settle(bookId: String) {
+        host.locked {
+            val owed = pendingRemote()
+            if (owed[bookId]?.attempt != null) writePendingRemote(owed - bookId)
+        }
+    }
+
+    /**
+     * [attempt] has ended without a saved book (failure, cancel, kill, timeout): what it owed can
+     * be sent, in the background.
+     */
+    fun endAttempt(attempt: String) {
+        host.locked { unmark { it == attempt } }
         tellServers()
     }
 
-    /** Takes [bookId] back off the list: the same import started again and keeps its copy. */
-    fun release(bookId: String) {
-        host.locked {
-            val owed = pendingRemote()
-            if (bookId in owed) writePendingRemote(owed - bookId)
-        }
+    /** Clears the active mark of every entry whose attempt satisfies [ended]. */
+    private fun unmark(ended: (String) -> Boolean) {
+        val owed = pendingRemote()
+        val changed =
+            owed.mapValues { (_, o) -> if (o.attempt != null && ended(o.attempt)) o.copy(attempt = null) else o }
+        if (changed != owed) writePendingRemote(changed)
     }
 
     /** Notes that [bookId]'s server copy is still to be removed, with the pairing it was sent to. */
     private fun queueRemote(bookId: String) {
         val pairing = host.remoteRoute(bookId) ?: return
-        host.locked { writePendingRemote(pendingRemote() + (bookId to pairing)) }
+        host.locked { writePendingRemote(pendingRemote() + (bookId to Owed(pairing, null))) }
     }
 
-    /** One `book id, tab, pairing id` per line. */
-    private fun pendingRemote(): Map<String, String> =
+    /** A server copy owed for deletion; [attempt] is the import attempt still working on it, if any. */
+    private data class Owed(val pairing: String, val attempt: String?)
+
+    /** One `book id, tab, pairing id` per line, with `tab, attempt id` after it while one is active. */
+    private fun pendingRemote(): Map<String, Owed> =
         runCatching {
                 pendingRemote
                     .readLines()
                     .mapNotNull { line ->
                         val parts = line.split('\t')
-                        if (parts.size == 2 && parts[0].matches(ID) && parts[1].matches(PAIRING))
-                            parts[0] to parts[1]
+                        if (
+                            parts.size in 2..3 &&
+                                parts[0].matches(ID) &&
+                                parts[1].matches(PAIRING) &&
+                                (parts.size == 2 || parts[2].matches(PAIRING) && parts[2].isNotEmpty())
+                        )
+                            parts[0] to Owed(parts[1], parts.getOrNull(2))
                         else null
                     }
                     .toMap()
             }
             .getOrDefault(emptyMap())
 
-    private fun writePendingRemote(entries: Map<String, String>) {
+    private fun writePendingRemote(entries: Map<String, Owed>) {
         if (entries.isEmpty()) pendingRemote.delete()
         else
             atomicWrite(
                 pendingRemote,
-                entries.toSortedMap().entries.joinToString("\n") { "${it.key}\t${it.value}" }.toByteArray(),
+                entries
+                    .toSortedMap()
+                    .entries
+                    .joinToString("\n") {
+                        "${it.key}\t${it.value.pairing}" + (it.value.attempt?.let { a -> "\t$a" } ?: "")
+                    }
+                    .toByteArray(),
             )
     }
 
     /** Starts telling the servers of every deletion still owed, off this thread. */
     private fun tellServers() {
-        if (pendingRemote().isEmpty()) return
+        if (pendingRemote().values.none { it.attempt == null }) return
         background { sendPending() }
     }
 
@@ -209,11 +246,20 @@ internal class LibraryDeletion(
             // A failure here (a write that cannot finish) must not end the process: the list stays
             // as it was and the next resume asks again.
             try {
-                for ((id, pairing) in pendingRemote()) {
-                    // Taken back since the list was read (the import started again): not sent.
-                    if (pendingRemote()[id] != pairing) continue
-                    if (runCatching { host.forgetRemote(id, pairing) }.isSuccess)
+                for ((id, owed) in pendingRemote()) {
+                    // Still working (an import attempt runs), or taken back since the list was read.
+                    if (owed.attempt != null || pendingRemote()[id] != owed) continue
+                    // A book the phone kept is not removed from the server (an attempt that saved it
+                    // and ended before its entry went).
+                    if (File(books, "$id.json").exists() && !deleted(id)) {
                         host.locked { writePendingRemote(pendingRemote() - id) }
+                        continue
+                    }
+                    if (runCatching { host.forgetRemote(id, owed.pairing) }.isSuccess)
+                        host.locked {
+                            // Marked again meanwhile (the import started again): it stays.
+                            if (pendingRemote()[id] == owed) writePendingRemote(pendingRemote() - id)
+                        }
                 }
             } catch (e: Exception) {
                 log("The server was not told of a deletion", e)
@@ -226,6 +272,8 @@ internal class LibraryDeletion(
      */
     fun resume(): Sweep? =
         synchronized(ONE_AT_A_TIME) {
+            // An attempt that is no longer running (killed, cancelled, timed out) owes its copy now.
+            host.locked { unmark { !host.attemptRunning(it) } }
             val unfinished =
                 books
                     .listFiles()

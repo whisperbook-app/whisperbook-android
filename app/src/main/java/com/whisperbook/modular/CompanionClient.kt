@@ -272,8 +272,26 @@ class CompanionClient(context: Context) {
         } catch (e: HttpException) {
             if (e.status != 404) throw e
         }
+        forgetBookState(c, bookId)
+    }
+
+    /** What the phone kept of [bookId] on this server: created mark, uploads, executions. */
+    private fun forgetBookState(c: Connection, bookId: String) {
         createdBooks.remove(c.journalScope() + "\n" + bookId)
         clearJournal(c, bookId)
+        clearJobs(c, bookId)
+    }
+
+    internal fun forgetBookState(bookId: String) = forgetBookState(requireConnection(false), bookId)
+
+    /**
+     * The saved executions and controls of [bookId]: the server deleted them with the book, and a
+     * stage asked again would resume an execution (and an observation cursor) that no longer exists.
+     */
+    private fun clearJobs(c: Connection, bookId: String) = database {
+        val scope = c.forBook(bookId).scope()
+        it.execSQL("DELETE FROM jobs WHERE scope=?", arrayOf(scope))
+        it.execSQL("DELETE FROM controls WHERE scope=?", arrayOf(scope))
     }
 
     private val createdBooks: MutableSet<String> =

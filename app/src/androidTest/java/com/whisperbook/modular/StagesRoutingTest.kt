@@ -210,6 +210,8 @@ class StagesRoutingTest {
             listOf<IOException>(
                 java.net.ConnectException("refused"),
                 java.net.SocketTimeoutException("slow"),
+                // A server stopped mid-request, as OkHttp reports it (D2 F5).
+                IOException("unexpected end of stream on com.android.okhttp.Address@1", java.io.EOFException()),
             )) {
             val mapped = RemoteErrors.map("cast", "cast.attribute", "p", "server", cause)
             assertTrue("$mapped", mapped is ServerUnreachable)

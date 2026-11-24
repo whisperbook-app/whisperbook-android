@@ -17,7 +17,13 @@ import org.junit.runner.RunWith
 /** A book whose Cast or Voice run on a paired server waits for it, quietly, and paces only local work. */
 @RunWith(AndroidJUnit4::class)
 class RemotePreparationTest {
-    private class Answering(private val unreachable: Int) : Stages {
+    private class Answering(
+        private val unreachable: Int,
+        /** What a request that fails raises: the transport's own failure, mapped as the app maps it. */
+        private val failure: () -> Exception = {
+            ServerUnreachable("https://nas.local:8443", IOException("down"))
+        },
+    ) : Stages {
         var calls = 0
         var answers = 0
 
@@ -28,7 +34,7 @@ class RemotePreparationTest {
             call: StageCall,
         ): JSONObject {
             calls++
-            if (calls <= unreachable) throw ServerUnreachable("https://nas.local:8443", IOException("down"))
+            if (calls <= unreachable) throw failure()
             answers++
             return JSONObject().put("output_refs", JSONArray().put(JSONObject().put("sha256", "one")))
         }
@@ -95,6 +101,134 @@ class RemotePreparationTest {
         states += "ready"
         assertEquals(listOf("waiting", "waiting", "waiting", "preparing", "ready"), states)
         assertEquals("the result is recorded once", "one", out.single().getString("sha256"))
+    }
+
+    @Test
+    fun a_connection_that_ends_mid_request_is_waited_for_in_preparation() {
+        assumeFalse(ModelPacks(composition.context).installed(CastRouting.RANKER))
+        // What OkHttp raises when a stopped server ends a request (D2 F5), through the app's mapping.
+        val remote =
+            Answering(
+                unreachable = 2,
+                failure = {
+                    RemoteErrors.map(
+                        "cast",
+                        "cast.attribute",
+                        "p",
+                        "https://nas.local:8443",
+                        IOException("unexpected end of stream on com.android.okhttp.Address@1", java.io.EOFException()),
+                    )
+                },
+            )
+        val local = Answering(unreachable = 0)
+        composition.remoteStages = remote
+        composition.localStages = local
+        val said = mutableListOf<String>()
+        composition.serverWait =
+            ServerWait(
+                active = { true },
+                waiting = { said += it },
+                refresh = {},
+                resumed = {},
+                sleep = {},
+            )
+        val out =
+            composition.invoke(
+                "cast",
+                "cast.attribute",
+                JSONObject(),
+                pinnedProfile = ranker,
+                route = StageRoute(setOf(Stage.CAST), "p"),
+            )
+        assertEquals(1, out.size)
+        assertEquals(listOf("nas.local", "nas.local"), said)
+        assertEquals("never on this phone", 0, local.calls)
+    }
+
+    @Test
+    fun a_failure_reading_a_local_input_is_not_waited_for_and_not_sent_elsewhere() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val client = CompanionClient(context)
+        var stored: java.io.File? = null
+        try {
+            val connection = connectionTo(client, "https://127.0.0.1:1")
+            // The server's capabilities are known (it keeps no books for phones), so the first thing
+            // the call does is read the input from this phone's store, which has no such file.
+            val cache = CompanionClient::class.java.getDeclaredField("capabilityCache").apply { isAccessible = true }
+            val type = Class.forName("com.whisperbook.modular.CompanionClient\$CapabilityCache")
+            val key =
+                CompanionClient.sha256(
+                    "https://127.0.0.1:1\n${"a".repeat(64)}\n${"t".repeat(32)}".toByteArray(Charsets.UTF_8)
+                )
+            val ctor = type.declaredConstructors.first().apply { isAccessible = true }
+            cache.set(
+                client,
+                ctor.newInstance(
+                    key,
+                    JSONObject().put("features", JSONArray()).put("modules", JSONArray()),
+                    null,
+                    System.currentTimeMillis(),
+                ),
+            )
+            // A stored object this phone can no longer read: a local failure, not the server's.
+            val missing = composition.put("{\"a\":1}".toByteArray(), "whisperbook.mentions", "application/json")
+            stored = composition.objectFile(missing)
+            assertTrue(stored.setReadable(false, false))
+            val request =
+                JSONObject()
+                    .put("operation_id", "cast.reconcile")
+                    .put("operation_version", 1)
+                    .put("payload", JSONObject().put("mention_sets", JSONArray().put(missing)))
+                    .put("input_artifacts", JSONArray().put(missing))
+                    .put("required_features", JSONArray())
+                    .put("execution_profile", ranker.put("adapter_version", "1.0.0"))
+            val failure =
+                runCatching {
+                        RemoteStages(composition, client)
+                            .execute(
+                                "cast",
+                                JSONObject().put("request", request),
+                                listOf(missing),
+                                StageCall("book-a", "en-speaker-ranker-v1", null, null),
+                            )
+                    }
+                    .exceptionOrNull()
+            assertTrue("$failure", failure is IOException && failure !is java.net.SocketException)
+            assertFalse("$failure", failure is ServerUnreachable)
+            assertEquals("no request was sent", 0, client.capabilityAttempts)
+        } finally {
+            stored?.delete()
+            client.disconnect()
+        }
+    }
+
+    @Test
+    fun a_deleted_book_leaves_no_saved_execution_to_resume() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val client = CompanionClient(context)
+        try {
+            val connection = connectionTo(client, "https://127.0.0.1:1")
+            val job =
+                CompanionClient::class
+                    .java
+                    .getDeclaredMethod(
+                        "job",
+                        connection.javaClass,
+                        String::class.java,
+                        JSONObject::class.java,
+                    )
+                    .apply { isAccessible = true }
+            val request = JSONObject().put("operation_id", "cast.attribute").put("payload", JSONObject())
+            val key = "book-a:cast.attribute:${UUID.randomUUID()}"
+            fun id(j: Any) = j.javaClass.getDeclaredMethod("getId").apply { isAccessible = true }.invoke(j)
+            val first = id(job.invoke(client, connection, key, request))
+            // What deleting the book on the server leaves here (its DELETE is the network part).
+            client.forgetBookState("book-a")
+            val again = id(job.invoke(client, connection, key, JSONObject(request.toString())))
+            assertNotEquals("a new execution, not the deleted one", first, again)
+        } finally {
+            client.disconnect()
+        }
     }
 
     private fun connectionTo(client: CompanionClient, endpoint: String): Any {

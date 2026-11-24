@@ -138,8 +138,11 @@ internal class RemoteStages(
         val operation = request.getString("operation_id")
         val scope = call.bookId ?: error("A local book scope is required for companion work.")
         // An unpaired phone has no server to reach.
-        if (client.connectionSummary() == null)
+        val summary = client.connectionSummary()
+        if (summary == null)
             throw ServerUnreachable("the server", IOException("No companion is paired"))
+        // Read before the call: a credential read failing in the catch must not hide the failure.
+        val server = summary.endpoint
         // Failures of this phone's own files and store are not the server's: they propagate as they
         // would locally.
         var localFailure: IOException? = null
@@ -181,7 +184,7 @@ internal class RemoteStages(
                 module,
                 operation,
                 call.profileId,
-                client.connectionSummary()?.endpoint ?: "the server",
+                server,
                 e,
                 localFailure,
             )
@@ -204,6 +207,11 @@ internal object RemoteErrors {
     ): Exception =
         when {
             e === localFailure -> e
+            // A stop is not the server being away: the work ends, and the interrupt stays set.
+            isInterruption(e) -> {
+                Thread.currentThread().interrupt()
+                java.util.concurrent.CancellationException("Interrupted").apply { initCause(e) }
+            }
             e is CompanionClient.RemoteExecutionException ->
                 ProcessorFailure(
                     module,

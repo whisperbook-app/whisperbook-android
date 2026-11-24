@@ -414,6 +414,9 @@ class NativeComposition(val context: Context) {
                 facts.deleteBook(bookId, pairingId)
             }
 
+            override fun attemptRunning(attempt: String): Boolean =
+                importAttemptActive(attempt) && workersRunning()
+
             override fun outsideFiles(): List<File> =
                 File(context.noBackupFilesDir, "companion").walkTopDown().filter { it.isFile }.toList()
 
@@ -1283,19 +1286,23 @@ class NativeComposition(val context: Context) {
         importAttempt: String? = null,
         chosenRoute: StageRoute = StageRoute.LOCAL,
     ): JSONObject {
-        var sent: Pair<String, String>? = null
+        var owed = false
+        val attempt = importAttempt ?: "direct"
         try {
-            return importDocumentRun(name, bytes, mediaType, language, importAttempt, chosenRoute) { id, pairing ->
-                sent = id to pairing
-            }
+            val book =
+                importDocumentRun(name, bytes, mediaType, language, importAttempt, chosenRoute) { id, pairing ->
+                    // Before the first stage that can reach the server: the copy it makes is owed
+                    // from now on, and not sent while this attempt works.
+                    deletion.owe(id, pairing, attempt)
+                    owed = true
+                }
+            if (owed) runCatching { deletion.settle(book.getString("id")) }
+            return book
         } catch (e: Exception) {
-            // A failed or cancelled import that may have sent the book to a server leaves a copy
-            // there and no record here to delete it by: the server is asked to forget it in the
-            // background. A server that never had it answers "not found", which is done. The same
-            // import started again (same fingerprint, same id) takes the entry back first.
-            sent?.let { (id, pairing) ->
-                if (!File(booksHome, "$id.json").exists()) runCatching { deletion.owe(id, pairing) }
-            }
+            // A failed or cancelled import leaves a copy on the server and no record here to delete
+            // it by: the owed deletion is released to the background sender. (A kill or a timeout
+            // never gets here: the import's caller and the next resume release it.)
+            if (owed) runCatching { deletion.endAttempt(attempt) }
             throw e
         }
     }
@@ -1326,13 +1333,9 @@ class NativeComposition(val context: Context) {
                     .toByteArray()
             )
         val pending = runCatching { JSONObject(attemptFile.readText()) }.getOrNull()
-        val resumed = pending?.optString("fingerprint") == fingerprint
-        val bookId = if (resumed) pending!!.getString("book_id") else UUID.randomUUID().toString()
-        // The same import again: its server copy, owed for deletion since it failed, stays.
-        if (route.remote.isNotEmpty()) {
-            if (resumed) runCatching { deletion.release(bookId) }
-            route.pairingId?.let { remoteBook(bookId, it) }
-        }
+        val bookId =
+            if (pending?.optString("fingerprint") == fingerprint) pending.getString("book_id")
+            else UUID.randomUUID().toString()
         atomic(
             attemptFile,
             JSONObject()
@@ -1341,6 +1344,7 @@ class NativeComposition(val context: Context) {
                 .toString()
                 .toByteArray(),
         )
+        if (route.remote.isNotEmpty()) route.pairingId?.let { remoteBook(bookId, it) }
         val all = mutableListOf<JSONObject>()
         val castProfile =
             if (remoteCast != null) ModelPacks(context).pinnedProfile(remoteCast, JSONObject())
