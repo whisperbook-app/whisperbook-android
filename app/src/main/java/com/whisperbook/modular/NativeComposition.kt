@@ -766,14 +766,13 @@ class NativeComposition(val context: Context) {
         if (pinnedProfile == null || assets == null || assets.length() == 0) return true
         return try {
             realRemoteClient.holds(pinnedProfile)
-        } catch (e: InterruptedException) {
-            // Stopping the service ends a wait: keep the interrupt for whoever is sleeping next.
-            Thread.currentThread().interrupt()
-            throw java.util.concurrent.CancellationException("Interrupted while asking the server")
         } catch (e: java.util.concurrent.CancellationException) {
             throw e
         } catch (e: Exception) {
-            false
+            if (!isInterruption(e)) return false
+            // Stopping the service ends a wait: keep the interrupt for whoever is sleeping next.
+            Thread.currentThread().interrupt()
+            throw java.util.concurrent.CancellationException("Interrupted while asking the server")
         }
     }
 

@@ -277,7 +277,6 @@ class ImportService : Service() {
                 active = { scope.isActive && !completed },
                 waiting = { server ->
                     report("waiting", getString(R.string.waiting_for_server, server), server = server)
-                    keepAwake.renew()
                     notice.update(WorkProgress.step(getString(R.string.waiting_for_server, server)))
                 },
                 refresh = { host.refreshServerCapabilities() },

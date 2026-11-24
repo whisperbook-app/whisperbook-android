@@ -210,7 +210,7 @@ class PreparationService : Service() {
                 .toString()
                 .toByteArray(),
         )
-        if (state == "preparing" || state == "waiting") keepAwake.renew()
+        if (state == "preparing") keepAwake.renew()
         if (state == "waiting") notice.update(WorkProgress.step(message))
         if (state == "preparing")
             notice.update(noticePlace?.let { WorkProgress.chapter(it.first, it.second, message, noticeWithin) } ?: WorkProgress.step(message))
@@ -1437,12 +1437,16 @@ class PreparationService : Service() {
                         val itemSettings = if (preparedAhead) null else PassageWork.applySettings(settings, work)
                         val priorReady = runCatching { JSONObject(File(composition.home, "preparation.json").readText()).optInt("ready") }.getOrDefault(0)
                         val total = head.getJSONObject("counts").getInt("utterances")
+                        // Asked once for this passage: routing reads what is already known about the server.
+                        val voicePlace = voiceWhere()
                         if (!preparedAhead) {
                             // Only voicing on this phone heats it: a passage voiced by a server is not paced.
-                            val paced = heat.before(voiceWhere()) {
+                            var cooled = false
+                            val paced = heat.before(voicePlace, onHot = {
+                                cooled = true
                                 status("preparing", "Letting the phone cool down", priorReady, total, operation = "host.heat_pace")
-                            }
-                            if (paced > 0) android.util.Log.i("WhisperbookPreparation", "Paced the phone $paced ms before voicing")
+                            }, onRest = { android.util.Log.i("WhisperbookPreparation", "Rested $it ms before voicing") })
+                            if (cooled) android.util.Log.i("WhisperbookPreparation", "Waited $paced ms for the phone to cool")
                         }
                         status("preparing", "Preparing the next passage", priorReady, total, operation = "voice.prepare")
                         val voiced = try {
@@ -1475,12 +1479,12 @@ class PreparationService : Service() {
                             // rests first, on the voice lane, so that the load falls gradually.
                             if (followingScript != null && followingUtterance != null &&
                                 UnspeakablePassages.hasSomethingToSay(followingUtterance.getString("text")) &&
-                                !(voiceWhere() == Where.LOCAL && heat.hot())) {
+                                !(voicePlace == Where.LOCAL && heat.hot())) {
                                 settingsBeforeAhead = JSONObject(settings.toString())
                                 val followingSettings = PassageWork.applySettings(settings, following)
                                 val followingKey = PassageWork.key(following)
                                 aheadKey = followingKey
-                                val rest = if (voiceWhere() == Where.LOCAL) heat.rest() else 0L
+                                val rest = if (voicePlace == Where.LOCAL) heat.rest() else 0L
                                 lookahead.start(followingKey) {
                                     if (rest > 0) {
                                         android.util.Log.i("WhisperbookPreparation", "Rested $rest ms before voicing")

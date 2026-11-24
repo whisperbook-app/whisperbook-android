@@ -159,7 +159,11 @@ class CompanionClient(context: Context) {
         return jsonRequest(c.endpoint, c.pin, c.token, "GET", "/v1/capabilities")
     }
 
-    private data class CapabilityCache(val key: String, val document: JSONObject)
+    /** What the server said it can do, or the failure of asking it: both are kept until a refresh. */
+    private class CapabilityCache(val key: String, val document: JSONObject?, val failure: IOException?)
+
+    /** How many times the server was actually asked for its capabilities. */
+    @Volatile internal var capabilityAttempts = 0
 
     @Volatile private var capabilityCache: CapabilityCache? = null
 
@@ -168,16 +172,27 @@ class CompanionClient(context: Context) {
         capabilityCache = null
     }
 
-    /** Capabilities of the paired server, asked once per connection. */
+    /**
+     * Capabilities of the paired server, asked once per connection. A failed ask is kept as a failure
+     * until [refreshCapabilities], so a server that is down is not asked again for every passage.
+     */
     private fun cachedCapabilities(c: Connection): JSONObject {
         val key = sha256("${c.endpoint}\n${c.pin}\n${c.token}".toByteArray(Charsets.UTF_8))
         capabilityCache
             ?.takeIf { it.key == key }
             ?.let {
-                return it.document
+                return it.document ?: throw it.failure!!
             }
-        val document = jsonRequest(c.endpoint, c.pin, c.token, "GET", "/v1/capabilities")
-        capabilityCache = CapabilityCache(key, document)
+        capabilityAttempts++
+        val document =
+            try {
+                jsonRequest(c.endpoint, c.pin, c.token, "GET", "/v1/capabilities")
+            } catch (e: IOException) {
+                // A stop is not an answer of the server's.
+                if (!isInterruption(e)) capabilityCache = CapabilityCache(key, null, e)
+                throw e
+            }
+        capabilityCache = CapabilityCache(key, document, null)
         return document
     }
 

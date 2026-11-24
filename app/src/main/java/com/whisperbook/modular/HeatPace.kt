@@ -78,16 +78,19 @@ internal class HeatPace(
     /**
      * Rests or waits before a step that runs on [where], as this does before voicing a passage; returns how
      * long, in milliseconds. Only work on this phone heats it: a step on a server, or one waiting for it, is
-     * never paced. [onHot] is told before a wait for the phone to cool.
+     * never paced. [onHot] is told before a wait for the phone to cool, [onRest] before a rest.
      */
-    suspend fun before(where: Where, onHot: () -> Unit = {}): Long {
+    suspend fun before(where: Where, onHot: () -> Unit = {}, onRest: (Long) -> Unit = {}): Long {
         if (where != Where.LOCAL) return 0
         if (hot()) {
             onHot()
             return waitUntilCool()
         }
         val rest = rest()
-        if (rest > 0) sleep(rest)
+        if (rest > 0) {
+            onRest(rest)
+            sleep(rest)
+        }
         return rest
     }
 

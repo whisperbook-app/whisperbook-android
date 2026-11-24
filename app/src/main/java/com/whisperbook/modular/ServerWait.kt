@@ -9,6 +9,11 @@ internal object ServerName {
         runCatching { URI(server).host }.getOrNull()?.takeIf { it.isNotEmpty() } ?: server
 }
 
+/** An interrupted call, as HttpURLConnection reports one; a timeout is not an interruption. */
+internal fun isInterruption(e: Exception): Boolean =
+    e is InterruptedException ||
+        (e is java.io.InterruptedIOException && e !is java.net.SocketTimeoutException)
+
 /**
  * Waits for a server a step needs, and tries the same step again: [StageRouting.backoffMillis] between
  * tries, with no limit, until [active] says the service has stopped. Capabilities are asked for again

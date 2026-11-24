@@ -4,6 +4,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.whisperbook.modular.ui.PreparationNotice
 import java.io.IOException
+import java.util.UUID
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
@@ -60,12 +61,20 @@ class RemotePreparationTest {
         val slept = mutableListOf<Long>()
         var refreshed = 0
         var resumed = 0
+        // What the services write for these events: waiting, then preparing again, then ready.
+        val states = mutableListOf<String>()
         composition.serverWait =
             ServerWait(
                 active = { true },
-                waiting = { said += it },
+                waiting = {
+                    said += it
+                    states += "waiting"
+                },
                 refresh = { refreshed++ },
-                resumed = { resumed++ },
+                resumed = {
+                    resumed++
+                    states += "preparing"
+                },
                 sleep = { slept += it },
             )
         val out =
@@ -83,6 +92,91 @@ class RemotePreparationTest {
         assertEquals(listOf(5_000L, 10_000L, 20_000L), slept)
         assertEquals("capabilities are asked again before each retry", 3, refreshed)
         assertEquals(1, resumed)
+        states += "ready"
+        assertEquals(listOf("waiting", "waiting", "waiting", "preparing", "ready"), states)
+        assertEquals("the result is recorded once", "one", out.single().getString("sha256"))
+    }
+
+    private fun connectionTo(client: CompanionClient, endpoint: String): Any {
+        val type = Class.forName("com.whisperbook.modular.CompanionClient\$Connection")
+        val ctor = type.declaredConstructors.first().apply { isAccessible = true }
+        val connection =
+            ctor.newInstance(
+                endpoint,
+                "a".repeat(64),
+                "t".repeat(32),
+                "synthetic-android",
+                listOf("book-a"),
+                "book-a",
+                UUID.randomUUID().toString(),
+            )
+        CompanionClient::class
+            .java
+            .getDeclaredMethod("saveConnection", type)
+            .apply { isAccessible = true }
+            .invoke(client, connection)
+        return connection
+    }
+
+    private val heldModel =
+        JSONObject()
+            .put("profile_id", "gpu-v1")
+            .put("adapter_id", "whisperbook-cast")
+            .put(
+                "model_assets",
+                JSONArray()
+                    .put(
+                        JSONObject()
+                            .put("schema_id", "whisperbook.model_file")
+                            .put("schema_version", 1)
+                            .put("sha256", "a".repeat(64))
+                            .put("media_type", "application/octet-stream")
+                            .put("byte_length", 4)
+                    ),
+            )
+
+    @Test
+    fun a_server_that_is_down_is_asked_once_between_refreshes() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val client = CompanionClient(context)
+        try {
+            connectionTo(client, "https://127.0.0.1:1")
+            repeat(5) { assertFalse(runCatching { client.holds(heldModel) }.isSuccess) }
+            assertEquals("five passages, one attempt", 1, client.capabilityAttempts)
+            client.refreshCapabilities()
+            repeat(5) { assertFalse(runCatching { client.holds(heldModel) }.isSuccess) }
+            assertEquals("a refresh asks again, once", 2, client.capabilityAttempts)
+        } finally {
+            client.disconnect()
+        }
+    }
+
+    @Test
+    fun two_remote_executions_of_one_request_share_one_execution_id() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val client = CompanionClient(context)
+        try {
+            val connection = connectionTo(client, "https://127.0.0.1:1")
+            val job =
+                CompanionClient::class
+                    .java
+                    .getDeclaredMethod(
+                        "job",
+                        connection.javaClass,
+                        String::class.java,
+                        JSONObject::class.java,
+                    )
+                    .apply { isAccessible = true }
+            val request = JSONObject().put("operation_id", "cast.attribute").put("payload", JSONObject())
+            val key = "book-a:cast.attribute:${UUID.randomUUID()}"
+            fun id(j: Any) = j.javaClass.getDeclaredMethod("getId").apply { isAccessible = true }.invoke(j)
+            // The journal is written before any request is sent: a retry after a wait reuses the id.
+            val first = id(job.invoke(client, connection, key, request))
+            val second = id(job.invoke(client, connection, key, JSONObject(request.toString())))
+            assertEquals(first, second)
+        } finally {
+            client.disconnect()
+        }
     }
 
     @Test
@@ -144,11 +238,11 @@ class RemotePreparationTest {
         val pace = HeatPace(hot, clock = { slept.sum() }, sleep = { slept += it })
         var told = 0
         runBlocking {
-            assertEquals(0L, pace.before(Where.REMOTE) { told++ })
-            assertEquals(0L, pace.before(Where.WAIT) { told++ })
+            assertEquals(0L, pace.before(Where.REMOTE, onHot = { told++ }))
+            assertEquals(0L, pace.before(Where.WAIT, onHot = { told++ }))
         }
         assertTrue("no wait and no rest for steps that run on the server", slept.isEmpty() && told == 0)
-        runBlocking { assertTrue(pace.before(Where.LOCAL) { told++ } > 0) }
+        runBlocking { assertTrue(pace.before(Where.LOCAL, onHot = { told++ }) > 0) }
         assertEquals(1, told)
         assertFalse(slept.isEmpty())
     }
