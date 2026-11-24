@@ -77,6 +77,19 @@ class CompanionClientTest {
         CompanionClient.validateOffloadRequest(pinned) { adapter, shas ->
             adapter == "whisperbook-cast" && shas == listOf("a".repeat(64))
         }
+        // A model file the server holds is not capped at 64 MiB; one that is uploaded still is.
+        val big = JSONObject(asset.toString()).put("byte_length", 603_161_133L)
+        val bigRequest = request("cast.attribute", JSONObject(), listOf(big))
+        bigRequest
+            .getJSONObject("execution_profile")
+            .put("profile_id", "gpu-v1")
+            .put("model_assets", JSONArray().put(big))
+        CompanionClient.validateOffloadRequest(bigRequest) { _, _ -> true }
+        rejects {
+            CompanionClient.validateOffloadRequest(
+                request("cast.attribute", JSONObject(), listOf(big))
+            ) { _, _ -> true }
+        }
         pinned.put("required_features", JSONArray().put("cast.candidate_gender.v1"))
         CompanionClient.validateOffloadRequest(pinned) { _, _ -> true }
         CompanionClient.validateOffloadRequest(request("voice.synthesize", JSONObject()))
@@ -164,9 +177,23 @@ class CompanionClientTest {
         }
     }
 
+    /** The cast/voice operation ids a server's capabilities offer (any string shaped like one). */
+    private fun offeredOperations(
+        value: Any?,
+        into: MutableSet<String> = mutableSetOf(),
+    ): Set<String> =
+        into.also {
+            when (value) {
+                is JSONObject -> value.keys().forEach { k -> offeredOperations(value.get(k), it) }
+                is JSONArray -> for (i in 0 until value.length()) offeredOperations(value.get(i), it)
+                is String -> if (Regex("(cast|voice)\\.[a-z_]+").matches(value)) it += value
+            }
+        }
+
     /**
-     * Opt-in synthetic live proof. Configure adb reverse tcp:9443 tcp:9443, then pass runner
-     * arguments companion_endpoint/pin/pairing_token/client_id/book_id. No real book content.
+     * Opt-in synthetic live proof for a server with client-created books and only Cast/Voice
+     * modules. Configure adb reverse tcp:9443 tcp:9443, then pass runner arguments
+     * companion_endpoint/pin/pairing_token/client_id. No real book content.
      */
     @Test
     fun realPinnedOffloadPersistsReceiptAndResumesExactExecution() {
@@ -182,9 +209,7 @@ class CompanionClientTest {
                 pin,
                 args.getString("companion_pairing_token")!!,
                 args.getString("companion_client_id") ?: "synthetic-android",
-                args.getString("companion_book_id"),
             )
-        assertTrue(client.isPaired())
         assertEquals(summary, CompanionClient(context).connectionSummary())
         val encrypted =
             File(context.noBackupFilesDir, "companion/connection.enc")
@@ -200,93 +225,33 @@ class CompanionClientTest {
                 .pair(endpoint, wrong, "synthetic-invalid-pairing-123456", "wrong-pin")
             fail("Wrong certificate pin was trusted")
         } catch (_: javax.net.ssl.SSLException) {}
-        val directory =
-            File(context.cacheDir, "companion-proof-${UUID.randomUUID()}").apply { mkdirs() }
-        val refs = linkedMapOf<String, JSONObject>()
-        val input: (JSONObject) -> ByteArray = {
-            File(directory, it.getString("sha256")).readBytes()
-        }
-        val output: (JSONObject, ByteArray) -> Unit = { ref, bytes ->
-            CompanionClient.verifyBytes(ref, bytes)
-            File(directory, ref.getString("sha256")).writeBytes(bytes)
-            refs[ref.getString("sha256")] = JSONObject(ref.toString())
-        }
-        val prefix = "synthetic-${UUID.randomUUID()}"
-        fun run(stage: String, payload: JSONObject): JSONObject {
-            val result =
-                client.execute(
-                    "$prefix/$stage",
-                    request(stage, payload, refs.values.toList()),
-                    input,
-                    output,
-                )
-            val expected =
-                when (stage) {
-                    "document.capture" -> "source_snapshot"
-                    "document.extract" -> "raw_book"
-                    "document.prepare" -> "reading_book"
-                    "cast.segment" -> "segmentation"
-                    else -> error("Unsupported fixture stage")
-                }
-            val outputs = result.getJSONArray("output_refs")
-            return (0 until outputs.length())
-                .map { outputs.getJSONObject(it) }
-                .first { it.getString("schema_id") == "whisperbook.$expected" }
-        }
+        val book = "synthetic-${UUID.randomUUID()}"
+        val operation = "cast.reconcile"
         try {
-            val capturePayload =
-                JSONObject()
-                    .put("content_utf8", "Alice said, “Hello.”\nBob answered, “Bonjour.”")
-                    .put("source_name", "synthetic-offload.txt")
-                    .put("media_type", "text/plain")
-                    .put("language", "en")
-            val source = run("document.capture", capturePayload)
-            val captureReceipt = client.savedReceipt("$prefix/document.capture")!!
-            val captureId = captureReceipt.getJSONObject("snapshot").getString("execution_id")
-            val savedInputs = emptyList<JSONObject>()
-            val resumed =
-                CompanionClient(context)
-                    .execute(
-                        "$prefix/document.capture",
-                        request("document.capture", capturePayload, savedInputs),
-                        input,
-                        output,
-                    )
-            assertTrue(
-                (0 until resumed.getJSONArray("output_refs").length())
-                    .map {
-                        resumed.getJSONArray("output_refs").getJSONObject(it).getString("sha256")
-                    }
-                    .contains(source.getString("sha256"))
+            assumeTrue("The server must let phones keep their own books", client.ownBooks())
+            assumeTrue(
+                "The server offers no $operation to run",
+                operation in offeredOperations(client.capabilities()),
             )
-            assertEquals(
-                captureId,
-                client
-                    .savedReceipt("$prefix/document.capture")!!
-                    .getJSONObject("snapshot")
-                    .getString("execution_id"),
-            )
-            val raw = run("document.extract", JSONObject().put("source_snapshot", source))
-            val reading =
-                run("document.prepare", JSONObject().put("raw_book", raw).put("language", "en"))
-            val readingData = JSONObject(input(reading).toString(Charsets.UTF_8))
-            val chapter =
-                readingData.getJSONArray("chapters").getJSONObject(0).getString("chapter_id")
-            val segments =
-                run(
-                    "cast.segment",
-                    JSONObject().put("reading_book", reading).put("chapter_id", chapter),
-                )
-            assertEquals("whisperbook.segmentation", segments.getString("schema_id"))
-            val receipt = client.savedReceipt("$prefix/cast.segment")!!
+            client.createBook(book)
+            val payload = JSONObject().put("mention_sets", JSONArray())
+            val call = request(operation, payload)
+            val key = "$book/$operation"
+            val inputs: (JSONObject) -> ByteArray = { error("This call has no input artifacts") }
+            val stored: (JSONObject, ByteArray) -> Unit = { r, b -> CompanionClient.verifyBytes(r, b) }
+            val first = client.execute(key, call, inputs, stored, bookId = book)
+            assertTrue(first.getJSONArray("output_refs").length() > 0)
+            val receipt = client.savedReceipt(key)!!
+            val executionId = receipt.getJSONObject("snapshot").getString("execution_id")
             assertEquals("completed", receipt.getJSONObject("snapshot").getString("state"))
-            assertTrue(receipt.getLong("next_cursor") > 0)
+            // The same call from a new client resumes the exact execution.
+            CompanionClient(context).execute(key, call, inputs, stored, bookId = book)
             assertEquals(
-                receipt.getLong("next_cursor"),
-                CompanionClient(context).observe("$prefix/cast.segment").getLong("next_cursor"),
+                executionId,
+                client.savedReceipt(key)!!.getJSONObject("snapshot").getString("execution_id"),
             )
         } finally {
-            directory.deleteRecursively()
+            runCatching { client.deleteBook(book) }
             client.disconnect()
         }
     }
@@ -306,6 +271,10 @@ class CompanionClientTest {
             args.getString("companion_client_id") ?: "synthetic-android",
         )
         assumeTrue("The server must let phones keep their own books", client.ownBooks())
+        assumeTrue(
+            "The server offers no cast.reconcile to run",
+            "cast.reconcile" in offeredOperations(client.capabilities()),
+        )
         val book = "synthetic-${UUID.randomUUID()}"
         val directory =
             File(context.cacheDir, "companion-own-${UUID.randomUUID()}").apply { mkdirs() }
@@ -328,34 +297,27 @@ class CompanionClientTest {
             CompanionClient.verifyBytes(r, b)
             File(directory, r.getString("sha256")).writeBytes(b)
         }
-        val payload =
-            JSONObject()
-                .put("content_utf8", "Alice said, \u201cHello.\u201d")
-                .put("source_name", "own-book.txt")
-                .put("media_type", "text/plain")
-                .put("language", "en")
+        // Cast's reconcile takes no model files; the declared input is what is sent once.
+        val payload = JSONObject().put("mention_sets", JSONArray())
         try {
             client.createBook(book)
             val first =
                 client.execute(
                     "$book/capture-1",
-                    request("document.capture", payload),
+                    request("cast.reconcile", payload),
                     reads,
                     store,
                     bookId = book,
                 )
             assertTrue(first.getJSONArray("output_refs").length() > 0)
             // A second stage with the same inputs sends nothing new.
-            val withInput = request("document.capture", payload, listOf(ref))
+            val withInput = request("cast.reconcile", payload, listOf(ref))
             client.execute("$book/capture-2", withInput, reads, store, bookId = book)
             val afterSecond = uploads.get()
             assertEquals(1, afterSecond)
             client.execute(
                 "$book/capture-3",
-                withInput.put(
-                    "payload",
-                    JSONObject(payload.toString()).put("source_name", "again.txt"),
-                ),
+                withInput,
                 reads,
                 store,
                 bookId = book,

@@ -925,7 +925,7 @@ class CompanionClient(context: Context) {
             }
         }
 
-        fun validateReference(reference: JSONObject) {
+        fun validateReference(reference: JSONObject, resident: Boolean = false) {
             require(
                 reference.keys().asSequence().toSet() ==
                     setOf("schema_id", "schema_version", "sha256", "media_type", "byte_length")
@@ -935,15 +935,18 @@ class CompanionClient(context: Context) {
                     reference.getInt("schema_version") == 1 &&
                     reference.getString("sha256").matches(Regex("[0-9a-f]{64}")) &&
                     reference.getString("media_type").isNotBlank() &&
-                    reference.getLong("byte_length") in 0..MAX_BYTES.toLong()
+                    Offload.referenceSizeOk(reference.getLong("byte_length"), resident)
             ) {
                 "Invalid portable artifact reference"
             }
             canonical(reference)
         }
 
-        private fun referenceKey(reference: JSONObject): String {
-            validateReference(reference)
+        private fun referenceKey(
+            reference: JSONObject,
+            residentShas: Set<String> = emptySet(),
+        ): String {
+            validateReference(reference, reference.optString("sha256") in residentShas)
             return canonical(reference)
         }
 
@@ -989,12 +992,20 @@ class CompanionClient(context: Context) {
                 },
                 holds,
             )
+            // Model files the server holds are never uploaded, so the upload cap does not apply.
+            val resident =
+                (0 until profile.getJSONArray("model_assets").length())
+                    .map { profile.getJSONArray("model_assets").getJSONObject(it).getString("sha256") }
+                    .filter { holds(profile.getString("adapter_id"), listOf(it)) }
+                    .toSet()
             val inputs = request.getJSONArray("input_artifacts")
             val grants =
-                (0 until inputs.length()).map { referenceKey(inputs.getJSONObject(it)) }.toSet()
+                (0 until inputs.length())
+                    .map { referenceKey(inputs.getJSONObject(it), resident) }
+                    .toSet()
             require(grants.size == inputs.length())
             walkReferences(request.getJSONObject("payload")) {
-                require(referenceKey(it) in grants) { "Undeclared payload artifact" }
+                require(referenceKey(it, resident) in grants) { "Undeclared payload artifact" }
             }
             canonical(
                 request

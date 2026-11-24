@@ -30,6 +30,16 @@ internal object Offload {
                 )
         }.also { require(operation.substringAfter('.', "").isNotEmpty()) { "Unknown operation" } }
 
+    /** The largest artifact the phone uploads or downloads (64 MiB). */
+    const val UPLOAD_CAP_BYTES = 64L * 1024 * 1024
+
+    /**
+     * A reference's length is fine when it is positive and, unless the server already holds the
+     * file as a resident model asset (never uploaded), within [UPLOAD_CAP_BYTES].
+     */
+    fun referenceSizeOk(byteLength: Long, resident: Boolean): Boolean =
+        if (resident) byteLength > 0 else byteLength in 0..UPLOAD_CAP_BYTES
+
     /** Every asset sha256 is resident ([resident] is null when the server lists nothing). */
     fun holds(resident: Set<String>?, assetShas: Collection<String>): Boolean =
         assetShas.isEmpty() || (resident != null && resident.containsAll(assetShas))

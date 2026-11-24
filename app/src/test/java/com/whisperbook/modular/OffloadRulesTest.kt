@@ -187,4 +187,22 @@ class OffloadRulesTest {
         assertFalse(Offload.holds(null, listOf("a")))
         assertTrue(Offload.holds(null, emptyList()))
     }
+
+    @Test
+    fun resident_model_reference_has_no_size_cap() {
+        assertTrue(Offload.referenceSizeOk(603_161_133L, resident = true))
+        assertTrue(Offload.referenceSizeOk(2_497_280_736L, resident = true))
+        assertTrue(Offload.referenceSizeOk(1L, resident = true))
+        assertFalse(Offload.referenceSizeOk(0L, resident = true))
+        assertFalse(Offload.referenceSizeOk(-1L, resident = true))
+    }
+
+    @Test
+    fun uploaded_artifact_over_64_mib_is_refused() {
+        val cap = 64L * 1024 * 1024
+        assertTrue(Offload.referenceSizeOk(cap, resident = false))
+        assertTrue(Offload.referenceSizeOk(0L, resident = false))
+        assertFalse(Offload.referenceSizeOk(cap + 1, resident = false))
+        assertFalse(Offload.referenceSizeOk(603_161_133L, resident = false))
+    }
 }
