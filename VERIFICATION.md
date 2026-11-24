@@ -1,4 +1,33 @@
-# Verification — 2026-11-23
+# Verification — 2026-11-24
+
+## 1.5.43 / code 67 — 1.5.42 with 1.5.41's native libraries again, 2026-11-24
+
+**Branch:** `feature/reader-ui`, on 1.5.42. No app code changes.
+
+**Found:** 1.5.42's APK was built with stale native libraries. The worktree's `jniLibs` (not in git) held 1.5.27's set, the same files as the `android-develop` worktree's:
+
+| Library | 1.5.41 (`develop` `0744392`) | 1.5.42 |
+|---|---|---|
+| Cast | 1.6.0 `e47aeb5abe4a3a92` | 1.5.4 `31e5111e864ec780` |
+| Conductor | 1.4.7 `1739c95500c74ae3` | `f3d0bac` `ac77abe469af103f` |
+| Voice | 1.1.5 `1f8862bba0c7dc91` | 1.1.2 `b794413044fe3a84` |
+| Document | 1.5.0 `e4e7c41c658139f0` | the same |
+
+- 1.5.42's Cast has no `cast.candidate_gender.v1` and no `storyteller_gender` (`strings`), and its Voice no `storyteller_gender`. 1.5.41's have them. So 1.5.42 dropped voices by gender (1.5.38/1.5.39) and Voice 1.1.4's single stored passage (1.5.36).
+- QAIRT, ONNX Runtime and sherpa-onnx were the same files in both.
+
+**Changed:** the 12 files of `app/src/main/jniLibs/arm64-v8a/` are copied from the `android-delete-fix` worktree (1.5.41's build), still not in git, and the version is 1.5.43, code 67.
+
+**Checked here:**
+- Every file in `jniLibs` has the SHA-256 of the same library in 1.5.41's `app-debug.apk`.
+- `testDebugUnitTest`: **303 tests, 0 failures**. `lintDebug`: 0 errors and 15 warnings, as 1.5.42.
+- **The new APK's libraries:** the same 14 files as 1.5.41's, and 13 of them byte-identical, Cast `e47aeb5abe4a3a92`, Conductor `1739c95500c74ae3`, Voice `1f8862bba0c7dc91` and Document `e4e7c41c658139f0` among them. Its Cast has `cast.candidate_gender.v1`.
+  - The 14th, `libwhisperbook_bridge.so`, is built by the app's CMake from `app/src/main/cpp`, unchanged since 1.5.41. It is 1.5.42's file (`8e95e4b59ce6e1c5`): the same size and exports as 1.5.41's (`999d8c7343e4b60f`), which differs by the worktree path written into it.
+- **APKs**, signed with the queue's debug key (`d296b24a…`, the phone's), `versionName` 1.5.43, `versionCode` 67: `app-debug.apk` `80d3c6e715a7ed8d…` and `app-debug-androidTest.apk` `bb69f037fe94b3ab…` (unchanged from 1.5.42), in `wb-worktrees/.targets/app-1.5.43-apk/`.
+
+**Not checked:** the phone and the emulator. The phone runs 1.5.42; installing 1.5.43 waits for the owner's go-ahead. Whatever 1.5.42 prepared on the phone was made with the older Cast, Conductor and Voice, and is not looked at here.
+
+**For later builds:** the `android-develop` worktree's `jniLibs` are stale the same way (1.5.27's). A build from it, or from any worktree, should check its libraries against the last verified APK first.
 
 ## 1.5.42 / code 66 — library apart from Settings, model pages, chapters in sight, the page scrolls with the voice, 2026-11-23
 
