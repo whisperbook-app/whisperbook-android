@@ -117,6 +117,9 @@ class RemoteImportTest {
         val packs = ModelPacks(composition.context)
         // These tests are about a phone that cannot run the models itself.
         assumeFalse(CastRouting.MODULES.any { packs.installed(it) } || packs.installed("voice"))
+        // The listener accepted Supertonic 3's use restrictions for this pairing (tests of the gate clear it).
+        VoiceLicenceAcceptances(composition.context)
+            .accept("pairing-1", VoiceLicence.sha256(composition.context))
         savedSelection = selection.takeIf { it.exists() }?.readBytes()
         CastRouting.MODULES.forEach { packs.select(it, false) }
     }
@@ -218,6 +221,34 @@ class RemoteImportTest {
                 }
                 .exceptionOrNull()
         assertTrue(failure?.message.orEmpty(), failure?.message?.contains("nas.local no longer holds") == true)
+    }
+
+    @Test
+    fun a_resumed_voice_route_without_acceptance_stops() {
+        composition.serverFactsOverride = Facts()
+        composition.remoteStages = StandIn(composition)
+        File(File(composition.context.noBackupFilesDir, "companion"), "voice-licence-accepted.txt").delete()
+        val failure =
+            runCatching {
+                    composition.importDocument(
+                        "Resumed ${UUID.randomUUID()}.txt",
+                        MainActivity.SAMPLE_EN.toByteArray(),
+                        "text/plain",
+                        "en",
+                        chosenRoute = StageRoute(setOf(Stage.CAST, Stage.VOICE), "pairing-1"),
+                    )
+                }
+                .exceptionOrNull()
+        assertTrue(failure?.message.orEmpty(), failure?.message?.contains("Supertonic 3") == true)
+        assertTrue(failure?.message.orEmpty(), failure?.message?.contains("nas.local") == true)
+        // A Cast-only route is not gated.
+        composition.importDocument(
+            "CastOnly ${UUID.randomUUID()}.txt",
+            MainActivity.SAMPLE_EN.toByteArray(),
+            "text/plain",
+            "en",
+            chosenRoute = StageRoute(setOf(Stage.CAST), "pairing-1"),
+        )
     }
 
     private fun waitFor(what: String, condition: () -> Boolean) {

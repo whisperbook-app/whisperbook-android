@@ -40,6 +40,7 @@ internal fun CompanionPanel(
     route: StageRoute?,
     offer: (String) -> RemoteImport.Offer?,
     onRoute: (StageRoute?, String) -> Unit,
+    onOpenLicence: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -180,6 +181,8 @@ internal fun CompanionPanel(
                             onCheckedChange = { onRoute(if (it) offerNow?.route else null, choice.server) },
                         )
                     }
+                    if (choice.voice)
+                        TextButton(onClick = onOpenLicence) { Text("Supertonic 3 licence") }
                     Text(
                         "Turning this on sends the next story's text to ${choice.server}, which keeps a copy until you delete the story here.",
                         style = MaterialTheme.typography.bodySmall,

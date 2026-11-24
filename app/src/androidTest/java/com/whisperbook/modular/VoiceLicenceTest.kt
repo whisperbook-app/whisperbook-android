@@ -10,6 +10,7 @@ import com.whisperbook.modular.ui.WhisperbookTheme
 import java.io.File
 import org.junit.After
 import org.junit.Assert.*
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -52,9 +53,13 @@ class VoiceLicenceTest {
         assertFalse(File(context.noBackupFilesDir, "companion/connection.enc").readTextOrEmpty().contains("pairing-1"))
     }
 
-    /** Composes the sheet over the app and saves a screenshot (looked at by hand, not asserted). */
+    /**
+     * Opt-in (`-Pandroid.testInstrumentationRunnerArguments.screenshots=true`): composes the sheet
+     * over the app and saves a screenshot, looked at by hand and not asserted.
+     */
     @Test
     fun licence_sheet_screenshot() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("screenshots") == "true")
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->
                 val text = VoiceLicence.text(context)
@@ -62,7 +67,7 @@ class VoiceLicenceTest {
                     ComposeView(activity).apply {
                         setContent {
                             WhisperbookTheme {
-                                ServerLicenceSheet("nas.local", VoiceLicence.attachmentA(text), text, {}, {})
+                                ServerLicenceSheet("nas.local", VoiceLicence.attachmentA(text), {}, {}, {}, {})
                             }
                         }
                     },
@@ -72,7 +77,7 @@ class VoiceLicenceTest {
             Thread.sleep(3000)
             // The shell writes it where it outlives the test app's uninstall.
             InstrumentationRegistry.getInstrumentation().uiAutomation
-                .executeShellCommand("screencap -p /data/local/tmp/c7-licence-sheet.png").close()
+                .executeShellCommand("screencap -p /data/local/tmp/c7-licence-sheet-2.png").close()
             Thread.sleep(1500)
         }
     }

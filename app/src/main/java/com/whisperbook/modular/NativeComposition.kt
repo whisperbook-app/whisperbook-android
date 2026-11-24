@@ -817,6 +817,19 @@ class NativeComposition(val context: Context) {
         check(chosen.pairingId == paired.second) {
             "The paired server changed. Choose $name again, or keep this import on the phone."
         }
+        // A route stored before the listener accepted the use restrictions (or resumed from disk)
+        // never reaches the server: nothing is sent.
+        if (Stage.VOICE in chosen.remote) {
+            val accepted =
+                runCatching {
+                        VoiceLicenceAcceptances(context)
+                            .isAccepted(chosen.pairingId.orEmpty(), VoiceLicence.sha256(context))
+                    }
+                    .getOrDefault(false)
+            check(accepted) {
+                "Accept Supertonic 3's use restrictions for $name before its voice is used. Choose $name again, or keep this import on the phone."
+            }
+        }
         try {
             facts.refresh()
             check(facts.ownBooks()) { "$name cannot take books from this phone." }

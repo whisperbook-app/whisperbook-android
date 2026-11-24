@@ -44,4 +44,38 @@ class VoiceLicenceTest {
         val mention = "5. The restrictions in Attachment A apply.\nAttachment A\nUse Restrictions\n(a) z"
         assertEquals("Attachment A\nUse Restrictions\n(a) z", VoiceLicence.attachmentA(mention))
     }
+
+    @Test
+    fun attachment_a_reflows_into_headings_a_lead_and_whole_items() {
+        val text =
+            "Attachment A\n\nUse Restrictions\n\nYou agree not to use the Model:\n" +
+                "(a) In any way that violates any\nlaw or regulation;\n(b) For the purpose of\nharm;\n"
+        assertEquals(
+            listOf(
+                VoiceLicence.Piece.Heading("Attachment A"),
+                VoiceLicence.Piece.Heading("Use Restrictions"),
+                VoiceLicence.Piece.Lead("You agree not to use the Model:"),
+                VoiceLicence.Piece.Item("(a)", "In any way that violates any law or regulation;"),
+                VoiceLicence.Piece.Item("(b)", "For the purpose of harm;"),
+            ),
+            VoiceLicence.pieces(text),
+        )
+    }
+
+    @Test
+    fun reflow_keeps_every_word_of_the_bundled_licence() {
+        val licence = java.io.File("src/main/assets/licences/supertonic3-openrail-m.txt").readText()
+        val restrictions = VoiceLicence.attachmentA(licence)
+        val shown =
+            VoiceLicence.pieces(restrictions).joinToString(" ") {
+                when (it) {
+                    is VoiceLicence.Piece.Heading -> it.text
+                    is VoiceLicence.Piece.Lead -> it.text
+                    is VoiceLicence.Piece.Item -> it.label + " " + it.text
+                }
+            }
+        assertEquals(restrictions.trim().split(Regex("\\s+")), shown.split(Regex("\\s+")))
+        assertEquals(13, VoiceLicence.pieces(restrictions).count { it is VoiceLicence.Piece.Item })
+        assertTrue(VoiceLicence.pieces(restrictions).none { it is VoiceLicence.Piece.Item && it.text.length < 12 })
+    }
 }

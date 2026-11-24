@@ -90,7 +90,9 @@
     <string name="licence_title">Before %1$s speaks for you</string>
     <string name="licence_note">%1$s will make the voice with Supertonic 3, a model licensed under OpenRAIL-M. You must not use it, or what it makes, for the uses below.</string>
     <string name="licence_read_full">Read the full licence</string>
-    <string name="licence_hide_full">Hide the full licence</string>
+    <string name="licence_full_title">Supertonic 3 licence</string>
+    <string name="licence_close">Close</string>
+    <string name="licence_save_failed">The acceptance could not be saved, so the voice stays on this phone.</string>
     <string name="licence_accept">I accept these restrictions</string>
     <string name="licence_decline">Not now, keep the voice on this phone</string>
     <string name="story_voices_from">Voices come from %1$s</string>

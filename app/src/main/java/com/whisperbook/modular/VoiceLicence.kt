@@ -35,6 +35,52 @@ internal object VoiceLicence {
         return if (start < 0) licence else licence.substring(start)
     }
 
+    /** One piece of Attachment A as the sheet shows it: the licence's words, reflowed. */
+    sealed interface Piece {
+        data class Heading(val text: String) : Piece
+
+        data class Lead(val text: String) : Piece
+
+        /** A restriction: its label "(a)" and its whole text on one run. */
+        data class Item(val label: String, val text: String) : Piece
+    }
+
+    private val itemStart = Regex("""^\(([a-z])\) (.*)$""")
+    private val headings = setOf("Attachment A", "Use Restrictions")
+
+    /**
+     * [attachmentA] for display only: each line joins the next unless that is blank or starts a
+     * restriction "(x)". The words are the licence's; only the line breaks go.
+     */
+    fun pieces(attachmentA: String): List<Piece> {
+        val out = mutableListOf<Piece>()
+        var buffer = StringBuilder()
+
+        fun flush() {
+            val text = buffer.toString()
+            buffer = StringBuilder()
+            if (text.isEmpty()) return
+            val item = itemStart.matchEntire(text)
+            out +=
+                when {
+                    item != null -> Piece.Item("(${item.groupValues[1]})", item.groupValues[2])
+                    text in headings -> Piece.Heading(text)
+                    else -> Piece.Lead(text)
+                }
+        }
+        for (raw in attachmentA.split("\n")) {
+            val line = raw.trim()
+            if (line.isEmpty()) flush()
+            else {
+                if (itemStart.matches(line)) flush()
+                if (buffer.isNotEmpty()) buffer.append(' ')
+                buffer.append(line)
+            }
+        }
+        flush()
+        return out
+    }
+
     /** Whether choosing [route] must first be accepted: it runs Voice and this pairing and licence were not. */
     fun needsAcceptance(
         route: StageRoute?,

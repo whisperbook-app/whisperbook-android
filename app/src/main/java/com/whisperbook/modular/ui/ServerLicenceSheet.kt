@@ -3,59 +3,97 @@ package com.whisperbook.modular.ui
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
 import com.whisperbook.modular.R
+import com.whisperbook.modular.VoiceLicence
 
 /**
  * Shown before a server's Voice is first used: names the server and the model, gives Attachment A
- * (the use restrictions) verbatim, offers the whole licence, and waits for a tap on accept.
+ * (the use restrictions) in the licence's own words, and waits for a tap on accept. The buttons
+ * stay in view below the scrolling restrictions. Dismissing the sheet changes nothing; only the
+ * two buttons do.
  */
 @Composable
 internal fun ServerLicenceSheet(
     server: String,
     attachmentA: String,
-    fullLicence: String,
     onAccept: () -> Unit,
     onDecline: () -> Unit,
+    onOpenFull: () -> Unit,
+    onDismiss: () -> Unit,
 ) {
-    WbSheet(onDecline) {
+    WbSheet(onDismiss, scrolls = false) {
         SheetHead(
             stringResource(R.string.licence_title, server),
             stringResource(R.string.licence_note, server),
         )
-        Text(attachmentA, style = Type.Secondary, color = wb.ink)
-        var full by remember { mutableStateOf(false) }
+        Column(
+            Modifier.weight(1f).verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(Measure.GapTight),
+        ) {
+            for (piece in VoiceLicence.pieces(attachmentA)) {
+                when (piece) {
+                    is VoiceLicence.Piece.Heading ->
+                        Text(
+                            piece.text,
+                            style = Type.RowStrong,
+                            color = wb.ink,
+                            modifier = Modifier.semantics { heading() },
+                        )
+                    is VoiceLicence.Piece.Lead -> Text(piece.text, style = Type.Secondary, color = wb.ink)
+                    is VoiceLicence.Piece.Item ->
+                        Row {
+                            Text(
+                                piece.label,
+                                style = Type.Secondary,
+                                color = wb.soft,
+                                modifier = Modifier.width(32.dp),
+                            )
+                            Text(
+                                piece.text,
+                                style = Type.Secondary,
+                                color = wb.ink,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                }
+            }
+        }
         Text(
-            stringResource(if (full) R.string.licence_hide_full else R.string.licence_read_full),
+            stringResource(R.string.licence_read_full),
             style = Type.RowStrong,
             color = wb.ink,
             modifier =
-                Modifier.fillMaxWidth()
-                    .heightIn(min = Measure.Button)
-                    .clickable(role = Role.Button) { full = !full },
+                Modifier.fillMaxWidth().heightIn(min = Measure.Button).clickable(role = Role.Button, onClick = onOpenFull),
         )
-        if (full) Text(fullLicence, style = Type.Secondary, color = wb.soft)
         Column(verticalArrangement = Arrangement.spacedBy(Measure.GapTight)) {
-            PrimaryButton(
-                stringResource(R.string.licence_accept),
-                onAccept,
-                Modifier.fillMaxWidth(),
-            )
-            OutlineButton(
-                stringResource(R.string.licence_decline),
-                onDecline,
-                Modifier.fillMaxWidth(),
-            )
+            PrimaryButton(stringResource(R.string.licence_accept), onAccept, Modifier.fillMaxWidth())
+            OutlineButton(stringResource(R.string.licence_decline), onDecline, Modifier.fillMaxWidth())
         }
+    }
+}
+
+/** The whole licence on its own sheet, so reading it never moves the accept button. */
+@Composable
+internal fun ServerLicenceFullSheet(licence: String, onClose: () -> Unit) {
+    WbSheet(onClose, scrolls = false) {
+        SheetHead(stringResource(R.string.licence_full_title), null)
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+            Text(licence, style = Type.Secondary, color = wb.ink)
+        }
+        PrimaryButton(stringResource(R.string.licence_close), onClose, Modifier.fillMaxWidth())
     }
 }

@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -38,7 +39,11 @@ import com.whisperbook.modular.R
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun WbSheet(onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+internal fun WbSheet(
+    onDismiss: () -> Unit,
+    scrolls: Boolean = true,
+    content: @Composable ColumnScope.() -> Unit,
+) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -52,7 +57,11 @@ internal fun WbSheet(onDismiss: () -> Unit, content: @Composable ColumnScope.() 
         Column(
             Modifier.fillMaxWidth()
                 .topEdge(wb.hair)
-                .verticalScroll(rememberScrollState())
+                .then(
+                    // A sheet that keeps a footer in view scrolls inside its own body instead.
+                    if (scrolls) Modifier.verticalScroll(rememberScrollState())
+                    else Modifier.fillMaxHeight(0.94f)
+                )
                 .navigationBarsPadding()
                 .padding(
                     start = Measure.SheetSide,

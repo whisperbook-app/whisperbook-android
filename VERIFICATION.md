@@ -1,5 +1,23 @@
 # Verification — 2026-11-23
 
+## 1.6.13 / code 80 — the licence sheet is readable and the gate also holds for resumed imports, 2026-11-24
+
+**Branch:** `feature/remote-stages`, on 1.6.12 (35c317d). Android only (C7 fix round 1).
+
+**Changed:**
+- `ServerLicenceSheet`: Attachment A is reflowed for display only (`VoiceLicence.pieces`: lines join unless the next is blank or starts "(x)"; headings, the lead line, 13 items with a hanging indent; the words and the asset are untouched). The restrictions scroll in their own region; accept and decline stay below it. "Read the full licence" opens `ServerLicenceFullSheet` (its own sheet), so reading it never moves the buttons. `WbSheet` gained `scrolls` (default true).
+- `NativeComposition.settleRoute`: a route with Voice and no recorded acceptance for its pairing and the bundled licence hash stops the import with a message naming the server, before anything is sent. That covers a route resumed from `imports/<id>/request.json`.
+- Dismissing the sheet (back, scrim, swipe) leaves the route as it was; only "Not now" writes the Cast-only route and only "I accept" writes the Voice route. A failed save of the acceptance shows a message and declines instead of crashing.
+- Companion panel: a "Supertonic 3 licence" entry (when the server offers Voice) opens the full licence.
+- `licence_sheet_screenshot` runs only with `-Pandroid.testInstrumentationRunnerArguments.screenshots=true`.
+
+**Checked here:**
+- TDD: `RemoteImportTest.a_resumed_voice_route_without_acceptance_stops` failed on the emulator before the `settleRoute` check; the JVM reflow tests did not compile before `VoiceLicence.pieces`. Both pass after.
+- `testDebugUnitTest`: **323 tests, 0 failures** (new: `attachment_a_reflows_into_headings_a_lead_and_whole_items`, `reflow_keeps_every_word_of_the_bundled_licence`). `lintDebug`: 0 errors, 15 warnings. `assembleDebug assembleDebugAndroidTest`: built.
+- **Emulator** (`emulator-5580`): `RemoteImportTest` (12 tests, acceptance recorded in setup), `VoiceLicenceTest`, `RemotePreparationTest`, `BookDeletionAcceptanceTest`, `CompanionClientTest`: 0 failures (the skips are tests that assume a real server or an installed pack, and the opt-in screenshot). A screenshot of the reflowed sheet with its footer (`c7-licence-sheet-2.png`) was taken on the emulator and read: headings, indented items, accept and decline visible.
+
+**Not run:** anything on a phone; the accept, decline, dismiss and full-licence taps were not driven on a screen (no Compose UI tests), and the full-licence sheet and the panel entry were not looked at. No real Companion server.
+
 ## 1.6.12 / code 79 — Supertonic 3's use restrictions and licence before a server's Voice is used, 2026-11-24
 
 **Branch:** `feature/remote-stages`, on 1.6.11 (2bc5321). Android only (C7).
@@ -15,7 +33,7 @@
 - **Emulator** (`emulator-5580`), class `VoiceLicenceTest`: 3 tests, 0 failures: `licence_asset_matches_pin` (SHA-256 written into the test), `accepting_once_per_pairing` (another pairing or hash is not accepted; a new store reads the file), and `licence_sheet_screenshot` (composes the sheet over `MainActivity` and runs `screencap`).
 - The sheet's screenshot was read on the emulator (title, note, Attachment A text; buttons are below the fold of the scrolling sheet and the full-licence toggle was not tapped in the shot).
 
-**Not run:** anything on a phone; the screen was not looked at on a phone. The accept and decline taps were not driven on a screen (no Compose UI tests); their logic is the JVM decision function and the store. `importDocument` / `settleRoute` do not re-check the acceptance (a route is only written by the sheet or panel). No real Companion server.
+**Not run:** anything on a phone; the screen was not looked at on a phone. The accept and decline taps were not driven on a screen (no Compose UI tests); their logic is the JVM decision function and the store. (1.6.12 note, corrected in 1.6.13: `settleRoute` did not re-check the acceptance, so a resumed import could bypass the sheet.) No real Companion server.
 
 ## 1.6.11 / code 78 — choosing the server at import, the book page, deleting the server's copy, 2026-11-24
 

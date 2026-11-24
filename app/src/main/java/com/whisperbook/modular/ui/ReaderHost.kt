@@ -1,5 +1,6 @@
 package com.whisperbook.modular.ui
 
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
@@ -1121,6 +1122,7 @@ internal fun MainActivity.ReaderHost() {
             if (needs) licenceAsk = route to server else nextImportRoute = route
         }
     }
+    var licenceView by remember { mutableStateOf(false) }
     licenceAsk?.let { (asked, server) ->
         val licence = remember { runCatching { VoiceLicence.text(this) }.getOrDefault("") }
         val decline = {
@@ -1130,19 +1132,34 @@ internal fun MainActivity.ReaderHost() {
         ServerLicenceSheet(
             server = server,
             attachmentA = VoiceLicence.attachmentA(licence),
-            fullLicence = licence,
             onAccept = {
-                // Without a readable licence nothing is accepted: Voice stays on the phone.
-                if (licence.isEmpty()) decline()
-                else {
-                    VoiceLicenceAcceptances(this).accept(asked.pairingId.orEmpty(), VoiceLicence.sha256(this))
+                // Without a readable licence, or a saved acceptance, nothing is accepted: Voice
+                // stays on the phone.
+                val saved =
+                    licence.isNotEmpty() &&
+                        runCatching {
+                                VoiceLicenceAcceptances(this).accept(asked.pairingId.orEmpty(), VoiceLicence.sha256(this))
+                            }
+                            .isSuccess
+                if (saved) {
                     nextImportRoute = asked
                     licenceAsk = null
+                } else {
+                    Toast.makeText(this, R.string.licence_save_failed, Toast.LENGTH_LONG).show()
+                    decline()
                 }
             },
             onDecline = decline,
+            onOpenFull = { licenceView = true },
+            // Back, the scrim and a swipe leave the route as it was.
+            onDismiss = { licenceAsk = null },
         )
     }
+    if (licenceView)
+        ServerLicenceFullSheet(
+            remember { runCatching { VoiceLicence.text(this) }.getOrDefault("") },
+            onClose = { licenceView = false },
+        )
 
     // Asked when the sheet opens or the language changes; the server is told no book.
     val offerState by
@@ -1271,6 +1288,7 @@ internal fun MainActivity.ReaderHost() {
             route = nextImportRoute,
             offer = { composition.remoteOffer(it) },
             onRoute = { route, server -> chooseRoute(route, server) },
+            onOpenLicence = { licenceView = true },
             onDismiss = { companionPanel = false },
         )
 }
