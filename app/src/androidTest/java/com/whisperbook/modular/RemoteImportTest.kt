@@ -286,6 +286,50 @@ class RemoteImportTest {
     }
 
     @Test
+    fun a_failed_remote_import_queues_its_server_copy_for_deletion() {
+        val facts = Facts()
+        composition.serverFactsOverride = facts
+        facts.serverDown = true
+        composition.remoteStages =
+            object : Stages {
+                override fun execute(
+                    module: String,
+                    invocation: JSONObject,
+                    granted: List<JSONObject>,
+                    call: StageCall,
+                ): JSONObject = throw IllegalStateException("The server refused the request")
+            }
+        val name = "Failing ${UUID.randomUUID()}.txt"
+        val route = StageRoute(setOf(Stage.CAST), "pairing-1")
+        fun run() =
+            composition.importDocument(
+                name,
+                MainActivity.SAMPLE_EN.toByteArray(),
+                "text/plain",
+                "en",
+                chosenRoute = route,
+            )
+        try {
+            run()
+            fail("The import should have failed")
+        } catch (_: IllegalStateException) {}
+        val id = JSONObject(File(composition.home, "pending-import.json").readText()).getString("book_id")
+        // No record of the book here; the server's copy is owed, with the pairing it was sent to.
+        assertFalse(File(composition.home, "books/$id.json").exists())
+        waitFor("the server was asked") { facts.deleted.size == 1 }
+        assertEquals(listOf(id), facts.deleted.toList())
+        assertEquals("$id\tpairing-1", pending.readText())
+
+        // The same import again, before the entry is sent: the entry goes, and so does no deletion.
+        composition.remoteStages = StandIn(composition)
+        assertEquals(id, run().getString("id"))
+        assertFalse(pending.exists())
+        composition.sweepIfPending()
+        Thread.sleep(300)
+        assertEquals(listOf(id), facts.deleted.toList())
+    }
+
+    @Test
     fun an_unpaired_phone_makes_no_call_and_queues_nothing() {
         val facts = Facts()
         composition.serverFactsOverride = facts

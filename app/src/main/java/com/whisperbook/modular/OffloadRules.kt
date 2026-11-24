@@ -40,6 +40,13 @@ internal object Offload {
     fun referenceSizeOk(byteLength: Long, resident: Boolean): Boolean =
         if (resident) byteLength > 0 else byteLength in 0..UPLOAD_CAP_BYTES
 
+    /**
+     * A reference's `schema_version` is valid when it is an integer of 1 or more: a version-2
+     * `cast_candidates` or `voice_library` passes like a version 1.
+     */
+    fun schemaVersionOk(stated: Any?): Boolean =
+        (stated is Int && stated >= 1) || (stated is Long && stated >= 1)
+
     /** Every asset sha256 is resident ([resident] is null when the server lists nothing). */
     fun holds(resident: Set<String>?, assetShas: Collection<String>): Boolean =
         assetShas.isEmpty() || (resident != null && resident.containsAll(assetShas))

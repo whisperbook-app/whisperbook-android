@@ -17,6 +17,7 @@ class CompanionClientTest {
         operation: String,
         payload: JSONObject,
         refs: List<JSONObject> = emptyList(),
+        adapterVersion: String = "0.1.0",
     ): JSONObject {
         val module = operation.substringBefore('.')
         return JSONObject()
@@ -30,7 +31,7 @@ class CompanionClientTest {
                 JSONObject()
                     .put("profile_id", "default")
                     .put("adapter_id", "whisperbook-$module")
-                    .put("adapter_version", "0.1.0")
+                    .put("adapter_version", adapterVersion)
                     .put("model_assets", JSONArray())
                     .put("settings", JSONObject()),
             )
@@ -126,6 +127,19 @@ class CompanionClientTest {
     }
 
     @Test
+    fun a_version_two_reference_passes_the_clients_own_check() {
+        fun ref(version: Any) =
+            JSONObject()
+                .put("schema_id", "whisperbook.cast_candidates")
+                .put("schema_version", version)
+                .put("sha256", "b".repeat(64))
+                .put("media_type", "application/json")
+                .put("byte_length", 10)
+        CompanionClient.validateReference(ref(2))
+        rejects { CompanionClient.validateReference(ref(0)) }
+    }
+
+    @Test
     fun pairing_id_survives_select_book() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val client = CompanionClient(context)
@@ -213,6 +227,27 @@ class CompanionClientTest {
         }
 
     /**
+     * The adapter version to ask [adapter] for: the one the server lists in its capabilities, else
+     * the one the catalog's own Cast profile names. Never a number written into a test.
+     */
+    private fun listedAdapterVersion(
+        context: android.content.Context,
+        capabilities: JSONObject,
+        adapter: String,
+    ): String {
+        val modules = capabilities.optJSONArray("modules")
+        if (modules != null)
+            for (i in 0 until modules.length()) {
+                val module = modules.optJSONObject(i) ?: continue
+                if (module.optString("adapter_id") != adapter) continue
+                module.optString("adapter_version").takeIf { it.isNotEmpty() }?.let { return it }
+            }
+        return ModelPacks(context)
+            .pinnedProfile(CastRouting.RANKER, JSONObject())
+            .getString("adapter_version")
+    }
+
+    /**
      * Opt-in synthetic live proof for a server with client-created books and only Cast/Voice
      * modules. Configure adb reverse tcp:9443 tcp:9443, then pass runner arguments
      * companion_endpoint/pin/pairing_token/client_id. No real book content.
@@ -257,7 +292,13 @@ class CompanionClientTest {
             )
             client.createBook(book)
             val payload = JSONObject().put("mention_sets", JSONArray())
-            val call = request(operation, payload)
+            val call =
+                request(
+                    operation,
+                    payload,
+                    adapterVersion =
+                        listedAdapterVersion(context, client.capabilities(), "whisperbook-cast"),
+                )
             val key = "$book/$operation"
             val inputs: (JSONObject) -> ByteArray = { error("This call has no input artifacts") }
             val stored: (JSONObject, ByteArray) -> Unit = { r, b -> CompanionClient.verifyBytes(r, b) }
@@ -321,19 +362,20 @@ class CompanionClientTest {
         }
         // Cast's reconcile takes no model files; the declared input is what is sent once.
         val payload = JSONObject().put("mention_sets", JSONArray())
+        val version = listedAdapterVersion(context, client.capabilities(), "whisperbook-cast")
         try {
             client.createBook(book)
             val first =
                 client.execute(
                     "$book/capture-1",
-                    request("cast.reconcile", payload),
+                    request("cast.reconcile", payload, adapterVersion = version),
                     reads,
                     store,
                     bookId = book,
                 )
             assertTrue(first.getJSONArray("output_refs").length() > 0)
             // A second stage with the same inputs sends nothing new.
-            val withInput = request("cast.reconcile", payload, listOf(ref))
+            val withInput = request("cast.reconcile", payload, listOf(ref), version)
             client.execute("$book/capture-2", withInput, reads, store, bookId = book)
             val afterSecond = uploads.get()
             assertEquals(1, afterSecond)

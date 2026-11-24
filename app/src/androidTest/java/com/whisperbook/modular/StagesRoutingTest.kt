@@ -232,8 +232,13 @@ class StagesRoutingTest {
     @Test
     fun remote_errors_map_by_what_they_mean() {
         fun map(e: IOException) = RemoteErrors.map("voice", "voice.timing", "prof", "server", e)
-        val plain = IOException("disk")
-        assertSame(plain, map(plain))
+        // A dropped connection is the server being away; only a tagged local failure propagates.
+        assertTrue(map(IOException("unexpected end of stream")) is ServerUnreachable)
+        val disk = IOException("disk")
+        assertSame(
+            disk,
+            RemoteErrors.map("voice", "voice.timing", "prof", "server", disk, localFailure = disk),
+        )
         assertTrue(map(java.net.UnknownHostException("x")) is ServerUnreachable)
         assertTrue(map(javax.net.ssl.SSLHandshakeException("x")) is ServerUnreachable)
         assertTrue(map(java.net.SocketException("reset")) is ServerUnreachable)

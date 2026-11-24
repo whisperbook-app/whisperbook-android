@@ -177,13 +177,13 @@ internal class RemoteStages(
                 bookId = scope,
             )
         } catch (e: IOException) {
-            if (e === localFailure) throw e
             throw RemoteErrors.map(
                 module,
                 operation,
                 call.profileId,
                 client.connectionSummary()?.endpoint ?: "the server",
                 e,
+                localFailure,
             )
         }
     }
@@ -199,8 +199,11 @@ internal object RemoteErrors {
         profileId: String,
         server: String,
         e: IOException,
+        /** The failure of this phone's own file or store, if [e] is it: it propagates as it is. */
+        localFailure: IOException? = null,
     ): Exception =
         when {
+            e === localFailure -> e
             e is CompanionClient.RemoteExecutionException ->
                 ProcessorFailure(
                     module,
@@ -221,11 +224,8 @@ internal object RemoteErrors {
                         e.message ?: "Companion HTTP ${e.status}",
                     )
                 }
-            e is java.net.ConnectException ||
-                e is java.net.SocketTimeoutException ||
-                e is java.net.UnknownHostException ||
-                e is java.net.SocketException ||
-                e is javax.net.ssl.SSLException -> ServerUnreachable(server, e)
-            else -> e
+            // Any other transport failure is a connection that dropped (a stopped server ends a
+            // request with "unexpected end of stream", an EOFException): the server is waited for.
+            else -> ServerUnreachable(server, e)
         }
 }

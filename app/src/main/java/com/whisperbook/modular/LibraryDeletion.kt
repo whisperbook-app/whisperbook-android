@@ -144,6 +144,25 @@ internal class LibraryDeletion(
             sweepNow(dryRun = false)
         }
 
+    /**
+     * Owes the server named [pairingId] the removal of [bookId], a copy made for an import that
+     * ended before the phone kept a record of it, and starts telling it in the background. A
+     * server that never had the book answers "not found", which counts as done.
+     */
+    fun owe(bookId: String, pairingId: String) {
+        require(bookId.matches(ID) && pairingId.matches(PAIRING)) { "Not a book or pairing id" }
+        host.locked { writePendingRemote(pendingRemote() + (bookId to pairingId)) }
+        tellServers()
+    }
+
+    /** Takes [bookId] back off the list: the same import started again and keeps its copy. */
+    fun release(bookId: String) {
+        host.locked {
+            val owed = pendingRemote()
+            if (bookId in owed) writePendingRemote(owed - bookId)
+        }
+    }
+
     /** Notes that [bookId]'s server copy is still to be removed, with the pairing it was sent to. */
     private fun queueRemote(bookId: String) {
         val pairing = host.remoteRoute(bookId) ?: return
@@ -191,6 +210,8 @@ internal class LibraryDeletion(
             // as it was and the next resume asks again.
             try {
                 for ((id, pairing) in pendingRemote()) {
+                    // Taken back since the list was read (the import started again): not sent.
+                    if (pendingRemote()[id] != pairing) continue
                     if (runCatching { host.forgetRemote(id, pairing) }.isSuccess)
                         host.locked { writePendingRemote(pendingRemote() - id) }
                 }

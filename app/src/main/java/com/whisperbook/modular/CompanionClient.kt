@@ -927,7 +927,7 @@ class CompanionClient(context: Context) {
             )
             require(
                 reference.getString("schema_id").matches(Regex("whisperbook\\.[a-z][a-z0-9_]*")) &&
-                    reference.getInt("schema_version") == 1 &&
+                    Offload.schemaVersionOk(reference.opt("schema_version")) &&
                     reference.getString("sha256").matches(Regex("[0-9a-f]{64}")) &&
                     reference.getString("media_type").isNotBlank() &&
                     Offload.referenceSizeOk(reference.getLong("byte_length"), resident)

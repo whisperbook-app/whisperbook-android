@@ -205,4 +205,40 @@ class OffloadRulesTest {
         assertFalse(Offload.referenceSizeOk(cap + 1, resident = false))
         assertFalse(Offload.referenceSizeOk(603_161_133L, resident = false))
     }
+
+    @Test
+    fun schema_version_two_reference_is_valid() {
+        assertTrue(Offload.schemaVersionOk(1))
+        assertTrue(Offload.schemaVersionOk(2))
+        assertTrue(Offload.schemaVersionOk(7L))
+    }
+
+    @Test
+    fun schema_version_zero_is_refused() {
+        assertFalse(Offload.schemaVersionOk(0))
+        assertFalse(Offload.schemaVersionOk(-1))
+        assertFalse(Offload.schemaVersionOk(1.5))
+        assertFalse(Offload.schemaVersionOk("2"))
+        assertFalse(Offload.schemaVersionOk(null))
+    }
+
+    private fun mapped(e: IOException, local: IOException? = null) =
+        RemoteErrors.map("cast", "cast.segment", "p", "https://nas:8443", e, local)
+
+    @Test
+    fun unexpected_end_of_stream_is_unreachable() {
+        val dropped = IOException("unexpected end of stream on Address", java.io.EOFException())
+        assertTrue(mapped(dropped) is ServerUnreachable)
+        assertTrue(mapped(java.io.EOFException()) is ServerUnreachable)
+        assertTrue(mapped(java.net.ProtocolException("unexpected end of stream")) is ServerUnreachable)
+        assertTrue(mapped(IOException("Canceled")) is ServerUnreachable)
+    }
+
+    @Test
+    fun a_tagged_local_failure_still_propagates() {
+        val disk = IOException("No space left on device")
+        assertSame(disk, mapped(disk, local = disk))
+        // Another failure with the same text is the transport's.
+        assertTrue(mapped(IOException("No space left on device"), local = disk) is ServerUnreachable)
+    }
 }

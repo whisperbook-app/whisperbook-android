@@ -358,6 +358,31 @@ class LibraryDeletionTest {
     }
 
     @Test
+    fun a_failed_import_owes_its_server_copy_and_a_retry_takes_it_back() {
+        val library = Library()
+        val host = FakeHost(library)
+        val queued = mutableListOf<() -> Unit>()
+        val deletion = deletion(library, host) { queued += it }
+        val pending = File(library.home, "pending-remote-deletions")
+
+        deletion.owe("copy-9", "pairing-1")
+        assertEquals("copy-9\tpairing-1", pending.readText())
+        assertEquals(1, queued.size)
+
+        // The same import starts again before the entry was sent: the copy is kept for it.
+        deletion.release("copy-9")
+        assertFalse(pending.exists())
+        queued.single()()
+        assertEquals(emptyList<String>(), host.remoteCalls)
+
+        // Owed again and sent: the server is asked once.
+        deletion.owe("copy-9", "pairing-1")
+        queued.last()()
+        assertEquals(listOf("copy-9"), host.remoteCalls)
+        assertFalse(pending.exists())
+    }
+
+    @Test
     fun local_deletion_never_waits_on_the_server() {
         val library = Library()
         val host = FakeHost(library)

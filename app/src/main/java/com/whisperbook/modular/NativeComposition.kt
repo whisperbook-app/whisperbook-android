@@ -1283,6 +1283,32 @@ class NativeComposition(val context: Context) {
         importAttempt: String? = null,
         chosenRoute: StageRoute = StageRoute.LOCAL,
     ): JSONObject {
+        var sent: Pair<String, String>? = null
+        try {
+            return importDocumentRun(name, bytes, mediaType, language, importAttempt, chosenRoute) { id, pairing ->
+                sent = id to pairing
+            }
+        } catch (e: Exception) {
+            // A failed or cancelled import that may have sent the book to a server leaves a copy
+            // there and no record here to delete it by: the server is asked to forget it in the
+            // background. A server that never had it answers "not found", which is done. The same
+            // import started again (same fingerprint, same id) takes the entry back first.
+            sent?.let { (id, pairing) ->
+                if (!File(booksHome, "$id.json").exists()) runCatching { deletion.owe(id, pairing) }
+            }
+            throw e
+        }
+    }
+
+    private fun importDocumentRun(
+        name: String,
+        bytes: ByteArray,
+        mediaType: String,
+        language: String,
+        importAttempt: String?,
+        chosenRoute: StageRoute,
+        remoteBook: (bookId: String, pairingId: String) -> Unit,
+    ): JSONObject {
         // What the listener chose, less what the server cannot run now; nothing is sent before this.
         val (route, remoteCast) = settleRoute(chosenRoute, language)
         RemoteProfiles.requireUnheldSupport(route) { supportsFeature(RemoteProfiles.UNHELD_MODELS_FEATURE) }
@@ -1300,9 +1326,13 @@ class NativeComposition(val context: Context) {
                     .toByteArray()
             )
         val pending = runCatching { JSONObject(attemptFile.readText()) }.getOrNull()
-        val bookId =
-            if (pending?.optString("fingerprint") == fingerprint) pending.getString("book_id")
-            else UUID.randomUUID().toString()
+        val resumed = pending?.optString("fingerprint") == fingerprint
+        val bookId = if (resumed) pending!!.getString("book_id") else UUID.randomUUID().toString()
+        // The same import again: its server copy, owed for deletion since it failed, stays.
+        if (route.remote.isNotEmpty()) {
+            if (resumed) runCatching { deletion.release(bookId) }
+            route.pairingId?.let { remoteBook(bookId, it) }
+        }
         atomic(
             attemptFile,
             JSONObject()
