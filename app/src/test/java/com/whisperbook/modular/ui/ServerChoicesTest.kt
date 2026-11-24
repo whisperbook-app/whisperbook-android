@@ -79,6 +79,21 @@ class ServerChoicesTest {
     }
 
     @Test
+    fun the_licence_link_reads_as_reading_and_says_where_acceptance_happens() {
+        // F-P2 (phone run 2026-11-24): "Supertonic 3 licence" was taken for the acceptance; reading
+        // it accepted nothing and the switch stayed off.
+        assertEquals("Read the Supertonic 3 licence", ServerChoices.LICENCE_LINK)
+        assertEquals(
+            "Reading it accepts nothing. The switch asks you to accept its use restrictions first.",
+            ServerChoices.licenceNote("nas.local", accepted = false),
+        )
+        assertEquals(
+            "You accepted its use restrictions for nas.local.",
+            ServerChoices.licenceNote("nas.local", accepted = true),
+        )
+    }
+
+    @Test
     fun a_routed_story_never_says_on_this_device() {
         assertEquals(StoryPlace.DEVICE, StoryPlace.of(StageRoute.LOCAL))
         assertEquals(StoryPlace.VOICES_ON_SERVER, StoryPlace.of(route))

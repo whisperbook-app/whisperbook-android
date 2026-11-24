@@ -1288,6 +1288,9 @@ internal fun MainActivity.ReaderHost() {
             sendOwed = { composition.sendOwedDeletions() },
             onRoute = { route, server -> chooseRoute(route, server) },
             onOpenLicence = { licenceView = true },
+            licenceAccepted = { pairing ->
+                runCatching { VoiceLicenceAcceptances(this).isAccepted(pairing, VoiceLicence.sha256(this)) }.getOrDefault(false)
+            },
             onDismiss = { companionPanel = false },
         )
 }

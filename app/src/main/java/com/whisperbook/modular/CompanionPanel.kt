@@ -58,6 +58,8 @@ internal fun CompanionPanel(
     sendOwed: () -> Int,
     onRoute: (StageRoute?, String) -> Unit,
     onOpenLicence: () -> Unit,
+    /** Whether Supertonic 3's use restrictions are accepted for this pairing id. */
+    licenceAccepted: (String) -> Boolean,
     onDismiss: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -236,8 +238,15 @@ internal fun CompanionPanel(
                             onCheckedChange = { onRoute(if (it) offerNow?.route else null, choice.server) },
                         )
                     }
-                    if (choice.voice)
-                        TextButton(onClick = onOpenLicence) { Text("Supertonic 3 licence") }
+                    if (choice.voice) {
+                        TextButton(onClick = onOpenLicence) { Text(ServerChoices.LICENCE_LINK) }
+                        val pairing = offerNow?.route?.pairingId ?: route?.pairingId ?: connection.pairingId
+                        val accepted = remember(pairing, route) { licenceAccepted(pairing) }
+                        Text(
+                            ServerChoices.licenceNote(choice.server, accepted),
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
                     Text(
                         "Turning this on sends the next story's text to ${choice.server}, which keeps a copy. Deleting the story here while ${choice.server} is paired deletes that copy.",
                         style = MaterialTheme.typography.bodySmall,

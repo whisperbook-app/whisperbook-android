@@ -1,5 +1,21 @@
 # Verification — 2026-11-23
 
+## 1.6.23 / code 90 — the licence link no longer reads as the acceptance (F-P2), 2026-11-24
+
+**Branch:** `feature/remote-stages`, on 1.6.22 (f33c884). Android only.
+
+**Why (phone run 2026-11-24, finding F-P2):** the companion panel's "Supertonic 3 licence" link opens the licence to read. The owner opened it, read it, closed it, and took the licence as accepted. Nothing was saved and the switch stayed off; the acceptance sheet only opens when the switch is turned on.
+
+**Changed:** the link reads "Read the Supertonic 3 licence" (`ServerChoices.LICENCE_LINK`), and under it the panel says either "Reading it accepts nothing. The switch asks you to accept its use restrictions first." or, once accepted for this pairing, "You accepted its use restrictions for SERVER." (`ServerChoices.licenceNote`; `CompanionPanel` asks `VoiceLicenceAcceptances.isAccepted` for the pairing through a new `licenceAccepted` parameter, read again when the chosen route changes). The first wording tried ("Turning this on asks you…") was changed after it was seen on the screen, because the copy line under it also begins "Turning this on".
+
+**Checked here, on 1.6.23:**
+- Test first: `ServerChoicesTest.the_licence_link_reads_as_reading_and_says_where_acceptance_happens` (did not compile before `LICENCE_LINK` / `licenceNote` existed).
+- `scripts/build-android.sh testDebugUnitTest lintDebug assembleDebug assembleDebugAndroidTest --offline`: **363 JVM tests, 0 failures** (362 on 1.6.22, 1 new); lint **0 errors, 15 warnings** (unchanged). `app-debug.apk` SHA-256 `f43d85350fac9fc5903391ab5ade6ed63f1ed56515af17e6943c6d2b06ed94f0`, test APK `69987b43…`, both signed `d296b24a`.
+- **Seen on a screen** (`emulator-5580`, paired again as `emulator-remote-4` with a new invite to Companion 0.2.5 at `https://10.0.2.2:9443`): the panel shows "Server: 10.0.2.2", the switch, "Read the Supertonic 3 licence", and "Reading it accepts nothing. The switch asks you to accept its use restrictions first." above the copy line, with nothing overlapping.
+- Emulator: `VoiceLicenceTest` **3 of 3**, `StagesRoutingTest` **16 of 16**.
+
+**Not run on 1.6.23:** the accepted wording on a screen (it needs the licence accepted, which is the owner's tap; it is JVM-tested); the owner's phone.
+
 ## 1.6.22 / code 89 — documentation only: 1.6.21 on the owner's phone, 2026-11-24
 
 Same code as 1.6.21 / 88 (every commit bumps the version). Only this entry changed. It records the phone check of F-P1's fix that 1.6.21's entry lists as not run.

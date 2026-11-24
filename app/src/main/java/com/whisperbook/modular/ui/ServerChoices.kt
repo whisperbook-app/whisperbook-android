@@ -42,6 +42,17 @@ internal object ServerChoices {
         return offered.pairingId != route.pairingId || !offered.remote.containsAll(route.remote)
     }
 
+    /** The companion panel's link to Supertonic 3's licence: reading it accepts nothing. */
+    const val LICENCE_LINK = "Read the Supertonic 3 licence"
+
+    /**
+     * Under [LICENCE_LINK]: where the use restrictions are accepted (the sheet that turning the
+     * switch on opens), or that they already are for [server]'s pairing.
+     */
+    fun licenceNote(server: String, accepted: Boolean): String =
+        if (accepted) "You accepted its use restrictions for $server."
+        else "Reading it accepts nothing. The switch asks you to accept its use restrictions first."
+
     /**
      * What the companion panel says before a disconnect (or a pairing as another device,
      * [replacing]) when [count] deleted stories' copies are still on [server]: after it, this phone
