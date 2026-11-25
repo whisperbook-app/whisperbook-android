@@ -1200,6 +1200,7 @@ class NativeComposition(val context: Context) {
                         pairingId =
                             route.pairingId.takeIf { stage != null && stage in route.remote },
                     )
+                val started = android.os.SystemClock.elapsedRealtime()
                 val result =
                     (if (local) localStages else remoteStages).execute(
                         module,
@@ -1207,6 +1208,18 @@ class NativeComposition(val context: Context) {
                         granted,
                         call,
                     )
+                // How long the stage took, here or on the server; never what it read or made.
+                PhoneTelemetry.record(
+                    context,
+                    TelemetryName.STAGE_DURATION,
+                    (android.os.SystemClock.elapsedRealtime() - started).toDouble(),
+                ) {
+                    it.copy(
+                        component = module,
+                        operationId = operation,
+                        profileId = executionProfile.optString("profile_id"),
+                    )
+                }
                 if (place != null && place.madeAt == null) place.madeAt = where
                 return result
             }

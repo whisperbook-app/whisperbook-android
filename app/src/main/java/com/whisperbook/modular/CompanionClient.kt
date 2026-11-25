@@ -313,6 +313,28 @@ class CompanionClient(context: Context) {
         return Offload.holds(residentModelAssets()[profile.getString("adapter_id")], shas)
     }
 
+    /**
+     * Whether the paired server forwards this phone's telemetry (Companion 0.5.0,
+     * `telemetry_relay`).
+     */
+    fun relaysTelemetry(): Boolean {
+        val features =
+            cachedCapabilities(requireConnection(false)).optJSONArray("features") ?: return false
+        return (0 until features.length()).any { features.optString(it) == "telemetry_relay" }
+    }
+
+    /**
+     * Sends [records], each a contract `telemetry-record` as JSON text, to the paired server's
+     * `POST /v1/telemetry`; returns how many it accepted.
+     */
+    fun relayTelemetry(records: List<String>): Int {
+        require(records.size in 1..500)
+        val c = requireConnection(false)
+        val body = JSONObject().put("records", org.json.JSONArray(records.map { JSONObject(it) }))
+        return jsonRequest(c.endpoint, c.pin, c.token, "POST", "/v1/telemetry", body)
+            .getInt("accepted")
+    }
+
     /** Whether the server lets this phone create its own books. */
     fun ownBooks(): Boolean = ownBooks(cachedCapabilities(requireConnection(false)))
 

@@ -91,6 +91,9 @@ internal class StoryRestart(private val host: NativeComposition) {
             }
         journal.put("route", route.json()).put("started_at", Instant.now().toString())
         save(journal)
+        PhoneTelemetry.record(host.context, TelemetryName.BOOK_RESTARTED) {
+            it.copy(bookHash = PhoneTelemetry.bookHash(host.context, bookId))
+        }
         if (unfinished == null || unfinished.getString("phase") != REBUILDING) {
             // The old server copy goes first. A restart back to that same server stops when the
             // server cannot be told, so a late deletion never removes the new copy.

@@ -7,6 +7,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -294,6 +295,34 @@ internal fun CompanionPanel(
                             Text(if (left.replacing) "Pair anyway" else "Disconnect anyway")
                         }
                     }
+                }
+                // ADR 0021 (Q14): off unless the listener turns it on, and only to this server.
+                val context = LocalContext.current
+                val telemetry = remember { PhoneTelemetry.store(context) }
+                var sending by remember { mutableStateOf(telemetry.sending) }
+                val relays by
+                    produceState(false, status) {
+                        value = withContext(Dispatchers.IO) { runCatching { client.relaysTelemetry() }.getOrDefault(false) }
+                    }
+                if (relays || sending) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("Send diagnostics to $server", modifier = Modifier.weight(1f))
+                        Switch(
+                            checked = sending,
+                            onCheckedChange = {
+                                telemetry.sending = it
+                                sending = it
+                            },
+                        )
+                    }
+                    Text(
+                        "Timings, temperatures and error codes only, never a story's text, title, names or files. Off unless you turn it on.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
                 }
                 TextButton(
                     enabled = !busy && leaving == null,

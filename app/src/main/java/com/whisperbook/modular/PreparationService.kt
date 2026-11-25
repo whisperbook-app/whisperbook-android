@@ -111,15 +111,23 @@ class PreparationService : Service() {
         notice.bookId = preparingBookId
         keepAwake.hold()
         // A step that needs a server which cannot be reached waits and tries again until this stops.
+        var waitRecorded = false
         composition.serverWait =
             ServerWait(
                 active = { scope.isActive && job?.isActive != false },
                 waiting = { server ->
+                    // Once per wait, not per try: the server is away and the story is paused.
+                    if (!waitRecorded) {
+                        waitRecorded = true
+                        PhoneTelemetry.record(this, TelemetryName.SERVER_UNREACHABLE, severity = TelemetrySeverity.WARN)
+                        PhoneTelemetry.record(this, TelemetryName.PREPARATION_PAUSED, severity = TelemetrySeverity.WARN)
+                    }
                     val progress = runCatching { JSONObject(File(composition.home, "preparation.json").readText()) }.getOrDefault(JSONObject())
                     status("waiting", getString(R.string.waiting_for_server, server), progress.optInt("ready"), progress.optInt("total"), server = server)
                 },
                 refresh = { composition.refreshServerCapabilities() },
                 resumed = {
+                    waitRecorded = false
                     val progress = runCatching { JSONObject(File(composition.home, "preparation.json").readText()) }.getOrDefault(JSONObject())
                     status("preparing", "Preparing the next passage", progress.optInt("ready"), progress.optInt("total"))
                 },
