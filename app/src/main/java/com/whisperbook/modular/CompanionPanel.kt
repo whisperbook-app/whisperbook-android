@@ -320,7 +320,7 @@ internal fun CompanionPanel(
                         )
                     }
                     Text(
-                        "Timings, temperatures and error codes only, never a story's text, title, names or files. Off unless you turn it on.",
+                        "How long each step takes, waits for the server and restarts, never a story's text, title, names or files. Off unless you turn it on.",
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }

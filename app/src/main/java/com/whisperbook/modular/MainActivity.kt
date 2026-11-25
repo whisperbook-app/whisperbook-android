@@ -150,6 +150,8 @@ class MainActivity : ComponentActivity() {
     internal fun restartStory(bookId: String, route: StageRoute) {
         if (importing) return
         importing = true
+        // The story is rebuilt from nothing: the reader lets go of it until the rebuild ends.
+        if (book?.optString("id") == bookId) book = null
         activityScope.launch {
             runCatching {
                     withContext(Dispatchers.IO) {

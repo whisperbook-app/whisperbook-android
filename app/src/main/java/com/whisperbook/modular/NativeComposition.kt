@@ -198,7 +198,8 @@ class NativeComposition(val context: Context) {
     /**
      * Restart (ADR 0021): the book's record becomes [record], written as it is, not merged: a
      * record's route is written once, so the new route goes in here, before the rebuild merges the
-     * rest onto it.
+     * rest onto it. [record] has no reading yet, so an open story is closed while it is rebuilt
+     * (the reader cannot show a story without its reading); the rebuild opens it again.
      */
     internal fun replaceRecordForRestart(record: JSONObject) = withLibraryLock {
         val id = record.getString("id")
@@ -206,7 +207,7 @@ class NativeComposition(val context: Context) {
         check(!deletion.deleted(id)) { "This story was deleted." }
         val encoded = record.toString().toByteArray()
         atomic(File(booksHome, "$id.json"), encoded)
-        if (currentBookId() == id) atomic(bookFile, encoded)
+        if (currentBookId() == id) bookFile.delete()
     }
 
     fun beginImportAttempt(id: String) = withLibraryLock {

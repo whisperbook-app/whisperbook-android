@@ -80,7 +80,8 @@ internal class StoryRestart(private val host: NativeComposition) {
                 JSONObject()
                     .put("book_id", bookId)
                     .put("name", book.getString("name"))
-                    .put("title", book.optString("title", book.getString("name")))
+                    // Only a title the record had: the page derives one from the reading otherwise.
+                    .put("title", book.opt("title") ?: JSONObject.NULL)
                     .put("language", book.getString("language"))
                     .put("source", snapshotRef)
                     .put("content", snapshot.getJSONObject("content"))
@@ -113,7 +114,12 @@ internal class StoryRestart(private val host: NativeComposition) {
             JSONObject()
                 .put("id", bookId)
                 .put("name", journal.getString("name"))
-                .put("title", journal.getString("title"))
+                .apply {
+                    journal
+                        .optString("title")
+                        .takeIf { it.isNotEmpty() && it != "null" }
+                        ?.let { put("title", it) }
+                }
                 .put("language", journal.getString("language"))
                 .put("source", journal.getJSONObject("source"))
                 .put(
