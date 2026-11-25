@@ -99,4 +99,14 @@ class NpuRequestTest {
         val body = NpuRequest.body(facts(), last).lowercase()
         for (word in listOf("title", "/data/", "book")) assertFalse(word, word in body)
     }
+
+    /** Some mail apps read only the link: subject and body travel in it too. */
+    @Test
+    fun mailto_carries_subject_and_body() {
+        assertEquals(
+            "mailto:owner@example.com?subject=NPU%20model%20request%3A%20SM8650%20%28QTI%29&body=a%20b%0Ac%2B1%25",
+            NpuRequest.mailto("owner@example.com", "NPU model request: SM8650 (QTI)", "a b\nc+1%"),
+        )
+        assertEquals("mailto:?subject=s&body=b", NpuRequest.mailto("", "s", "b"))
+    }
 }

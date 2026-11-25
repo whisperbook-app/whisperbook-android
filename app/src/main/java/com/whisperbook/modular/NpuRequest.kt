@@ -1,7 +1,6 @@
 package com.whisperbook.modular
 
 import android.content.Intent
-import android.net.Uri
 import android.os.Build
 import androidx.core.net.toUri
 import java.util.Locale
@@ -88,9 +87,19 @@ internal object NpuRequest {
         appendLine("You can add anything before sending.")
     }
 
+    /**
+     * The `mailto:` link with the subject and body in it too (RFC 6068), for mail apps that read
+     * only the link and not the intent's extras. The address is the build's own, used as it is.
+     */
+    fun mailto(address: String, subject: String, body: String): String {
+        fun encode(value: String) =
+            java.net.URLEncoder.encode(value, Charsets.UTF_8.name()).replace("+", "%20")
+        return "mailto:$address?subject=${encode(subject)}&body=${encode(body)}"
+    }
+
     /** A `mailto:` draft; with no address, one with no recipient. */
     fun intent(address: String, facts: DeviceFacts, last: BenchmarkResult?): Intent =
-        Intent(Intent.ACTION_SENDTO, ("mailto:" + Uri.encode(address)).toUri())
+        Intent(Intent.ACTION_SENDTO, mailto(address, subject(facts), body(facts, last)).toUri())
             .apply { if (address.isNotBlank()) putExtra(Intent.EXTRA_EMAIL, arrayOf(address)) }
             .putExtra(Intent.EXTRA_SUBJECT, subject(facts))
             .putExtra(Intent.EXTRA_TEXT, body(facts, last))

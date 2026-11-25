@@ -1,5 +1,19 @@
 # Verification — 2026-11-24
 
+## 1.7.5 / code 109 — the benchmark's review fixes, 2026-11-25
+
+A fresh whole-branch review of 1.7.0–1.7.4 found one critical and four important problems; all are fixed here, each with a device test that failed first except where noted.
+- **A sample import outliving the UI** (critical): `recover()` now stops the `:import` worker's sample import (`ChapterPipeline.cancelImport`, then waits for the worker to exit) before restoring, and forgets the stopped import's record so the home shows no "Benchmark sample … Try again" card (`NativeComposition.forgetDocumentImport`). Tests `recover_stops_a_live_sample_import` (failed first on both counts).
+- **The open story after a crash:** `MainActivity.onCreate` opens no story while a run's marker is left; recovery then opens the listener's. Seen on the emulator (below); no automated test.
+- **A rotation cancelled the run:** the run lives in `BenchmarkSession`, for the process, and `recover()` leaves a run in this process alone. Test `recover_leaves_a_run_in_this_process_alone` (failed first).
+- **Other actions during a run:** the app stays on the Benchmark page while a run goes, and imports refuse ("Wait for the benchmark to finish."). Seen on the emulator (Back stays on the page); no automated test.
+- **A timeout ended the whole run:** a timeout inside one pack's import now fails that pack only. Test `a_timeout_fails_only_that_pack` (failed first).
+- **The email for mail apps that ignore the intent's extras:** the subject and body travel in the `mailto:` link too. JVM test `mailto_carries_subject_and_body` (failed first).
+
+**Checked here, on 1.7.5:** **417 JVM tests, 0 failures**; lint **0 errors, 8 warnings**; `app-debug.apk` SHA-256 `36f16370897381b999be0623c4385169bbe1ee290a25d4f7514cb67221b1e0be`. **Emulator** (`emulator-5580`): `BenchmarkAcceptanceTest` **9 of 9** (the cancel test now cancels the run's job). **Seen on the emulator's screen:** Back during a run stays on Benchmark; a rotation about 3 s into a 6.9 s run, and the run still ended Done; the UI process killed 2 s into a run while `:import` kept running, then the app reopened: home shows Harbour open with its `opened_at` unchanged, no sample book or import card, no error notice; the CPU row recorded "Stopped unexpectedly" (the screen shows "Failed").
+
+**Not run:** as for 1.7.0–1.7.4 (GPU and NPU on a phone; the draft in a signed-in mail app).
+
 ## 1.7.0–1.7.4 / codes 104–108 — Benchmark under Settings, and the NPU (or faster) model request, 2026-11-25
 
 **Branch:** `feature/benchmark` from `develop` 1.6.36 (`c795b9a`). Design and plan: rune-whisperbook `design/benchmark`, `docs/plan/2026-11-25-benchmark-design.md` and `-plan.md` (the owner approved the design 2026-11-25). Native libraries (untracked) copied from `android-plug-and-play`.

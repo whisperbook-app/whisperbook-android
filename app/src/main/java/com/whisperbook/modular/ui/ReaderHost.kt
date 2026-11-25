@@ -30,6 +30,7 @@ import androidx.media3.common.Player
 import com.whisperbook.modular.Benchmark
 import com.whisperbook.modular.BenchmarkResult
 import com.whisperbook.modular.BenchmarkRunner
+import com.whisperbook.modular.BenchmarkSession
 import com.whisperbook.modular.BuildConfig
 import com.whisperbook.modular.ChapterPipeline
 import com.whisperbook.modular.CompanionClient
@@ -153,6 +154,7 @@ internal fun MainActivity.ReaderHost() {
     var benchmarkBest by remember { mutableStateOf<String?>(null) }
     var benchmarkNote by remember { mutableStateOf<String?>(null) }
     var benchmarkNoMail by remember { mutableStateOf(false) }
+    val benchmark = remember { BenchmarkRunner(composition, modelPacks) }
     val benchmarkPhone = remember {
         listOfNotNull(
                 CastRouting.deviceSoc()?.let { soc ->
@@ -162,7 +164,7 @@ internal fun MainActivity.ReaderHost() {
             )
             .joinToString(" · ")
     }
-    LaunchedEffect(nav.current == Screen.Benchmark, packsChanged, benchmarkChanges) {
+    LaunchedEffect(nav.current == Screen.Benchmark, packsChanged, BenchmarkSession.changes) {
         if (nav.current == Screen.Benchmark)
             withContext(Dispatchers.IO) {
                 val plan = benchmark.plan()
@@ -229,7 +231,23 @@ internal fun MainActivity.ReaderHost() {
             withContext(Dispatchers.IO) {
                 runCatching { BenchmarkRunner(composition, modelPacks).recover() }.getOrDefault(false)
             }
-        if (recovered) libraryChanges++
+        if (recovered) {
+            // The open story the activity read at its start may have been the sample.
+            book = withContext(Dispatchers.IO) { composition.current() }
+            libraryChanges++
+        }
+    }
+    // A run ended: the listener's story is open again (or none), and the library is read anew.
+    LaunchedEffect(BenchmarkSession.changes) {
+        if (BenchmarkSession.changes > 0) {
+            book = withContext(Dispatchers.IO) { composition.current() }
+            libraryChanges++
+        }
+    }
+    // While a run goes, the app stays on its page: an import, an opened book, playback or a pack
+    // switch would act on the sample or be undone by the restore.
+    LaunchedEffect(BenchmarkSession.module, nav.current) {
+        if (BenchmarkSession.module != null && nav.current != Screen.Benchmark) nav.open(Screen.Benchmark)
     }
     LaunchedEffect(nav.current, bookId, libraryChanges) {
         if (nav.current == Screen.Home || nav.current == Screen.Library)
@@ -993,8 +1011,8 @@ internal fun MainActivity.ReaderHost() {
             BenchmarkScreen(
                 BenchmarkModel(
                     phone = benchmarkPhone,
-                    running = benchmarkRunning,
-                    message = benchmarkNote ?: benchmarkMessage,
+                    running = BenchmarkSession.module,
+                    message = benchmarkNote ?: BenchmarkSession.message,
                     rows = BenchmarkRows.build(benchmarkPlan, benchmarkLast),
                     best = benchmarkBest,
                     request =
@@ -1009,7 +1027,7 @@ internal fun MainActivity.ReaderHost() {
                         benchmarkNote = null
                         runBenchmark(playing)
                     },
-                    onCancel = { cancelBenchmark() },
+                    onCancel = { BenchmarkSession.cancel() },
                     onUse = { best ->
                         Benchmark.selectionFor(best).forEach { (module, on) -> modelPacks.select(module, on) }
                         packsChanged++

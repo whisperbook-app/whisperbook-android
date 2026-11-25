@@ -262,6 +262,17 @@ class NativeComposition(val context: Context) {
             .getOrNull()
 
     /**
+     * Forgets import attempt [id] if it is the latest one, so the home no longer shows it: the
+     * benchmark's sample import, stopped before it became a book ([BenchmarkRunner.restore]).
+     */
+    internal fun forgetDocumentImport(id: String) = withLibraryLock {
+        require(id.matches(Regex("[a-f0-9-]{36}")))
+        val requested = File(home, "requested-import.json")
+        if (runCatching { JSONObject(requested.readText()).optString("id") }.getOrNull() == id) requested.delete()
+        File(home, "imports/$id").deleteRecursively()
+    }
+
+    /**
      * Writes what the import is doing. [chapter] is the chapter being worked on, from one, and how
      * many the step goes through, for the steps that go through the book chapter by chapter.
      */

@@ -4,7 +4,16 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.io.File
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.GlobalScope
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.After
@@ -18,6 +27,7 @@ import org.junit.runner.RunWith
  * The benchmark runner on a device with the CPU ranker pack installed (provision it with
  * `RankerAcceptanceTest#provisionRankerPacks`). Each test leaves the library as it found it.
  */
+@OptIn(kotlinx.coroutines.DelicateCoroutinesApi::class)
 @RunWith(AndroidJUnit4::class)
 class BenchmarkAcceptanceTest {
     private val context = ApplicationProvider.getApplicationContext<Context>()
@@ -51,6 +61,10 @@ class BenchmarkAcceptanceTest {
 
     private fun bookIds() = host.bookSummaries(includeArchived = true).map { it.getString("id") }.toSet()
 
+    /** The home shows the latest import's state: never the sample's. */
+    private fun assertNoSampleImportShown() =
+        assertNotEquals(BenchmarkRunner.SAMPLE_NAME, host.latestDocumentImport()?.optString("name"))
+
     @Test
     fun library_unchanged_after_run() {
         val open = openTestBook()
@@ -65,6 +79,7 @@ class BenchmarkAcceptanceTest {
         assertEquals(open, host.currentBookId())
         assertEquals(openedAt, host.current()!!.getLong("opened_at"))
         assertEquals(selectionBefore, selection.readText())
+        assertNoSampleImportShown()
         val cpu = result.results.first { it.module == CastRouting.RANKER }
         assertEquals(PackState.Done, cpu.state)
         assertTrue(cpu.seconds!! > 0)
@@ -149,19 +164,104 @@ class BenchmarkAcceptanceTest {
     fun cancel_restores_and_leaves_nothing_to_recover() {
         val open = openTestBook()
         val idsBefore = bookIds()
+        val imported = CompletableDeferred<Unit>()
         val runner =
             BenchmarkRunner(host, packs) { _, bytes ->
                 host.importOnWorker(BenchmarkRunner.SAMPLE_NAME, bytes, "text/plain", "en")
-                throw kotlinx.coroutines.CancellationException("cancelled by the listener")
+                imported.complete(Unit)
+                awaitCancellation()
             }
-        try {
-            runBlocking { runner.run(listOf(CastRouting.RANKER)) }
-            fail("A cancel ends the run")
-        } catch (_: kotlinx.coroutines.CancellationException) {}
+        // The listener's Cancel: the run's job is cancelled while a pack is being timed.
+        val job = GlobalScope.launch(Dispatchers.IO) { runner.run(listOf(CastRouting.RANKER)) }
+        runBlocking {
+            imported.await()
+            job.cancelAndJoin()
+        }
         assertEquals(idsBefore, bookIds())
         assertEquals(open, host.currentBookId())
         assertFalse(File(runner.dir, "running.json").exists())
         assertFalse(runner.recover())
+        assertNoSampleImportShown()
+    }
+
+    /** The review's critical finding: the UI died, the `:import` worker did not. */
+    @Test
+    fun recover_stops_a_live_sample_import() {
+        val open = openTestBook()
+        val openedAt = host.current()!!.getLong("opened_at")
+        val runner = BenchmarkRunner(host, packs)
+        NativeComposition.atomic(
+            File(runner.dir, "running.json"),
+            JSONObject()
+                .put("open_book_id", open)
+                .put("opened_at", openedAt)
+                .put("selection", JSONObject.NULL)
+                .put("samples", JSONArray())
+                .put("running", CastRouting.RANKER)
+                .toString()
+                .toByteArray(),
+        )
+        for (m in Benchmark.ORDER) packs.select(m, m == CastRouting.RANKER)
+        val bytes = context.assets.open("benchmark/sample.txt").use { it.readBytes() }
+        val importing =
+            GlobalScope.async(Dispatchers.IO) {
+                runCatching { host.importOnWorker(BenchmarkRunner.SAMPLE_NAME, bytes, "text/plain", "en") }
+            }
+        val until = System.currentTimeMillis() + 15_000
+        while (!ChapterPipeline.running(context, "import") && System.currentTimeMillis() < until) Thread.sleep(25)
+        assertTrue("the import worker started", ChapterPipeline.running(context, "import"))
+
+        assertTrue(runner.recover())
+        runBlocking { importing.await() }.getOrNull()?.let { made += it.getString("id") }
+        Thread.sleep(2000)
+
+        assertTrue(host.bookSummaries(includeArchived = true).none { it.optString("name") == BenchmarkRunner.SAMPLE_NAME })
+        assertEquals(open, host.currentBookId())
+        assertEquals(openedAt, host.current()!!.getLong("opened_at"))
+        assertNoSampleImportShown()
+    }
+
+    /** A rotation recreates the activity; its recover() must leave a run still going alone. */
+    @Test
+    fun recover_leaves_a_run_in_this_process_alone() {
+        openTestBook()
+        val entered = CompletableDeferred<Unit>()
+        val gate = CompletableDeferred<Unit>()
+        val runner =
+            BenchmarkRunner(host, packs) { _, _ ->
+                entered.complete(Unit)
+                gate.await()
+                throw IllegalStateException("gated")
+            }
+        val running = GlobalScope.async(Dispatchers.IO) { runner.run(listOf(CastRouting.RANKER)) }
+        runBlocking { entered.await() }
+
+        assertFalse(BenchmarkRunner(host, packs).recover())
+        assertTrue(File(runner.dir, "running.json").exists())
+
+        gate.complete(Unit)
+        val result = runBlocking { running.await() }
+        assertEquals(PackState.Failed, result.results.first { it.module == CastRouting.RANKER }.state)
+        assertFalse(File(runner.dir, "running.json").exists())
+    }
+
+    /** A timeout inside one pack's import is that pack's failure, not the end of the run. */
+    @Test
+    fun a_timeout_fails_only_that_pack() {
+        openTestBook()
+        val idsBefore = bookIds()
+        val runner =
+            BenchmarkRunner(host, packs) { module, bytes ->
+                if (module == CastRouting.RANKER_GPU) withTimeout(1) { delay(1_000) }
+                host.importOnWorker(BenchmarkRunner.SAMPLE_NAME, bytes, "text/plain", "en").getString("id")
+            }
+
+        val result = runBlocking { runner.run(listOf(CastRouting.RANKER_GPU, CastRouting.RANKER)) }
+
+        val byModule = result.results.associateBy { it.module }
+        assertEquals(PackState.Failed, byModule.getValue(CastRouting.RANKER_GPU).state)
+        assertEquals(PackState.Done, byModule.getValue(CastRouting.RANKER).state)
+        assertEquals(idsBefore, bookIds())
     }
 
     @Test

@@ -126,6 +126,7 @@ class MainActivity : ComponentActivity() {
                                         ?: if (name.endsWith(".epub", true)) "application/epub+zip"
                                         else if (name.endsWith(".pdf", true)) "application/pdf"
                                         else "text/plain"
+                                check(!BenchmarkSession.running) { "Wait for the benchmark to finish." }
                                 composition.importOnWorker(name, bytes, type, language, route)
                             }
                         }
@@ -157,6 +158,7 @@ class MainActivity : ComponentActivity() {
                     withContext(Dispatchers.IO) {
                         val saved = composition.savedBook(bookId)
                         val snapshot = composition.artifact(saved.getJSONObject("source"))
+                        check(!BenchmarkSession.running) { "Wait for the benchmark to finish." }
                         composition.importOnWorker(
                             saved.getString("name"),
                             composition.objectFile(snapshot.getJSONObject("content")).readBytes(),
@@ -195,6 +197,7 @@ class MainActivity : ComponentActivity() {
             runCatching {
                     withContext(Dispatchers.IO) {
                         val captured = UrlCapture.fetch(address)
+                        check(!BenchmarkSession.running) { "Wait for the benchmark to finish." }
                         composition.importOnWorker(
                             captured.name,
                             captured.bytes,
@@ -225,6 +228,7 @@ class MainActivity : ComponentActivity() {
             controller?.stop()
             runCatching {
                     withContext(Dispatchers.IO) {
+                        check(!BenchmarkSession.running) { "Wait for the benchmark to finish." }
                         composition.importOnWorker(
                             if (language == "fr") "La fenêtre ouverte" else "The open window",
                             (if (language == "fr") SAMPLE_FR else SAMPLE_EN).toByteArray(),
@@ -248,7 +252,10 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         composition = NativeComposition(this)
-        book = runCatching { composition.current() }.getOrNull()
+        // A benchmark cut short may have left its sample open: recovery opens the right story.
+        book =
+            if (BenchmarkRunner.pending(this)) null
+            else runCatching { composition.current() }.getOrNull()
         composition.bookSummaries()
         val future =
             MediaController.Builder(
@@ -641,52 +648,15 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** The benchmark under Settings ([BenchmarkRunner]); its run outlives the screen, not the activity. */
-    internal val benchmark by lazy { BenchmarkRunner(composition, ModelPacks(this)) }
-    /** The pack the benchmark is timing now, or null. */
-    internal var benchmarkRunning by mutableStateOf<String?>(null)
-    /** Why the last run could not start or did not finish; null when none. */
-    internal var benchmarkMessage by mutableStateOf<String?>(null)
-    /** Grows when a run ends, so the screen reads the result again. */
-    internal var benchmarkChanges by mutableIntStateOf(0)
-    private var benchmarkJob: Job? = null
-
     /**
-     * Runs the benchmark unless [playing] or a worker is busy. The open story's player is emptied
-     * first: the story is closed and reopened, and its playlist is not kept.
+     * Runs the benchmark ([BenchmarkSession]). The open story's player is emptied first: the story
+     * is closed and reopened, and its playlist is not kept.
      */
     internal fun runBenchmark(playing: Boolean) {
-        if (benchmarkJob?.isActive == true) return
-        benchmarkJob =
-            activityScope.launch {
-                val busy = withContext(Dispatchers.IO) { benchmark.busyReason(playing) }
-                if (busy != null) {
-                    benchmarkMessage = busy
-                    return@launch
-                }
-                benchmarkMessage = null
-                controller?.stop()
-                controller?.clearMediaItems()
-                val awake = KeepAwake.of(this@MainActivity, "whisperbook:benchmark").apply { hold() }
-                try {
-                    withContext(Dispatchers.IO) {
-                        benchmark.run { module -> activityScope.launch { benchmarkRunning = module } }
-                    }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    benchmarkMessage = e.message
-                } finally {
-                    awake.release()
-                    benchmarkRunning = null
-                    benchmarkChanges++
-                    book = withContext(NonCancellable + Dispatchers.IO) { composition.current() }
-                }
-            }
-    }
-
-    internal fun cancelBenchmark() {
-        benchmarkJob?.cancel()
+        BenchmarkSession.start(this, playing) {
+            controller?.stop()
+            controller?.clearMediaItems()
+        }
     }
 
     /** Finishes a deletion cut short, and a store sweep put off while a worker ran. */

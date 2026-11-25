@@ -1,8 +1,12 @@
 package com.whisperbook.modular
 
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -51,6 +55,15 @@ internal class BenchmarkRunner(
     ): BenchmarkResult {
         // A run cut short earlier is finished first, so its record is not overwritten.
         recover()
+        check(active.compareAndSet(false, true)) { "A benchmark is already running." }
+        try {
+            return runLocked(modules, onProgress)
+        } finally {
+            active.set(false)
+        }
+    }
+
+    private suspend fun runLocked(modules: List<String>, onProgress: (module: String) -> Unit): BenchmarkResult {
         val bytes = host.context.assets.open("benchmark/sample.txt").use { it.readBytes() }
         // Saves the open book's record, so it can be reopened from it.
         host.bookSummaries(includeArchived = true)
@@ -89,7 +102,10 @@ internal class BenchmarkRunner(
                                 else reference?.let { Benchmark.agreement(it, decisions) },
                         )
                 } catch (e: CancellationException) {
-                    throw e
+                    // The run itself was cancelled; a timeout inside one import is that pack's failure.
+                    if (!currentCoroutineContext().isActive) throw e
+                    outcomes[module] =
+                        PackResult(module, PackState.Failed, error = e.message ?: e.javaClass.simpleName)
                 } catch (e: Exception) {
                     outcomes[module] =
                         PackResult(module, PackState.Failed, error = e.message ?: e.javaClass.simpleName)
@@ -128,6 +144,10 @@ internal class BenchmarkRunner(
                 .map { it.getString("id") }
         for (id in (listed + strays).distinct().filter { it != keep })
             if (!host.deletion.deleted(id)) host.deleteBook(id)
+        // A sample import stopped before it became a book is still the home's latest import.
+        host.latestDocumentImport()
+            ?.takeIf { it.optString("name") == SAMPLE_NAME }
+            ?.let { host.forgetDocumentImport(it.getString("attempt_id")) }
         if (saved.isNull("selection")) selectionFile.delete()
         else NativeComposition.atomic(selectionFile, saved.getString("selection").toByteArray())
         if (keep != null && host.currentBookId() != keep && !host.deletion.deleted(keep))
@@ -135,12 +155,19 @@ internal class BenchmarkRunner(
     }
 
     /**
-     * Finishes a run the process did not live to finish: restores the library, records the pack
-     * that was running as stopped. Returns whether there was one. The marker stays when restoring
-     * fails (a worker still running), so the next launch tries again.
+     * Finishes a run the process did not live to finish: stops a sample import the `:import` worker
+     * may still be running (it outlives the UI process), restores the library, records the pack that
+     * was running as stopped. Returns whether there was one. A run still going in this process (an
+     * activity recreated by a rotation) is left alone. The marker stays when stopping the worker or
+     * restoring fails, so the next launch tries again. Blocking.
      */
     fun recover(): Boolean {
+        if (active.get()) return false
         val saved = readMarker() ?: return false
+        // Any import now is the benchmark's: a run starts only when no worker runs. Terminating its
+        // attempt makes the worker's own persist of the sample refuse.
+        ChapterPipeline.cancelImport(host)
+        runBlocking { ChapterPipeline.awaitExit(host.context, "import") }
         restore()
         val running = saved.optString("running").takeIf { !saved.isNull("running") }
         val result =
@@ -189,6 +216,16 @@ internal class BenchmarkRunner(
     }
 
     companion object {
+        /** A run in this process: one at a time, and [recover] leaves it alone. */
+        private val active = AtomicBoolean(false)
+
+        val running: Boolean
+            get() = active.get()
+
+        /** A run's marker is left over: [recover] has work to do. Cheap; for the main thread. */
+        fun pending(context: android.content.Context): Boolean =
+            File(context.filesDir, "benchmark/running.json").exists()
+
         /** The sample's name in the library while it runs; also how a stray one is found. */
         const val SAMPLE_NAME = "Benchmark sample"
         const val STOPPED = "Stopped unexpectedly"
