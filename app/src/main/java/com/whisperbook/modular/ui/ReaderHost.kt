@@ -151,6 +151,8 @@ internal fun MainActivity.ReaderHost() {
     var deleteCandidate by remember { mutableStateOf<LibraryBook?>(null) }
     var deletingId by remember { mutableStateOf<String?>(null) }
     var revealCharacters by remember { mutableStateOf(false) }
+    /** The server a routed story is being moved off, while the restart question is open. */
+    var restartHere by remember { mutableStateOf<String?>(null) }
     var notice by remember { mutableStateOf<Notice?>(null) }
     var closedProblemAt by remember { mutableLongStateOf(-1) }
     // A long book's next set of chapters, offered once its chosen chapters are prepared.
@@ -1057,6 +1059,7 @@ internal fun MainActivity.ReaderHost() {
                                 auxiliaryCursor = snapshot.optJSONObject("window_corrections_next_cursor")
                             },
                             onRevealPeople = { revealCharacters = true },
+                            onRestartHere = { restartHere = storyServer?.server ?: "" },
                             onPartNarration = {
                                 textChosen = false
                                 windowCursor = null
@@ -1431,6 +1434,22 @@ internal fun MainActivity.ReaderHost() {
             },
             onDismiss = { revealCharacters = false },
         )
+
+    restartHere?.let { server ->
+        book?.let { current ->
+            ConfirmDialog(
+                title = stringResource(R.string.restart_title),
+                text = stringResource(R.string.restart_text, server.ifEmpty { stringResource(R.string.the_server) }),
+                confirm = stringResource(R.string.restart_confirm),
+                dismiss = stringResource(R.string.restart_keep),
+                onConfirm = {
+                    restartHere = null
+                    restartStory(current.getString("id"), StageRoute.LOCAL)
+                },
+                onDismiss = { restartHere = null },
+            )
+        }
+    }
 
     deleteCandidate?.let { saved ->
         DeleteBookDialog(

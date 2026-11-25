@@ -80,8 +80,9 @@ suspend fun NativeComposition.importOnWorker(
     mediaType: String,
     language: String,
     route: StageRoute? = null,
+    restartOf: String? = null,
 ): JSONObject =
-    importRequests.withLock { importOnWorkerLocked(name, bytes, mediaType, language, route) }
+    importRequests.withLock { importOnWorkerLocked(name, bytes, mediaType, language, route, restartOf) }
 
 /** Explicit retry reuses the staged local source; no picker or model download is required. */
 suspend fun NativeComposition.retryDocumentImport(attemptId: String): JSONObject {
@@ -96,6 +97,7 @@ suspend fun NativeComposition.retryDocumentImport(attemptId: String): JSONObject
         request.getString("media_type"),
         request.getString("language"),
         route,
+        request.optString("restart_of").takeIf { it.isNotEmpty() },
     )
 }
 
@@ -105,6 +107,7 @@ private suspend fun NativeComposition.importOnWorkerLocked(
     mediaType: String,
     language: String,
     route: StageRoute?,
+    restartOf: String? = null,
 ): JSONObject {
     requireStorage(bytes.size.toLong() * 2)
     ChapterPipeline.cancelImport(this)
@@ -121,6 +124,7 @@ private suspend fun NativeComposition.importOnWorkerLocked(
             .put("media_type", mediaType)
             .put("language", language)
             .put("route", route?.takeIf { it != StageRoute.LOCAL }?.json() ?: JSONObject.NULL)
+            .apply { restartOf?.let { put("restart_of", it) } }
             .toString()
             .toByteArray(),
     )
@@ -333,14 +337,19 @@ class ImportService : Service() {
                     if (!preparationStays) ChapterPipeline.startVoiceAfterImport(host, bookId, id)
                     return@launch
                 }
-                host.importDocument(
-                    request.getString("name"),
-                    File(directory, "source").readBytes(),
-                    request.getString("media_type"),
-                    request.getString("language"),
-                    importAttempt = id,
-                    chosenRoute = StageRoute.parse(request.optJSONObject("route")),
-                )
+                val restartOf = request.optString("restart_of").takeIf { it.isNotEmpty() }
+                if (restartOf != null)
+                    StoryRestart(host)
+                        .restart(restartOf, StageRoute.parse(request.optJSONObject("route")), id)
+                else
+                    host.importDocument(
+                        request.getString("name"),
+                        File(directory, "source").readBytes(),
+                        request.getString("media_type"),
+                        request.getString("language"),
+                        importAttempt = id,
+                        chosenRoute = StageRoute.parse(request.optJSONObject("route")),
+                    )
             } catch (e: Exception) {
                 val request =
                     runCatching { JSONObject(File(directory, "request.json").readText()) }

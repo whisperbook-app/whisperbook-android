@@ -108,6 +108,8 @@ internal class BookActions(
     val onPartNarration: () -> Unit,
     val onPartText: () -> Unit,
     val onPartNext: () -> Unit,
+    /** Restarts a routed story on this phone (ADR 0021); null when the story is already here. */
+    val onRestartHere: (() -> Unit)? = null,
 )
 
 /** The story's own page: its narration, chapters, changes, cleanup, people and parts. */
@@ -250,6 +252,9 @@ private fun Narration(story: StorySettings, actions: BookActions) {
             ),
             actions.onPrepare,
         )
+    // A routed story never moves to this phone on its own (ADR 0021): this is the listener's way.
+    if (story.place != StoryPlace.DEVICE)
+        actions.onRestartHere?.let { QuietLink(stringResource(R.string.restart_here), it) }
 }
 
 @OptIn(ExperimentalLayoutApi::class)

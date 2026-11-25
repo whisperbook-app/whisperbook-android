@@ -195,6 +195,20 @@ class NativeComposition(val context: Context) {
                 )
         }
 
+    /**
+     * Restart (ADR 0021): the book's record becomes [record], written as it is, not merged: a
+     * record's route is written once, so the new route goes in here, before the rebuild merges the
+     * rest onto it.
+     */
+    internal fun replaceRecordForRestart(record: JSONObject) = withLibraryLock {
+        val id = record.getString("id")
+        require(id.matches(Regex("[A-Za-z0-9_-]+")))
+        check(!deletion.deleted(id)) { "This story was deleted." }
+        val encoded = record.toString().toByteArray()
+        atomic(File(booksHome, "$id.json"), encoded)
+        if (currentBookId() == id) atomic(bookFile, encoded)
+    }
+
     fun beginImportAttempt(id: String) = withLibraryLock {
         require(id.matches(Regex("[a-f0-9-]{36}")))
         atomic(
@@ -1648,14 +1662,21 @@ class NativeComposition(val context: Context) {
         language: String,
         importAttempt: String? = null,
         chosenRoute: StageRoute = StageRoute.LOCAL,
+        restartOf: String? = null,
     ): JSONObject {
         var owed = false
         val attempt = importAttempt ?: "direct"
         try {
             val book =
-                importDocumentRun(name, bytes, mediaType, language, importAttempt, chosenRoute) {
-                    id,
-                    pairing ->
+                importDocumentRun(
+                    name,
+                    bytes,
+                    mediaType,
+                    language,
+                    importAttempt,
+                    chosenRoute,
+                    restartOf,
+                ) { id, pairing ->
                     // Before the first stage that can reach the server: the copy it makes is owed
                     // from now on, and not sent while this attempt works.
                     deletion.owe(id, pairing, attempt)
@@ -1679,6 +1700,7 @@ class NativeComposition(val context: Context) {
         language: String,
         importAttempt: String?,
         chosenRoute: StageRoute,
+        restartOf: String?,
         remoteBook: (bookId: String, pairingId: String) -> Unit,
     ): JSONObject {
         // What the listener chose, less what the server cannot run now; nothing is sent before
@@ -1707,9 +1729,12 @@ class NativeComposition(val context: Context) {
                     .toByteArray()
             )
         val pending = runCatching { JSONObject(attemptFile.readText()) }.getOrNull()
+        // A restart (ADR 0021) rebuilds the same book: its id stays.
         val bookId =
-            if (pending?.optString("fingerprint") == fingerprint) pending.getString("book_id")
-            else UUID.randomUUID().toString()
+            restartOf
+                ?: if (pending?.optString("fingerprint") == fingerprint)
+                    pending.getString("book_id")
+                else UUID.randomUUID().toString()
         atomic(
             attemptFile,
             JSONObject()

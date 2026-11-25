@@ -143,6 +143,39 @@ class MainActivity : ComponentActivity() {
                 }
         }
 
+    /**
+     * Restarts [bookId] with [route] (ADR 0021): the import worker rebuilds it from its own source
+     * under the same id and replays the listener's decisions; its audio is made again.
+     */
+    internal fun restartStory(bookId: String, route: StageRoute) {
+        if (importing) return
+        importing = true
+        activityScope.launch {
+            runCatching {
+                    withContext(Dispatchers.IO) {
+                        val saved = composition.savedBook(bookId)
+                        val snapshot = composition.artifact(saved.getJSONObject("source"))
+                        composition.importOnWorker(
+                            saved.getString("name"),
+                            composition.objectFile(snapshot.getJSONObject("content")).readBytes(),
+                            snapshot.getString("media_type"),
+                            saved.getString("language"),
+                            route,
+                            restartOf = bookId,
+                        )
+                    }
+                }
+                .onSuccess {
+                    book = it
+                    storyOpened++
+                    File(composition.home, "playlist.json").delete()
+                    File(composition.home, "preparation.json").delete()
+                }
+                .onFailure { message = it.message ?: "The story could not be started again." }
+            importing = false
+        }
+    }
+
     /** Opens the system file picker for a text, EPUB or text-based PDF. */
     internal fun chooseDocument() {
         importDocument.launch(arrayOf("text/plain", "application/epub+zip", "application/pdf"))

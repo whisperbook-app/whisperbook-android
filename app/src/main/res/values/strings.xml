@@ -261,6 +261,11 @@
     <string name="archived_restore">Archived · tap to restore</string>
     <string name="book_current">The story you are reading</string>
     <string name="book_saved">Saved book</string>
+    <string name="restart_here">Prepare it on this phone instead</string>
+    <string name="restart_title">Start this story again on this phone?</string>
+    <string name="restart_text">Its narration is made again from the beginning, on this phone, and %1$s is asked to delete its copy. Your changes, chapters, voices and place are kept; the recordings made so far are not. This cannot be undone.</string>
+    <string name="restart_confirm">Start again here</string>
+    <string name="restart_keep">Keep it as it is</string>
     <string name="delete_named">Delete %1$s</string>
     <string name="delete">Delete</string>
     <string name="delete_title">Delete this book?</string>

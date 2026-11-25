@@ -263,9 +263,14 @@ internal class LibraryDeletion(
                 for ((id, owed) in pendingRemote()) {
                     // Still working (an import attempt runs), or taken back since the list was read.
                     if (owed.attempt != null || pendingRemote()[id] != owed) continue
-                    // A book the phone kept is not removed from the server (an attempt that saved it
-                    // and ended before its entry went).
-                    if (File(books, "$id.json").exists() && !deleted(id)) {
+                    // A book the phone kept is not removed from the server its route still names (an
+                    // attempt that saved it and ended before its entry went). A book restarted
+                    // elsewhere (ADR 0021) no longer names that server: its old copy goes.
+                    if (
+                        File(books, "$id.json").exists() &&
+                            !deleted(id) &&
+                            host.remoteRoute(id) == owed.pairing
+                    ) {
                         host.locked { writePendingRemote(pendingRemote() - id) }
                         continue
                     }
@@ -338,6 +343,39 @@ internal class LibraryDeletion(
             File(books, "$bookId.json").delete()
         }
     }
+
+    /**
+     * Restart (ADR 0021): asks the server [bookId]'s route sent a copy to, now, to delete it.
+     * Returns whether nothing of it is left there. When the server cannot be told, the copy is
+     * owed as for a deletion if [owe] (the restart goes elsewhere), and not otherwise (it goes back
+     * to that same server, whose new copy a late deletion must not remove: the caller stops).
+     */
+    fun releaseForRestart(bookId: String, owe: Boolean): Boolean {
+        require(bookId.matches(ID)) { "Not a book id" }
+        val pairing = host.remoteRoute(bookId) ?: return true
+        if (runCatching { host.forgetRemote(bookId, pairing) }.isSuccess) return true
+        if (owe) host.locked { writePendingRemote(pendingRemote() + (bookId to Owed(pairing, null))) }
+        return false
+    }
+
+    /**
+     * Restart (ADR 0021): the book's Conductor rows and its working files go, as for a deletion,
+     * but its record, its source and its id stay, and no tombstone is written.
+     */
+    fun clearForRestart(bookId: String) =
+        synchronized(ONE_AT_A_TIME) {
+            require(bookId.matches(ID)) { "Not a book id" }
+            if (host.currentBookId() == bookId) host.stopPreparation()
+            host.forget(bookId)
+            host.locked {
+                if (host.currentBookId() == bookId)
+                    listOf("playlist.json", "preparation.json").forEach { File(home, it).delete() }
+                if (field(File(home, PAUSED), "book_id") == bookId) File(home, PAUSED).delete()
+                File(home, "sessions/$bookId.json").delete()
+                if (field(File(home, PENDING_IMPORT), "book_id") == bookId)
+                    File(home, PENDING_IMPORT).delete()
+            }
+        }
 
     /** Whether the import requested now, still running, makes or prepares [bookId]. */
     private fun requestedImportTargets(bookId: String): Boolean {

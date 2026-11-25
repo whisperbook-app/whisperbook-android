@@ -705,6 +705,8 @@ class PreparationService : Service() {
                 JSONObject().put("logical_character_id", "narrator").put("voice_id", selected.name),
             )
         }
+        // A restarted story (ADR 0021): its people's voices and the listener's place come back now.
+        StoryRestart(composition).afterPlanning(book.getString("id"))
         var snapshot = composition.observeForUi(book.getString("id")).getJSONObject("snapshot")
         book
             .optString("requested_chapter_id")
@@ -1137,6 +1139,8 @@ class PreparationService : Service() {
         composition.persist(book, activate = false)
         if (requestedVoice != null) composition.commandBounded(id, "set_voice",
             JSONObject().put("logical_character_id", "narrator").put("voice_id", voice))
+        // A restarted story (ADR 0021): its people's voices and the listener's place come back now.
+        StoryRestart(composition).afterPlanning(id)
         var retriedLogical: String? = null
         val leftOut = mutableSetOf<String>()
 

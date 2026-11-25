@@ -430,9 +430,29 @@ class LibraryDeletionTest {
         val deletion = deletion(library, host) { queued += it }
         deletion.owe("copy-9", "pairing-1", "attempt-1")
         library.record("copy-9").apply { parentFile?.mkdirs(); writeText("{}") }
+        // The saved record names the server it was sent to.
+        host.routes["copy-9"] = "pairing-1"
         deletion.endAttempt("attempt-1")
         queued.last()()
         assertEquals(emptyList<String>(), host.remoteCalls)
+        assertFalse(File(library.home, "pending-remote-deletions").exists())
+    }
+
+    @Test
+    fun a_story_restarted_elsewhere_has_its_old_server_copy_deleted() {
+        // ADR 0021: a restart moves a kept book off its server; its record no longer names that
+        // server, so the copy owed there is sent, not dropped as a kept book's would be.
+        val library = Library()
+        val host = FakeHost(library)
+        val queued = mutableListOf<() -> Unit>()
+        val deletion = deletion(library, host) { queued += it }
+        deletion.owe("copy-9", "pairing-1", "attempt-1")
+        library.record("copy-9").apply { parentFile?.mkdirs(); writeText("{}") }
+        // Restarted on this phone: no route any more.
+        host.routes.remove("copy-9")
+        deletion.endAttempt("attempt-1")
+        queued.last()()
+        assertEquals(1, host.remoteCalls.size)
         assertFalse(File(library.home, "pending-remote-deletions").exists())
     }
 
