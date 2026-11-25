@@ -1,5 +1,18 @@
 # Verification — 2026-11-24
 
+## 1.6.29 / code 96 — documentation only: 1.6.27 on the owner's phone, 2026-11-25
+
+Same code as 1.6.27 / 94 (every commit bumps the version). It records the phone check 1.6.27's entry lists as not run.
+
+**Setup:** the owner's A024 on **1.6.27** (`.targets/app-1.6.27-apk/`, `app-debug.apk` `37fadcfb…`, signed `d296b24a`), installed with `adb install -r` over 1.6.24: data, pairing (`a024-owner`) and licence acceptance kept. Companion 0.2.5 on `127.0.0.1:9443` through `adb reverse`. The owner turned on the server switch and deleted the test book.
+
+**Seen and measured:**
+- **`develop`'s screens with the remote engine:** the home ("Shall we go on?", the open book, "Continue the story"); Settings with the "This story / App" tabs, "Offline models" and "Companion server"; the companion panel ("Server: 127.0.0.1", the switch, "Read the Supertonic 3 licence", "You accepted its use restrictions for 127.0.0.1."); with the switch on, Settings says "Next import: character and voice models run on 127.0.0.1." with "Keep this import on the phone" (not seen before the merge's phone run).
+- **A routed story stays with its server:** `book_en_12.txt` imported from "Add a story" with the switch on (12:00:48); Cast on the server (book `1aa57427`: 12 segment, 12 mentions, 1 reconcile, 1 attribute); the book page "English · Voices on 127.0.0.1"; from "Prepare narration" (12:01:16) to 12:02:16 the server completed 19 `voice.synthesize` and the phone ran none itself; no "no longer paired", no `invalid_render`.
+- **Deletion:** the phone forgot the test book at 12:02:52.6; the server's copy was gone 3.3 s later.
+
+**Not run:** `develop`'s reader features (chapters in sight, the page following the voice) on the phone beyond their JVM tests and the phone's earlier 1.5.43 runs.
+
 ## 1.6.28 / code 95 — documentation only: the 1.6.27 entry below, 2026-11-25
 
 Same code as 1.6.27 / 94. The merge commit (`2171fbe`) went out without its entry; this commit adds it.
