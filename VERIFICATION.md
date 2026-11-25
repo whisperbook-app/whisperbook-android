@@ -1,5 +1,14 @@
 # Verification — 2026-11-24
 
+## 1.7.7 / code 111 — the SoC on Android 9–11 phones, 2026-11-25
+
+**Change:** `Build.SOC_MODEL` and `Build.SOC_MANUFACTURER` exist from Android 12 only, so on an Android 11 Snapdragon phone the app knew no SoC: no GPU pack, and the request read "faster model … unknown (unknown)". `CastRouting.socModel` / `socMaker` now fall back to the board name upper-cased (`Build.BOARD`, "SDM845") and to "QTI" when `Build.HARDWARE` is "qcom". Android 12+ phones are unchanged unless they report a blank SoC. **Consequence:** on Android 9–11 Qualcomm phones the GPU ranker pack is now offered and, when installed and on, used for new English books (as on Android 12+ Qualcomm phones; measured on SM8735 only).
+
+**Checked here, on 1.7.7:** **418 JVM tests, 0 failures** (new: `CastRoutingTest.soc_facts_fall_back_before_android_12`, failed first); lint **0 errors, 8 warnings**; `app-debug.apk` SHA-256 `a4ee5726b9594a6076d21042db3b2cb846d27029ad4638797758825ea5b56b2d`. Emulator `BenchmarkAcceptanceTest` **9 of 9**.
+**Seen on the owner's old OnePlus 6T** (ONEPLUS A6010, SDM845, Android 11, `ro.hardware=qcom`, `ro.product.board=sdm845`; 1.7.7 installed fresh, beside an older `com.whisperbook.app.debug` left untouched): Settings → Benchmark shows "This phone: SDM845 (QTI) · Android 11"; CPU and GPU "Not installed. Install it from Offline models to include it."; NPU "Not on this phone"; "NPU model for this phone" with "Request an NPU model". During the first try the X app and a Google Play update prompt came to the front; neither was touched.
+
+**Not run on the 6T:** a timed run (no ranker pack installed there); the request button (not tapped, to leave no draft in the owner's mail).
+
 ## 1.7.6 / code 110 — documentation only: the benchmark on the owner's phone, 2026-11-25
 
 Same code as 1.7.5 / 109. It records the first run on a phone (the owner's "Yes, on my phone").

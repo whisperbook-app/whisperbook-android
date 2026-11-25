@@ -37,13 +37,34 @@ internal object CastRouting {
      */
     fun gpuDevice(socManufacturer: String?): Boolean = socManufacturer == "QTI"
 
-    /** `Build.SOC_MODEL`, which exists from Android 12; null before. */
-    fun deviceSoc(): String? =
-        if (android.os.Build.VERSION.SDK_INT >= 31) android.os.Build.SOC_MODEL else null
+    /**
+     * The SoC's name: [socModel] (`Build.SOC_MODEL`, from Android 12) when it is set, else the board
+     * name upper-cased: "SDM845" on a OnePlus 6T (Android 11). Null when neither names one.
+     */
+    fun socModel(socModel: String?, board: String?): String? =
+        socModel?.takeIf { it.isNotBlank() }
+            ?: board?.takeIf { it.isNotBlank() && it != "unknown" }?.uppercase(java.util.Locale.ROOT)
 
-    /** `Build.SOC_MANUFACTURER` ("QTI" for Qualcomm), which exists from Android 12; null before. */
+    /**
+     * The SoC's maker: [socManufacturer] (`Build.SOC_MANUFACTURER`, from Android 12) when it is set,
+     * else "QTI" when the hardware name is Qualcomm's ("qcom", Android 9–11 Snapdragon phones).
+     */
+    fun socMaker(socManufacturer: String?, hardware: String?): String? =
+        socManufacturer?.takeIf { it.isNotBlank() } ?: if (hardware == "qcom") "QTI" else null
+
+    /** This phone's SoC name ([socModel]). */
+    fun deviceSoc(): String? =
+        socModel(
+            if (android.os.Build.VERSION.SDK_INT >= 31) android.os.Build.SOC_MODEL else null,
+            android.os.Build.BOARD,
+        )
+
+    /** This phone's SoC maker, "QTI" for Qualcomm ([socMaker]). */
     fun deviceSocManufacturer(): String? =
-        if (android.os.Build.VERSION.SDK_INT >= 31) android.os.Build.SOC_MANUFACTURER else null
+        socMaker(
+            if (android.os.Build.VERSION.SDK_INT >= 31) android.os.Build.SOC_MANUFACTURER else null,
+            android.os.Build.HARDWARE,
+        )
 
     /**
      * The module for a new book in [language], or null for Cast's rules. English books use the

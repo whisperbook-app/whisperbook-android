@@ -264,4 +264,24 @@ class CastRoutingTest {
         RemoteProfiles.requireUnheldSupport(StageRoute.LOCAL) { error("asked") }
         RemoteProfiles.requireUnheldSupport(StageRoute(setOf(Stage.CAST), null)) { error("asked") }
     }
+
+    /** Android 9–11 have no `Build.SOC_*`: the board and hardware names stand in (the OnePlus 6T). */
+    @Test
+    fun soc_facts_fall_back_before_android_12() {
+        assertEquals("SM8735", CastRouting.socModel("SM8735", "sun"))
+        assertEquals("SDM845", CastRouting.socModel(null, "sdm845"))
+        assertEquals("SDM845", CastRouting.socModel("", "sdm845"))
+        assertNull(CastRouting.socModel(null, null))
+        assertNull(CastRouting.socModel(null, "unknown"))
+
+        assertEquals("QTI", CastRouting.socMaker("QTI", "qcom"))
+        assertEquals("QTI", CastRouting.socMaker(null, "qcom"))
+        assertEquals("Mediatek", CastRouting.socMaker("Mediatek", "mt6789"))
+        assertNull(CastRouting.socMaker(null, "mt6789"))
+
+        // The 6T: an Adreno phone whose NPU has no pack, so it asks for an NPU model.
+        assertTrue(CastRouting.gpuDevice(CastRouting.socMaker(null, "qcom")))
+        assertFalse(CastRouting.npuDevice(CastRouting.socModel(null, "sdm845")))
+        assertEquals(RequestKind.Npu, NpuRequest.kind(CastRouting.socMaker(null, "qcom")))
+    }
 }
