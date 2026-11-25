@@ -19,10 +19,16 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.border
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -39,6 +45,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalViewConfiguration
+import androidx.compose.ui.platform.ViewConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -50,6 +58,8 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.semantics.stateDescription
 import com.whisperbook.modular.R
 
 /** What the listener can do on the reading page. */
@@ -71,7 +81,21 @@ internal class ReadingActions(
     val onPace: () -> Unit,
     val onReadOn: () -> Unit,
     val onReturn: () -> Unit,
+    /** Tap on a chapter's chip: listening starts at that chapter. */
+    val onChapter: (ContentsRow) -> Unit = {},
 )
+
+/**
+ * How long a touch is held before a sentence's menu opens: shorter than the system's (400 to
+ * 500 ms) since the owner found it slow (2026-11-23). Moving the finger still scrolls instead.
+ */
+private const val MENU_PRESS_MS = 250L
+
+/** The system's view configuration with a shorter hold for the sentence's menu. */
+private class ShortPress(base: ViewConfiguration) : ViewConfiguration by base {
+    override val longPressTimeoutMillis: Long
+        get() = MENU_PRESS_MS
+}
 
 /**
  * A chapter being read: plain book text with the sentence being spoken in the strongest ink and a
@@ -91,6 +115,10 @@ internal fun ReadingScreen(
     underSheet: Boolean,
     actions: ReadingActions,
     notice: @Composable () -> Unit,
+    /** The story's chapters, shown as chips under the top bar (the owner, 2026-11-23). */
+    chapters: List<ContentsRow> = emptyList(),
+    /** Where the spoken sentence sits, for the scroll that follows the voice. */
+    spot: SpokenSpot? = null,
 ) {
     Column(Modifier.fillMaxSize().background(wb.bg).windowInsetsPadding(WindowInsets.safeDrawing)) {
         Row(
@@ -110,7 +138,11 @@ internal fun ReadingScreen(
                 PlainLink(stringResource(R.string.this_story), actions.onBook, side = Measure.TopLinkSide)
             }
         }
+        ChapterStrip(chapters, actions.onChapter)
+        val base = LocalViewConfiguration.current
+        val shortPress = remember(base) { ShortPress(base) }
         Box(Modifier.weight(1f).fillMaxWidth()) {
+          CompositionLocalProvider(LocalViewConfiguration provides shortPress) {
             LazyColumn(
                 Modifier.fillMaxSize(),
                 state = listState,
@@ -128,8 +160,8 @@ internal fun ReadingScreen(
                     }
                 items(model.items, key = { it.key }) { item ->
                     when (item) {
-                        is ChapterOpener -> Opener(item, markedLineId, actions)
-                        is Paragraph -> ParagraphText(item, markedLineId, actions)
+                        is ChapterOpener -> Opener(item, markedLineId, actions, spot)
+                        is Paragraph -> ParagraphText(item, markedLineId, actions, spot)
                     }
                 }
                 if (canReadOn)
@@ -137,6 +169,7 @@ internal fun ReadingScreen(
                         QuietLink(stringResource(R.string.read_on), actions.onReadOn)
                     }
             }
+          }
             Box(
                 Modifier.align(Alignment.BottomCenter)
                     .padding(horizontal = Measure.PlayerSide, vertical = Measure.GapItem)
@@ -145,6 +178,84 @@ internal fun ReadingScreen(
             }
         }
         Player(model.player, actions)
+    }
+}
+
+/**
+ * The story's chapters as a row of chips under the top bar, so they are in sight while reading (the
+ * owner, 2026-11-23). A tap starts listening at that chapter, with Undo; the listener's chapter is
+ * filled and kept in view. A chapter left out is struck through and offers nothing: Contents reads it
+ * too. A story of one chapter shows no row.
+ */
+@Composable
+private fun ChapterStrip(rows: List<ContentsRow>, onChapter: (ContentsRow) -> Unit) {
+    if (rows.size < 2) return
+    val state = rememberLazyListState()
+    val here = rows.indexOfFirst { it.state is ChapterState.Here }
+    LaunchedEffect(here) { if (here >= 0) state.animateScrollToItem((here - 1).coerceAtLeast(0)) }
+    val label = stringResource(R.string.chapter_strip)
+    LazyRow(
+        Modifier.fillMaxWidth()
+            .padding(bottom = Measure.StripBottom)
+            .semantics { contentDescription = label },
+        state = state,
+        contentPadding = PaddingValues(start = Measure.TextStart, end = Measure.TextEnd),
+        horizontalArrangement = Arrangement.spacedBy(Measure.GapSmall),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        items(rows, key = { it.id }) { row -> ChapterChip(row, onChapter) }
+    }
+}
+
+@Composable
+private fun ChapterChip(row: ContentsRow, onChapter: (ContentsRow) -> Unit) {
+    val here = row.state is ChapterState.Here
+    val leftOut = row.state == ChapterState.LeftOut
+    val text = ChapterChips.label(row.number, row.title)
+    val named =
+        if (row.number != null) stringResource(R.string.chapter_chip_numbered, row.number, row.title)
+        else row.title
+    val description =
+        when {
+            here -> stringResource(R.string.chapter_chip_here, named)
+            leftOut -> stringResource(R.string.chapter_chip_left_out, named)
+            else -> named
+        }
+    val start = stringResource(R.string.start_from_chapter)
+    Box(
+        Modifier.heightIn(min = Measure.Touch)
+            .clickable(enabled = !leftOut, onClickLabel = start, role = Role.Button) { onChapter(row) }
+            .clearAndSetSemantics {
+                contentDescription = description
+                if (here) stateDescription = description
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            Modifier.heightIn(min = Measure.ChipHeight)
+                .widthIn(max = Measure.ChipMaxWidth)
+                .clip(Shapes.Pill)
+                .then(
+                    if (here) Modifier.background(wb.buttonBg)
+                    else Modifier.border(Measure.Hairline, wb.hair, Shapes.Pill)
+                )
+                .padding(horizontal = Measure.ChipSide),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text,
+                style = Type.Secondary,
+                color =
+                    when {
+                        here -> wb.buttonInk
+                        leftOut -> wb.soft
+                        else -> wb.ink
+                    },
+                textDecoration = if (leftOut) TextDecoration.LineThrough else null,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }
 
@@ -169,8 +280,14 @@ private fun Modifier.spokenMark(layout: TextLayoutResult?, start: Int, color: Co
 
 /** The head of a chapter: its number in words, then its title, both set to the left. */
 @Composable
-private fun Opener(opener: ChapterOpener, markedLineId: String?, actions: ReadingActions) {
+private fun Opener(
+    opener: ChapterOpener,
+    markedLineId: String?,
+    actions: ReadingActions,
+    spot: SpokenSpot?,
+) {
     val marked = opener.lineId != null && opener.lineId == markedLineId
+    if (marked && spot != null) SideEffect { opener.lineId?.let { spot.report(it, 0f, null) } }
     val accent = wb.accent
     val haptics = LocalHapticFeedback.current
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
@@ -219,7 +336,12 @@ private fun Opener(opener: ChapterOpener, markedLineId: String?, actions: Readin
  * the reading is struck through.
  */
 @Composable
-private fun ParagraphText(paragraph: Paragraph, markedLineId: String?, actions: ReadingActions) {
+private fun ParagraphText(
+    paragraph: Paragraph,
+    markedLineId: String?,
+    actions: ReadingActions,
+    spot: SpokenSpot?,
+) {
     val spoken = wb.ink
     val unspoken = wb.text
     val accent = wb.accent
@@ -235,6 +357,23 @@ private fun ParagraphText(paragraph: Paragraph, markedLineId: String?, actions: 
         }
     val markedAt =
         paragraph.sentences.indexOfFirst { it.id != null && it.id == markedLineId }
+    if (markedAt >= 0 && spot != null) {
+        // Read here, in composition, so a new layout reports the spot again.
+        val laid = layout
+        SideEffect {
+            val result = laid ?: return@SideEffect
+            val id = paragraph.sentences[markedAt].id ?: return@SideEffect
+            fun lineTop(at: Int): Float? =
+                starts.getOrNull(at)?.takeIf { it < result.layoutInput.text.length }?.let {
+                    result.getLineTop(result.getLineForOffset(it))
+                }
+            val nextAt =
+                (markedAt + 1 until paragraph.sentences.size).firstOrNull {
+                    paragraph.sentences[it].id != id
+                }
+            spot.report(id, lineTop(markedAt) ?: 0f, nextAt?.let { lineTop(it) })
+        }
+    }
     val annotated = buildAnnotatedString {
         paragraph.sentences.forEachIndexed { index, sentence ->
             if (index > 0) append(" ")

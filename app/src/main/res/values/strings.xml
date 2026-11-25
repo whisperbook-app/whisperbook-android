@@ -317,4 +317,65 @@
     </plurals>
     <string name="session_prepare">Prepare</string>
     <string name="session_not_now">Not now</string>
+
+    <!-- The library, apart from Settings (the owner, 2026-11-23) -->
+    <string name="library_empty">No saved books yet.</string>
+
+    <!-- The reading page's chapters (the owner, 2026-11-23: chapters visible, tap to start there) -->
+    <string name="chapter_strip">Chapters</string>
+    <string name="chapter_chip_numbered">Chapter %1$d, %2$s</string>
+    <string name="chapter_chip_here">%1$s. You are here</string>
+    <string name="chapter_chip_left_out">%1$s. Left out</string>
+
+    <!-- The model packs, a page of their own as a list of extensions (the owner, 2026-11-23) -->
+    <string name="models_title">Offline models</string>
+    <string name="models_intro">Download once, then prepare books without a connection. Model files come from Hugging Face; your book stays on this device.</string>
+    <string name="models_installed">On this phone</string>
+    <string name="models_available">Available</string>
+    <string name="models_not_for_phone">Not for this phone</string>
+    <string name="models_order">A new English book uses the NPU ranker when it is on, else the English speaker ranker, else Character understanding. Model defaults apply to new imports. Existing books keep their pinned profiles, accepted recordings and listening progress.</string>
+    <string name="back_to_settings">Back to Settings</string>
+    <string name="back_to_models">Back to offline models</string>
+    <string name="pack_kind_voice">Narration</string>
+    <string name="pack_kind_characters">Character understanding</string>
+    <string name="pack_kind_speakers">Speaker attribution</string>
+    <string name="pack_language_en">English</string>
+    <string name="pack_language_fr">French</string>
+    <string name="pack_row_note">%1$s · %2$s · %3$s</string>
+    <string name="pack_state_in_use">In use</string>
+    <string name="pack_state_installed">Installed · off</string>
+    <string name="pack_state_working">%1$d%%</string>
+    <string name="pack_state_stopped">Stopped · resume</string>
+    <string name="pack_state_not_for_phone">Not available</string>
+    <string name="pack_installed_line">Installed and verified · %1$s · ready offline</string>
+    <string name="pack_download_line">Download required · %1$s</string>
+    <string name="pack_import_line">Import required · %1$s</string>
+    <string name="pack_progress">%1$s of %2$s</string>
+    <string name="pack_setup_stopped">Setup stopped. Resume to keep downloaded files.</string>
+    <string name="pack_download">Download</string>
+    <string name="pack_resume">Resume download</string>
+    <string name="pack_import">Import pack</string>
+    <string name="pack_license">License: %1$s</string>
+    <string name="pack_use_voice_en">Neural narration for new English books</string>
+    <string name="pack_use_voice_fr">Neural narration for new French books</string>
+    <string name="pack_use_ranker">Speaker attribution for new English books</string>
+    <string name="pack_use_cast">Neural character proposals for new imports</string>
+    <string name="pack_off_voice">New books in this language use installed Android system voices. Existing books keep their pinned narration profiles. Missing offline voices remain an error.</string>
+    <string name="pack_off_ranker">Off. New English books use the next pack that is on, or structural character proposals.</string>
+    <string name="pack_off_cast">Using structural character proposals. Neural speaker understanding is disabled for future imports.</string>
+    <string name="pack_missing_voice">Install this pack before preparing narration.</string>
+    <string name="pack_missing_cast">Install this pack before importing a book locally.</string>
+    <string name="pack_note_cast">Enable to try local speaker suggestions. They can be wrong; review character voices and correct any passage. %1$s</string>
+    <string name="pack_note_gpu_absent">Not available on this phone: this pack needs a Qualcomm Adreno GPU. Use the English speaker ranker.</string>
+    <string name="pack_note_npu_absent">Not available on this phone: its NPU has not been measured with this pack. Use the English speaker ranker.</string>
+    <string name="pack_note_gpu">Used for new English books when the NPU pack is not in use. Its answers match the English speaker ranker’s on all but about one line in two thousand.</string>
+    <string name="pack_note_npu">Used first for new English books on this phone. Its answers can differ from the English speaker ranker’s on about one line in a hundred.</string>
+    <string name="pack_note_ranker">For new English books: Cast’s rules first, then the ranker names the speakers it is sure of and leaves the others unknown. Review character voices and correct any passage.</string>
+    <string name="pack_import_voice_en">Import a ZIP containing the seven Supertonic 3 files. Every file must match this app’s pinned SHA-256.</string>
+    <string name="pack_import_voice_fr">Import each original Siwis or Tom .tar.bz2, or a ZIP containing both exact archive filenames. Every archive is verified; the Voice processor extracts only its pinned contents.</string>
+    <plurals name="pack_import_ranker">
+        <item quantity="one">Import a ZIP containing the %1$d file of this pack (%2$s). Every file must match this app’s pinned SHA-256.</item>
+        <item quantity="other">Import a ZIP containing the %1$d files of this pack (%2$s). Every file must match this app’s pinned SHA-256.</item>
+    </plurals>
+    <string name="pack_import_cast">Import the pinned Qwen3 4B Instruct Q4_K_M .gguf file (2.50 GB). Every byte is verified before activation.</string>
 </resources>

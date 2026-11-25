@@ -11,6 +11,9 @@ internal class UiReaderPolling(private val host: NativeComposition,
     private data class Progress(val book: String, val state: String, val ready: Int, val total: Int)
     private var previousProgress: Progress? = null
     private var previousChange = -1L
+    // The reading page's window of a long book, kept while the voice moves through it.
+    private var keptStart: Long? = null
+    private var keptCount = 0
 
     fun read(bookId: String, previous: JSONObject, windowCursor: JSONObject? = null,
              windowCollection: String = "utterances", chapterCursor: JSONObject? = null,
@@ -36,9 +39,16 @@ internal class UiReaderPolling(private val host: NativeComposition,
             return previous
         }
         previousKey = null
+        val following = windowCursor == null && windowCollection == "utterances"
         val view = host.observeForUi(bookId, windowCursor = windowCursor, windowCollection = windowCollection,
             chapterCursor = chapterCursor, auxiliaryCursor = auxiliaryCursor,
-            auxiliaryCollection = auxiliaryCollection, knownHead = head, boundedBeforeScript = true).getJSONObject("snapshot")
+            auxiliaryCollection = auxiliaryCollection, knownHead = head, boundedBeforeScript = true,
+            readingLead = if (following) WindowReader.READING_LEAD else 0,
+            keptStart = keptStart.takeIf { following }, keptCount = keptCount).getJSONObject("snapshot")
+        if (following && WindowReader.isWindowView(view)) {
+            keptStart = view.optLong("window_offset")
+            keptCount = view.optJSONArray("window_rows")?.length() ?: 0
+        }
         // A command may have raced the whole-book observe or the bounded reader's retry.
         // Reuse only if the result actually belongs to the fresh head that was queried.
         if (key != null && key.matches(view)) previousKey = key

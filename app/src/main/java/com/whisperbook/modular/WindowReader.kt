@@ -11,7 +11,9 @@ internal class WindowReader(private val host: NativeComposition) {
     fun read(initialHead: JSONObject, cursor: JSONObject? = null, collection: String = "utterances",
              chapterCursor: JSONObject? = null, auxiliaryCursor: JSONObject? = null,
              auxiliaryCollection: String? = null, anchorLogicalId: String? = null,
-             continuityRows: List<JSONObject> = emptyList()): JSONObject {
+             continuityRows: List<JSONObject> = emptyList(),
+             /** The reading page's window: lines kept above the listener's place, see [readingStart]. */
+             lead: Int = 0, keptStart: Long? = null, keptCount: Int = 0): JSONObject {
         require(collection in setOf("utterances", "reading_blocks"))
         require(continuityRows.size <= 2)
         var head = initialHead
@@ -22,7 +24,8 @@ internal class WindowReader(private val host: NativeComposition) {
                     it.optLong("revision", -1) == head.getLong("revision") && it.optString("collection") == expectedCollection
             }?.getLong("offset")
             val requestedOffset = (if (collection == "utterances") currentOffset(cursor, collection) else null)
-                ?: head.optJSONObject("playback_locator")?.optLong("utterance_offset") ?: 0
+                ?: head.optJSONObject("playback_locator")?.optLong("utterance_offset")
+                    ?.let { readingStart(it, keptStart, keptCount, lead) } ?: 0
             val utterances = host.windowPage(head, "utterances", offset = if (anchorLogicalId == null) requestedOffset else 0, anchorLogicalId = anchorLogicalId)
             if (utterances.optString("reset_reason") == "anchor_missing") {
                 if (attempt == 2) throw AnchorMissing()
@@ -80,6 +83,25 @@ internal class WindowReader(private val host: NativeComposition) {
     }
 
     companion object {
+        /** Lines the reading page keeps above the listener's place, so the text can scroll with the voice. */
+        const val READING_LEAD = 12
+
+        /**
+         * Where the reading page's window of a long book starts (the owner, 2026-11-23: the line
+         * being read sat at the top of the page and the page jumped with each line). The window
+         * starts [lead] lines before the listener's place ([locator]) and stays where it is while
+         * the voice moves through it ([keptStart], [keptCount] lines); it moves on only when the
+         * voice nears its end, or leaves it. With no lead and nothing kept, it starts at the place,
+         * as every other reader of the window has it.
+         */
+        fun readingStart(locator: Long, keptStart: Long?, keptCount: Int, lead: Int): Long {
+            if (keptStart != null && keptCount > 0) {
+                val tail = maxOf(4, keptCount / 4)
+                if (locator >= keptStart && locator < keptStart + keptCount - tail) return keptStart
+            }
+            return maxOf(0L, locator - lead)
+        }
+
         const val FEATURE = "conductor.script_windows.v1"
         const val ANCHOR_FEATURE = "conductor.utterance_anchor.v1"
         const val MAX_BYTES = 131072

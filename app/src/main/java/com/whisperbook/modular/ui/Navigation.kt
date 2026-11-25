@@ -10,13 +10,15 @@ import androidx.compose.runtime.setValue
 /**
  * The screens of the app. The speaker sheet is not one: it rises over the reading page. [Book] holds
  * what belongs to one story (its chapters, changes, cleanup, parts); [Settings] only what belongs to
- * the whole app.
+ * the whole app; [Library] every saved book (the owner, 2026-11-23: library and settings apart).
+ * [Models] lists the model packs like a list of extensions, and [ModelPack] is one pack's own page,
+ * ready for packs that arrive as plugins.
  */
-internal enum class Screen { Home, Reading, Contents, People, Book, Settings }
+internal enum class Screen { Home, Reading, Contents, People, Book, Settings, Library, Models, ModelPack }
 
 /**
  * Where each screen lives: the shelf, then reading, then contents, the people or the story's own
- * page; the app's settings off the shelf.
+ * page; the library and the app's settings off the shelf, the model packs under Settings.
  */
 internal object Navigation {
     /** The screens under [screen], oldest first: what system back walks through. */
@@ -28,7 +30,13 @@ internal object Navigation {
             Screen.People -> listOf(Screen.Home, Screen.Reading, Screen.People)
             Screen.Book -> listOf(Screen.Home, Screen.Reading, Screen.Book)
             Screen.Settings -> listOf(Screen.Home, Screen.Settings)
+            Screen.Library -> listOf(Screen.Home, Screen.Library)
+            Screen.Models -> listOf(Screen.Home, Screen.Settings, Screen.Models)
+            Screen.ModelPack -> listOf(Screen.Home, Screen.Settings, Screen.Models, Screen.ModelPack)
         }
+
+    /** The screens that belong to the whole app: they stay when no story is open. */
+    private val appScreens = setOf(Screen.Home, Screen.Settings, Screen.Library, Screen.Models, Screen.ModelPack)
 
     /** One step back; the shelf is the last screen and stays. */
     fun back(stack: List<Screen>): List<Screen> = if (stack.size > 1) stack.dropLast(1) else stack
@@ -40,10 +48,17 @@ internal object Navigation {
     fun switchTo(stack: List<Screen>, screen: Screen): List<Screen> =
         if (stack.last() == screen) stack else stack.dropLast(1) + screen
 
+    /**
+     * [screen] opened over the top one, what is under it kept: the model packs from Settings, however
+     * Settings was reached, so back returns to Settings and then where the listener came from.
+     */
+    fun push(stack: List<Screen>, screen: Screen): List<Screen> =
+        if (stack.last() == screen) stack else stack + screen
+
     /** A screen that needs an open story falls back to the shelf when there is none. */
     fun without(stack: List<Screen>, story: Boolean): List<Screen> =
         if (story) stack
-        else stack.filter { it == Screen.Home || it == Screen.Settings }.ifEmpty { listOf(Screen.Home) }
+        else stack.filter { it in appScreens }.ifEmpty { listOf(Screen.Home) }
 }
 
 /** The small navigation state of the app. */
@@ -68,6 +83,11 @@ internal class Nav(initial: List<Screen>) {
     /** Swaps the top screen for [screen], keeping what is under it: the tabs of Settings. */
     fun switchTo(screen: Screen) {
         stack = Navigation.switchTo(stack, screen)
+    }
+
+    /** Opens [screen] over the top one, keeping the way back. */
+    fun push(screen: Screen) {
+        stack = Navigation.push(stack, screen)
     }
 
     fun requireStory(story: Boolean) {

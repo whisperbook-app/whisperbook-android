@@ -7,7 +7,7 @@ import org.junit.Test
 
 /**
  * "Your library" since 1.5.33: Delete on every book; archived books behind a switch that shows only
- * when one exists.
+ * when one exists. Its own page since 1.5.42, apart from Settings.
  */
 class LibraryRowsTest {
     private val open = LibraryBook("a", "The Long Road", archived = false, current = true)
@@ -16,13 +16,7 @@ class LibraryRowsTest {
         LibraryBook("c", "Nine Princes in Amber", archived = true, current = false)
 
     private fun model(books: List<LibraryBook>, shown: Boolean) =
-        SettingsModel(
-            storyOpen = true,
-            storage = "1 GB",
-            showArchived = shown,
-            books = books,
-            offload = null,
-        )
+        LibraryModel(storage = "1 GB", showArchived = shown, books = books)
 
     @Test
     fun withoutAnArchivedBookTheSwitchIsNotOffered() {

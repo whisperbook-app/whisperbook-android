@@ -144,6 +144,12 @@ internal object Measure {
     val RingStrokeSmall = 4.dp
     val WorkPulse = 8.dp
 
+    // The reading page's chapter chips, under its top bar.
+    val ChipHeight = 36.dp
+    val ChipSide = 14.dp
+    val ChipMaxWidth = 220.dp
+    val StripBottom = 6.dp
+
     // Settings' tabs, and the settings button at the top of a page.
     val TabHeight = 40.dp
     val TabPad = 4.dp

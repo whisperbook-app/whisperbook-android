@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.LibraryBooks
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -83,6 +84,19 @@ internal fun SettingsButton(onClick: () -> Unit, modifier: Modifier = Modifier) 
         Icon(
             Icons.Outlined.Settings,
             contentDescription = stringResource(R.string.settings),
+            tint = wb.ink,
+            modifier = Modifier.size(Measure.Icon),
+        )
+    }
+}
+
+/** The way into the library, beside Settings at the top of the shelf. */
+@Composable
+internal fun LibraryButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
+    IconButton(onClick = onClick, modifier = modifier.size(Measure.Touch)) {
+        Icon(
+            Icons.AutoMirrored.Outlined.LibraryBooks,
+            contentDescription = stringResource(R.string.settings_library),
             tint = wb.ink,
             modifier = Modifier.size(Measure.Icon),
         )

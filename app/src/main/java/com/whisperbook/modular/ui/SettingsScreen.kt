@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -22,46 +21,19 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextOverflow
 import com.whisperbook.modular.R
 
 /**
- * What Settings shows: what belongs to the whole app (models, the companion, the library). What
- * belongs to one story is on that story's own page, [BookScreen].
+ * What Settings shows: what belongs to the whole app (the model packs, the companion). What belongs
+ * to one story is on that story's own page, [BookScreen]; the saved books are in [LibraryScreen].
  */
 internal data class SettingsModel(
     /** A story is open, so Settings offers its tab, "This story", beside the app's. */
     val storyOpen: Boolean,
-    /** Size of everything stored on the device, already formatted. */
-    val storage: String,
-    val showArchived: Boolean,
-    val books: List<LibraryBook>,
     val offload: OffloadNote?,
 )
-
-internal data class LibraryBook(
-    val id: String,
-    val title: String,
-    val archived: Boolean,
-    val current: Boolean,
-    /** Being deleted now: no action until it is gone. */
-    val deleting: Boolean = false,
-)
-
-/**
- * What "Your library" lists: every book that is not archived, then the archived ones while they
- * are shown. The switch to show them is offered only when there is an archived book (since 1.5.33
- * a book is deleted, not archived; books archived before stay until restored or deleted).
- */
-internal object LibraryRows {
-    fun visible(model: SettingsModel): List<LibraryBook> =
-        model.books.filter { !it.archived } + if (model.showArchived) model.books.filter { it.archived } else emptyList()
-
-    fun offersArchived(model: SettingsModel): Boolean = model.books.any { it.archived }
-}
 
 /** The server chosen for the next import, and the stages it runs. */
 internal data class OffloadNote(val server: String, val cast: Boolean, val voice: Boolean)
@@ -70,14 +42,10 @@ internal class SettingsActions(
     val onBack: () -> Unit,
     /** The other tab of Settings: the open story's own. */
     val onStorySettings: () -> Unit,
+    /** The model packs' own page, [ModelsScreen]. */
     val onModels: () -> Unit,
     val onCompanion: () -> Unit,
     val onKeepLocal: () -> Unit,
-    val onToggleArchived: () -> Unit,
-    /** Opens a book; an archived one is restored first. */
-    val onOpenBook: (LibraryBook) -> Unit,
-    /** Asks to delete a book for good ([DeleteBookDialog]). */
-    val onDelete: (LibraryBook) -> Unit,
 )
 
 @Composable
@@ -119,7 +87,6 @@ internal fun SettingsScreen(
                         )
                         model.offload?.let { OffloadLines(it, actions.onKeepLocal) }
                     }
-                    Library(model, actions)
                 }
             }
         }
@@ -195,83 +162,4 @@ private fun SettingRow(title: String, note: String?, onClick: () -> Unit) {
             if (note != null) Text(note, style = Type.Secondary, color = wb.soft)
         }
     }
-}
-
-@Composable
-private fun Library(model: SettingsModel, actions: SettingsActions) {
-    Section(stringResource(R.string.settings_library)) {
-        Text(
-            stringResource(R.string.settings_storage, model.storage),
-            style = Type.Secondary,
-            color = wb.soft,
-        )
-        LibraryRows.visible(model).forEach { book ->
-            val state =
-                stringResource(
-                    when {
-                        book.deleting -> R.string.deleting
-                        book.archived -> R.string.archived_restore
-                        book.current -> R.string.book_current
-                        else -> R.string.book_saved
-                    }
-                )
-            Column {
-                Hairline()
-                Row(
-                    Modifier.fillMaxWidth().heightIn(min = Measure.ShelfRow),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(Measure.GapItem),
-                ) {
-                    Column(
-                        Modifier.weight(1f)
-                            .heightIn(min = Measure.Touch)
-                            .clickable(enabled = !book.deleting, role = Role.Button) { actions.onOpenBook(book) }
-                            .padding(vertical = Measure.GapSmall),
-                        verticalArrangement =
-                            Arrangement.spacedBy(Measure.GapHair, Alignment.CenterVertically),
-                    ) {
-                        Text(
-                            book.title,
-                            style = Type.Row,
-                            color = wb.ink,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(state, style = Type.Secondary, color = wb.soft)
-                    }
-                    if (!book.deleting) {
-                        val label = stringResource(R.string.delete_named, book.title)
-                        QuietLink(
-                            stringResource(R.string.delete),
-                            { actions.onDelete(book) },
-                            Modifier.semantics { contentDescription = label },
-                            style = Type.Secondary,
-                        )
-                    }
-                }
-            }
-        }
-        if (LibraryRows.offersArchived(model)) {
-            Hairline()
-            QuietLink(
-                stringResource(
-                    if (model.showArchived) R.string.hide_archived else R.string.show_archived
-                ),
-                actions.onToggleArchived,
-            )
-        }
-    }
-}
-
-/** Deleting a book is for good and gives its storage back; the dialog says both. */
-@Composable
-internal fun DeleteBookDialog(title: String, onConfirm: () -> Unit, onDismiss: () -> Unit) {
-    ConfirmDialog(
-        title = stringResource(R.string.delete_title),
-        text = stringResource(R.string.delete_text, title),
-        confirm = stringResource(R.string.delete_confirm),
-        dismiss = stringResource(R.string.delete_keep),
-        onConfirm = onConfirm,
-        onDismiss = onDismiss,
-    )
 }

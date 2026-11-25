@@ -1,4 +1,4 @@
-# Verification — 2026-11-23
+# Verification — 2026-11-24
 
 ## 1.6.26 / code 93 — documentation only: check 1 again on the owner's phone, 1.6.24 against 1.5.43, 2026-11-24/25
 
@@ -268,6 +268,79 @@ Same code as 1.6.19 / 86 (the owner's rule is that every commit bumps the versio
 **Fix round 2 (1.6.11 / 78, `2bc5321`):** the background telling survives a failed list write (logged, list unchanged); a routed record that cannot be read is still sent, with the current pairing; `CompanionClient.deleteBook` checks the pairing under the credential lock, so a re-pair in between sends nothing; the book page's server name is read off the main thread; the companion panel shows a chosen route (turn-off possible) and clears it only when the server answered with another offer or none. Checked: JVM 316 tests, 0 failures; lint 0 errors / 15 warnings; emulator `RemoteImportTest` (11 tests, with `a_routed_record_that_cannot_be_read_is_still_sent` and `a_book_id_is_not_sent_to_a_server_paired_since`), `BookDeletionAcceptanceTest`, `CompanionClientTest`, `RemotePreparationTest`: 31 tests, 0 failures.
 
 **Not run:** anything on a phone; anything against a real Companion server. No UI screenshot was taken of the new switch or the book-page line.
+
+## 1.5.43 / code 67 — 1.5.42 with 1.5.41's native libraries again, 2026-11-24
+
+**Branch:** `feature/reader-ui`, on 1.5.42. No app code changes.
+
+**Found:** 1.5.42's APK was built with stale native libraries. The worktree's `jniLibs` (not in git) held 1.5.27's set, the same files as the `android-develop` worktree's:
+
+| Library | 1.5.41 (`develop` `0744392`) | 1.5.42 |
+|---|---|---|
+| Cast | 1.6.0 `e47aeb5abe4a3a92` | 1.5.4 `31e5111e864ec780` |
+| Conductor | 1.4.7 `1739c95500c74ae3` | `f3d0bac` `ac77abe469af103f` |
+| Voice | 1.1.5 `1f8862bba0c7dc91` | 1.1.2 `b794413044fe3a84` |
+| Document | 1.5.0 `e4e7c41c658139f0` | the same |
+
+- 1.5.42's Cast has no `cast.candidate_gender.v1` and no `storyteller_gender` (`strings`), and its Voice no `storyteller_gender`. 1.5.41's have them. So 1.5.42 dropped voices by gender (1.5.38/1.5.39) and Voice 1.1.4's single stored passage (1.5.36).
+- QAIRT, ONNX Runtime and sherpa-onnx were the same files in both.
+
+**Changed:** the 12 files of `app/src/main/jniLibs/arm64-v8a/` are copied from the `android-delete-fix` worktree (1.5.41's build), still not in git, and the version is 1.5.43, code 67.
+
+**Checked here:**
+- Every file in `jniLibs` has the SHA-256 of the same library in 1.5.41's `app-debug.apk`.
+- `testDebugUnitTest`: **303 tests, 0 failures**. `lintDebug`: 0 errors and 15 warnings, as 1.5.42.
+- **The new APK's libraries:** the same 14 files as 1.5.41's, and 13 of them byte-identical, Cast `e47aeb5abe4a3a92`, Conductor `1739c95500c74ae3`, Voice `1f8862bba0c7dc91` and Document `e4e7c41c658139f0` among them. Its Cast has `cast.candidate_gender.v1`.
+  - The 14th, `libwhisperbook_bridge.so`, is built by the app's CMake from `app/src/main/cpp`, unchanged since 1.5.41. It is 1.5.42's file (`8e95e4b59ce6e1c5`): the same size and exports as 1.5.41's (`999d8c7343e4b60f`), which differs by the worktree path written into it.
+- **APKs**, signed with the queue's debug key (`d296b24a…`, the phone's), `versionName` 1.5.43, `versionCode` 67: `app-debug.apk` `80d3c6e715a7ed8d…` and `app-debug-androidTest.apk` `bb69f037fe94b3ab…` (unchanged from 1.5.42), in `wb-worktrees/.targets/app-1.5.43-apk/`.
+
+**Not checked:** the phone and the emulator. The phone runs 1.5.42; installing 1.5.43 waits for the owner's go-ahead. Whatever 1.5.42 prepared on the phone was made with the older Cast, Conductor and Voice, and is not looked at here.
+
+**For later builds:** the `android-develop` worktree's `jniLibs` are stale the same way (1.5.27's). A build from it, or from any worktree, should check its libraries against the last verified APK first.
+
+## 1.5.42 / code 66 — library apart from Settings, model pages, chapters in sight, the page scrolls with the voice, 2026-11-23
+
+**Branch:** `feature/reader-ui`, on `develop` 1.5.41. The owner's five requests: library and settings apart; the reading page scrolling slowly instead of the line being read sitting at the top; the chapters visible, a tap starting there; a shorter hold for the sentence's menu; the model settings in a window of their own, ready for plugins as in Tachiyomi.
+
+**Changed:**
+- **Library:** its own page (`LibraryScreen`, `Screen.Library`), reached from a library icon beside Settings on the shelf. It holds what the foot of Settings held: storage, every book with Delete, archived books behind their switch, plus "Add a story". Settings keeps the models and the companion.
+- **Offline models:** the bottom sheet (`ModelPanel`) is gone. `Screen.Models` lists the packs like extensions: on this phone, available, not for this phone. Each row shows kind, languages and size, with its state or a one-step Download. A row opens the pack's own page (`Screen.ModelPack`): description, install state, setup progress, the switch for new books, Download or Resume, Import, the import hint and the licence. Each pack describes itself with `PackFacts` and its own `PackWords` (`ModelPackFacts` reads them from the pinned catalog with the sheet's former wording), so a pack arriving as a plugin would give the same facts. Settings opens the pages over itself (`Navigation.push`), so back returns to Settings and then to wherever Settings was reached from.
+- **Chapters on the reading page:** a row of chips under the top bar, built from the same rows as Contents. The listener's chapter is filled and kept in view; a left-out chapter is struck through and inert. A tap is Contents' "start from this chapter", with Undo. A chip says the number once (`ChapterChips.label`: "3 · The Crossing", but "Chapter 3").
+- **Hold for the menu:** 250 ms on the reading page's text (`ShortPress`, through `LocalViewConfiguration`), instead of the system's 400–500 ms. Moving the finger still scrolls.
+- **The page scrolls with the voice:**
+  - Each paragraph reports where its spoken sentence starts and where the next one starts (`SpokenSpot`). While playing, a frame loop moves the page so that the spoken point sits on a reading line 30% down the page. The point moves from the sentence's line to the next sentence's line as its recording plays (`Follow.point`, from the player's position and duration), and the page eases towards it (time constant 450 ms).
+  - Scrolling by hand stops the follow; it resumes 3 s after the finger lifts.
+  - With animations turned off, the page moves once per sentence.
+  - At rest on the reading line it looks again every 50 ms instead of on every frame; moving, it steps every frame.
+  - The jump to the top is kept only for opening the page (now with the place on the reading line) and for a picked line under the sheet.
+- **The long-book window behind the jump:** the reading page's window of a long book started at the line being played. Every checkpoint re-read it from there, so the line being read was always the first row. `WindowReader.readingStart` now starts the reading page's window 12 lines earlier, and keeps it while the voice moves through it. It moves on only when the voice is within the last quarter (at least 4 lines) or leaves it. Only `UiReaderPolling` passes a lead; every other reader of the window (playlist, preparation, playback) keeps the place as its first row. The windowed playlist already looks the place up inside the window.
+
+**Checked here:**
+- `testDebugUnitTest`: **303 tests, 0 failures**, 16 of them new:
+  - `ReaderUiTest` (11): navigation of the new pages, pack states and grouping, sizes, the spoken point, progress, an even glide whatever the frame rate, chip labels.
+  - `ReadingWindowTest` (5): the window's start, kept and moved on.
+  - `LibraryRowsTest` now builds a `LibraryModel`.
+- `lintDebug`: 0 errors and the same 15 warnings as 1.5.41, none in the changed files.
+- **Preview screens** (`PreviewActivity`, new names `library`, `library-archived`, `library-archived-shown`, `library-delete`, `models`, `model-pack`, `model-pack-working`): looked at on the emulator, in `wb-worktrees/.targets/app-1.5.42-screens/`.
+- **On the emulator** (`emulator-5554`, its test data; the app data was backed up first, 15,268 files, then 1.5.42 installed over 1.5.35):
+  - The shelf shows the library icon beside Settings. The library lists the emulator's books with their storage (2.68 GB).
+  - Offline models lists the real packs: English voices in use; French voices, Character understanding and the English ranker available; the NPU and GPU rankers under "Not for this phone" (the emulator has no Qualcomm SoC).
+  - On "Authored bounded playback", the chip "Chapter 1" started that chapter with "Starting from Chapter 1." and Undo, which was then used.
+  - On "Large PDF import measurement" (a long, windowed book):
+    - Before the change, the line being read was the window's first row; after one line, the window moved and the next line was at the top.
+    - With 1.5.42 the page opened with the text before the place above it. Narration was prepared for about 3 minutes and then played.
+    - One paragraph's top moved 1532 → 1323 → 1097 → 887 → 733 → 501 px over about 25 s. A 40 s recording shows the spoken line staying on the reading line while the text slides up (`reading-follows-voice.gif`).
+    - A hand scroll left the spoken line at the foot of the page; 6 s later it was back on the reading line.
+    - Playback ran past the first window without a jump.
+    - The final build (the 50 ms rest check) was played again for 20 s, with the same result.
+- **APKs**, signed with the queue's debug key (`d296b24a…`): `app-debug.apk` `0e7f40b6f17622db…` and `app-debug-androidTest.apk` `bb69f037fe94b3ab…`, in `wb-worktrees/.targets/app-1.5.42-apk/`.
+
+**Not checked:**
+- The phone.
+- TalkBack on the new pages.
+- The follow on a short (whole-book) story with long paragraphs.
+
+**Left as it is:** the emulator runs 1.5.42 with the data the test changed: about 3 minutes of narration prepared for the long PDF book and its place moved on. Wiping the app's data before restoring was stopped by a safety check, so the 1.5.35 data was not put back. The backup is `wb-worktrees/.targets/emulator-backup-1.5.35/data.tar` (662 MB, 15,268 files).
 
 ## 1.5.41 / code 65 — a book being deleted is never the open one, 2026-11-23
 
