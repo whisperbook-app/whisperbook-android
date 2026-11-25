@@ -526,6 +526,8 @@ class CompanionClient(context: Context) {
                 },
             )
         verifyReceipt(c, job, submitted)
+        if (Offload.historyRestarted(job.cursor, submitted.getLong("next_cursor")))
+            resetCursor(c, localKey)
         saveReceipt(c, localKey, submitted, null)
         var lastRetried = 0
         while (true) {
@@ -550,6 +552,21 @@ class CompanionClient(context: Context) {
                         "Remote execution changed the requested profile"
                     }
                     materialize(c, immutableRequest, result, holds, storeBytes)
+                    // The outputs are stored here: the server need not keep the job or its files.
+                    Offload.release(
+                        serverReleases = Offload.releasesJobs(limitNames(capabilities)),
+                        delete = {
+                            jsonRequest(
+                                c.endpoint,
+                                c.pin,
+                                c.token,
+                                "DELETE",
+                                "/v1/executions/${component(job.id)}",
+                            )
+                        },
+                        gone = { it is HttpException && it.status == 404 },
+                        forget = { forgetJob(c, localKey) },
+                    )
                     return result
                 }
                 "failed",
@@ -818,6 +835,17 @@ class CompanionClient(context: Context) {
                 require(it.moveToFirst()) { "No saved remote execution for this logical stage" }
                 Job(it.getString(0), it.getString(1), it.getString(2), it.getLong(3))
             }
+
+    private fun limitNames(capabilities: JSONObject): Set<String> =
+        capabilities.optJSONObject("limits")?.keys()?.asSequence()?.toSet() ?: emptySet()
+
+    /** The server restarted this job's history: observation starts again from its beginning. */
+    private fun resetCursor(c: Connection, localKey: String) = database {
+        it.execSQL(
+            "UPDATE jobs SET cursor=0 WHERE scope=? AND local_key=?",
+            arrayOf(c.scope(), localKey),
+        )
+    }
 
     private fun saveReceipt(c: Connection, localKey: String, receipt: JSONObject, cursor: Long?) =
         database { db ->

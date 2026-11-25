@@ -515,6 +515,18 @@ class CompanionClientTest {
             }
             val first = client.execute(key, call, inputs, stored, bookId = book)
             assertTrue(first.getJSONArray("output_refs").length() > 0)
+            val limits =
+                client.capabilities().optJSONObject("limits")?.keys()?.asSequence()?.toSet()
+            if (Offload.releasesJobs(limits ?: emptySet())) {
+                // Companion 0.3.0 and later keep no book state: the collected job is released
+                // there and forgotten here, and the same call runs again as a new execution.
+                assertNull(client.savedReceipt(key, book))
+                val again =
+                    CompanionClient(context).execute(key, call, inputs, stored, bookId = book)
+                assertTrue(again.getJSONArray("output_refs").length() > 0)
+                assertNull(client.savedReceipt(key, book))
+                return
+            }
             val receipt = client.savedReceipt(key, book)!!
             val executionId = receipt.getJSONObject("snapshot").getString("execution_id")
             assertEquals("completed", receipt.getJSONObject("snapshot").getString("state"))

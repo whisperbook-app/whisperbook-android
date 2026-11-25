@@ -173,6 +173,39 @@ internal object Offload {
         resident: Set<String>,
     ): List<String> = inputs.distinct().filter { it !in journal && it !in resident }
 
+    /** The server releases collected jobs: Companion 0.3.0 and later list their retention. */
+    fun releasesJobs(limitNames: Collection<String>): Boolean =
+        "job_retention_seconds" in limitNames
+
+    /**
+     * After a completed job's outputs are stored: asks a server that keeps no book state to release
+     * the job ([delete]), then forgets the saved job ([forget]). A job the server no longer has
+     * ([gone]: expired, or deleted with its book) is forgotten as well. When the server cannot be
+     * reached the saved job stays, and the server's own retention ends the job there. Returns
+     * whether the saved job was forgotten.
+     */
+    fun release(
+        serverReleases: Boolean,
+        delete: () -> Unit,
+        gone: (IOException) -> Boolean,
+        forget: () -> Unit,
+    ): Boolean {
+        if (!serverReleases) return false
+        try {
+            delete()
+        } catch (e: IOException) {
+            if (!gone(e)) return false
+        }
+        forget()
+        return true
+    }
+
+    /**
+     * The server forgot a saved execution (its retention ended) and the same submission started it
+     * again: the observation cursor saved for the old history no longer applies.
+     */
+    fun historyRestarted(savedCursor: Long, nextCursor: Long): Boolean = nextCursor < savedCursor
+
     /** The server no longer has this book's artifacts (or the book): send them again once. */
     fun isLostArtifact(status: Int, code: String?): Boolean =
         status == 404 || (status in 400..499 && code in LOST_CODES)

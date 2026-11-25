@@ -435,4 +435,70 @@ class OffloadRulesTest {
             ),
         )
     }
+
+    // Releasing a collected job (Companion 0.3.0, ADR 0021): the server keeps no book state.
+    @Test
+    fun aCollectedJobIsReleasedThenForgotten() {
+        val calls = mutableListOf<String>()
+        val forgotten =
+            Offload.release(
+                serverReleases = true,
+                delete = { calls += "delete" },
+                gone = { false },
+                forget = { calls += "forget" },
+            )
+        assertTrue(forgotten)
+        assertEquals(listOf("delete", "forget"), calls)
+    }
+
+    @Test
+    fun aJobTheServerNoLongerHasIsForgottenToo() {
+        val calls = mutableListOf<String>()
+        val forgotten =
+            Offload.release(
+                serverReleases = true,
+                delete = { throw IOException("Companion HTTP 404") },
+                gone = { true },
+                forget = { calls += "forget" },
+            )
+        assertTrue(forgotten)
+        assertEquals(listOf("forget"), calls)
+    }
+
+    @Test
+    fun anUnreachableServerKeepsTheSavedJobForItsRetentionToEnd() {
+        var forgot = false
+        val forgotten =
+            Offload.release(
+                serverReleases = true,
+                delete = { throw IOException("unreachable") },
+                gone = { false },
+                forget = { forgot = true },
+            )
+        assertFalse(forgotten)
+        assertFalse(forgot)
+    }
+
+    @Test
+    fun anOlderServerIsNeverAskedToRelease() {
+        var asked = false
+        assertFalse(
+            Offload.release(
+                serverReleases = false,
+                delete = { asked = true },
+                gone = { false },
+                forget = {},
+            )
+        )
+        assertFalse(asked)
+        assertTrue(Offload.releasesJobs(setOf("workers", "job_retention_seconds")))
+        assertFalse(Offload.releasesJobs(setOf("workers", "max_bytes_per_client")))
+    }
+
+    @Test
+    fun aServerThatForgotAJobRestartsItsHistory() {
+        assertTrue(Offload.historyRestarted(savedCursor = 5, nextCursor = 0))
+        assertFalse(Offload.historyRestarted(savedCursor = 0, nextCursor = 0))
+        assertFalse(Offload.historyRestarted(savedCursor = 3, nextCursor = 7))
+    }
 }
