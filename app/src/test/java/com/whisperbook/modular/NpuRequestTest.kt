@@ -58,7 +58,7 @@ class NpuRequestTest {
         assertTrue(body, "ABIs: arm64-v8a" in body)
         assertTrue(body, "App: 1.7.1 (105)" in body)
         assertTrue(body, "cast-ranker: 41.2 s" in body)
-        assertTrue(body, "cast-ranker-gpu: 18.7 s, 99 % same answers" in body)
+        assertTrue(body, "cast-ranker-gpu: 18.7 s, 99% same answers" in body)
         assertTrue(body, "cast-ranker-npu: not on this phone" in body)
         assertFalse(body, "no NPU or GPU support" in body)
         assertTrue(body, body.trimEnd().endsWith("You can add anything before sending."))

@@ -400,7 +400,7 @@
     <string name="benchmark_pack_npu">English speaker ranker (NPU)</string>
     <string name="benchmark_seconds">%1$s s</string>
     <string name="benchmark_reference">Reference</string>
-    <string name="benchmark_agreement">%1$d %% same answers</string>
+    <string name="benchmark_agreement">%1$d%% same answers</string>
     <string name="benchmark_failed">Failed</string>
     <string name="benchmark_not_installed">Not installed. Install it from Offline models to include it.</string>
     <string name="benchmark_not_on_phone">Not on this phone</string>

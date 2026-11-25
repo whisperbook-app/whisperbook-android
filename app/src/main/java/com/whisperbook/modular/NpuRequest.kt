@@ -72,7 +72,7 @@ internal object NpuRequest {
                             else
                                 String.format(Locale.ROOT, "%.1f s", r.seconds) +
                                     (r.agreement?.let {
-                                        String.format(Locale.ROOT, ", %d %% same answers", Math.round(it * 100))
+                                        String.format(Locale.ROOT, ", %d%% same answers", Math.round(it * 100))
                                     } ?: "")
                         PackState.Failed -> "failed"
                         PackState.NotInstalled -> "not installed"

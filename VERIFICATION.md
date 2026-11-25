@@ -1,5 +1,18 @@
 # Verification — 2026-11-24
 
+## 1.7.0–1.7.4 / codes 104–108 — Benchmark under Settings, and the NPU (or faster) model request, 2026-11-25
+
+**Branch:** `feature/benchmark` from `develop` 1.6.36 (`c795b9a`). Design and plan: rune-whisperbook `design/benchmark`, `docs/plan/2026-11-25-benchmark-design.md` and `-plan.md` (the owner approved the design 2026-11-25). Native libraries (untracked) copied from `android-plug-and-play`.
+
+**What it adds:** Settings → App → Benchmark imports a one-chapter sample (*Pride and Prejudice* chapters 1–2) once per installed English speaker ranker pack that runs on this phone, in the `:import` worker, times it and compares its answers with the CPU pack's; offers the fastest for new books; and on a phone whose NPU is not measured offers "Request an NPU model" (Qualcomm) or "Request a faster model for this phone" (other makers) as an email draft. The owner's address comes from `local.properties` `npu.request.email` (a release build fails without it). The open story is closed for the run and reopened with its library place; its playlist and preparation record are cleared (the owner's choice). A run cut short is finished at the next launch from `files/benchmark/running.json`.
+
+**Checked here, on 1.7.4:**
+- `scripts/build-android.sh testDebugUnitTest lintDebug assembleDebug --offline`: **416 JVM tests, 0 failures** (new: `BenchmarkTest` 9, `NpuRequestTest` 8, `ui.BenchmarkScreenTest` 5); lint **0 errors, 8 warnings**. `assembleRelease` without the key fails with "Set npu.request.email in local.properties before building a release." `app-debug.apk` SHA-256 `bb7af73bdf1262cf74a2f4a483c3c773b0c84296de44a69ca0996784008d7ba4`.
+- **Emulator** (`emulator-5580`, CPU ranker pack provisioned from `whisperbook-speaker-model/work/hf/…/cpu`, hashes matching the catalog): `BenchmarkAcceptanceTest` **6 of 6** on 1.7.3 (library, open book, `opened_at` and selection unchanged after a run; no open book stays none; recovery after a kill; a failed pack does not stop the others; a cancel leaves nothing to recover; the sample is one chapter with 142 decisions). CPU pack: 7.1 s in the test.
+- **Seen on the emulator's screen (1.7.4):** Settings → Benchmark ("This phone: ranchu (AOSP) · Android 16"); Run → "Running English speaker ranker (CPU)…" with Cancel → CPU 6.8 s, GPU and NPU "Not on this phone"; afterwards Harbour open again with the same `opened_at`, no sample book left; "Use the CPU for new books" wrote `{"cast-ranker":true,"cast-ranker-gpu":false,"cast-ranker-npu":false}` and said "New books use the CPU."; "Request a faster model for this phone" opened Gmail (on its first-run screen; not signed in, so the draft itself was not seen). The debug previews `benchmark`, `benchmark-done`, `benchmark-running`, `benchmark-nomail` (Qualcomm layouts, the Use button, the no-mail copy fallback) were looked at too.
+
+**Not run:** the GPU and NPU packs (need the owner's phone and go-ahead); the email draft's contents in a signed-in mail app; a release build with an address.
+
 ## 1.6.29 / code 96 — documentation only: 1.6.27 on the owner's phone, 2026-11-25
 
 Same code as 1.6.27 / 94 (every commit bumps the version). It records the phone check 1.6.27's entry lists as not run.
