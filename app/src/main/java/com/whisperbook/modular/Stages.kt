@@ -203,14 +203,7 @@ internal class RemoteStages(
                 expectedPairing = call.pairingId,
             )
         } catch (e: IOException) {
-            throw RemoteErrors.map(
-                module,
-                operation,
-                call.profileId,
-                server,
-                e,
-                localFailure,
-            )
+            throw RemoteErrors.map(module, operation, call.profileId, server, e, localFailure)
         }
     }
 }
@@ -242,10 +235,12 @@ internal object RemoteErrors {
         }
 
     private fun trustFailed(e: Throwable): Boolean =
-        generateSequence(e) { it.cause }.take(8).any {
-            it is javax.net.ssl.SSLPeerUnverifiedException ||
-                it is java.security.cert.CertificateException
-        }
+        generateSequence(e) { it.cause }
+            .take(8)
+            .any {
+                it is javax.net.ssl.SSLPeerUnverifiedException ||
+                    it is java.security.cert.CertificateException
+            }
 
     /** The HTTP status of a failure the server answered, else null. */
     fun statusOf(e: Throwable): Int? = (e as? CompanionClient.HttpException)?.status
@@ -306,7 +301,8 @@ internal object RemoteErrors {
                             module,
                             operation,
                             profileId,
-                            error?.optString("code")?.takeIf { it.isNotEmpty() } ?: "http_${http.status}",
+                            error?.optString("code")?.takeIf { it.isNotEmpty() }
+                                ?: "http_${http.status}",
                             e.message ?: "Companion HTTP ${http.status}",
                         )
                     }

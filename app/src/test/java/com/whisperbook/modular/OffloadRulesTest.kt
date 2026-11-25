@@ -230,7 +230,9 @@ class OffloadRulesTest {
         val dropped = IOException("unexpected end of stream on Address", java.io.EOFException())
         assertTrue(mapped(dropped) is ServerUnreachable)
         assertTrue(mapped(java.io.EOFException()) is ServerUnreachable)
-        assertTrue(mapped(java.net.ProtocolException("unexpected end of stream")) is ServerUnreachable)
+        assertTrue(
+            mapped(java.net.ProtocolException("unexpected end of stream")) is ServerUnreachable
+        )
         assertTrue(mapped(IOException("Canceled")) is ServerUnreachable)
     }
 
@@ -239,7 +241,9 @@ class OffloadRulesTest {
         val disk = IOException("No space left on device")
         assertSame(disk, mapped(disk, local = disk))
         // Another failure with the same text is the transport's.
-        assertTrue(mapped(IOException("No space left on device"), local = disk) is ServerUnreachable)
+        assertTrue(
+            mapped(IOException("No space left on device"), local = disk) is ServerUnreachable
+        )
     }
 
     @Test
@@ -261,7 +265,8 @@ class OffloadRulesTest {
 
     @Test
     fun a_nested_held_model_reference_is_not_capped() {
-        // The profile's 78 MB vector estimator inside voice.prepare's render_request: held, so never
+        // The profile's 78 MB vector estimator inside voice.prepare's render_request: held, so
+        // never
         // downloaded and never capped.
         assertEquals(
             Offload.Nested.HELD,
@@ -272,23 +277,33 @@ class OffloadRulesTest {
             Offload.nestedReference(vectorEstimator, 2_497_280_736L, setOf(vectorEstimator)),
         )
         // A small nested reference that is not a model file is downloaded and verified as before.
-        assertEquals(Offload.Nested.FETCH, Offload.nestedReference("f".repeat(64), 2_535L, setOf(vectorEstimator)))
+        assertEquals(
+            Offload.Nested.FETCH,
+            Offload.nestedReference("f".repeat(64), 2_535L, setOf(vectorEstimator)),
+        )
     }
 
     @Test
     fun a_nested_unheld_large_reference_is_still_refused() {
-        assertEquals(Offload.Nested.REFUSED, Offload.nestedReference(vectorEstimator, 78_400_833L, emptySet()))
+        assertEquals(
+            Offload.Nested.REFUSED,
+            Offload.nestedReference(vectorEstimator, 78_400_833L, emptySet()),
+        )
         assertEquals(
             Offload.Nested.REFUSED,
             Offload.nestedReference("f".repeat(64), 78_400_833L, setOf(vectorEstimator)),
         )
         // Held but empty is no model file: it is treated like any other small reference.
-        assertEquals(Offload.Nested.FETCH, Offload.nestedReference(vectorEstimator, 0L, setOf(vectorEstimator)))
+        assertEquals(
+            Offload.Nested.FETCH,
+            Offload.nestedReference(vectorEstimator, 0L, setOf(vectorEstimator)),
+        )
     }
 
     @Test
     fun a_retryable_failure_is_retried_up_to_max_attempts() {
-        // The server's max_attempts is 3: after attempts 1 and 2 fail, a retry; after 3, the failure.
+        // The server's max_attempts is 3: after attempts 1 and 2 fail, a retry; after 3, the
+        // failure.
         assertTrue(Offload.shouldRetry(retryable = true, attempt = 1, maxAttempts = 3))
         assertTrue(Offload.shouldRetry(retryable = true, attempt = 2, maxAttempts = 3))
         assertFalse(Offload.shouldRetry(retryable = true, attempt = 3, maxAttempts = 3))
@@ -312,17 +327,27 @@ class OffloadRulesTest {
         // Companion's invite rotation: the same client, its books kept, a new token; at any
         // address (the server moved), with the fingerprint in either case.
         assertEquals("p-1", Offload.pairingIdFor(listOf(home to "p-1"), home) { "fresh" })
-        assertEquals("p-1", Offload.pairingIdFor(listOf(home to "p-1"), home.copy(pin = "A".repeat(64))) { "fresh" })
+        assertEquals(
+            "p-1",
+            Offload.pairingIdFor(listOf(home to "p-1"), home.copy(pin = "A".repeat(64))) { "fresh" },
+        )
     }
 
     @Test
     fun a_different_server_under_the_same_device_name_gets_a_new_pairing() {
         // Parked at the final review: the device name alone let another server inherit the stories'
-        // routes and the deletions owed to the first. Its review: nor is the address enough (another
+        // routes and the deletions owed to the first. Its review: nor is the address enough
+        // (another
         // server can answer there); the certificate is the server's identity.
-        assertEquals("fresh", Offload.pairingIdFor(listOf(home to "p-1"), home.copy(pin = "c".repeat(64))) { "fresh" })
+        assertEquals(
+            "fresh",
+            Offload.pairingIdFor(listOf(home to "p-1"), home.copy(pin = "c".repeat(64))) { "fresh" },
+        )
         // Another client, or nothing paired: a new pairing.
-        assertEquals("fresh", Offload.pairingIdFor(listOf(home to "p-1"), home.copy(clientId = "tablet")) { "fresh" })
+        assertEquals(
+            "fresh",
+            Offload.pairingIdFor(listOf(home to "p-1"), home.copy(clientId = "tablet")) { "fresh" },
+        )
         assertEquals("fresh", Offload.pairingIdFor(emptyList(), home) { "fresh" })
         // A pairing saved with no id has none to give.
         assertEquals("fresh", Offload.pairingIdFor(listOf(home to ""), home) { "fresh" })
@@ -330,13 +355,17 @@ class OffloadRulesTest {
 
     @Test
     fun a_server_paired_again_after_another_gets_its_own_pairing_id_back() {
-        // Its review: a story of server A stopped for good once B was paired, even after A was paired
+        // Its review: a story of server A stopped for good once B was paired, even after A was
+        // paired
         // again; the phone now remembers its earlier pairings (no tokens), the latest first.
         val other = home.copy(pin = "c".repeat(64))
         val known = listOf(home to "p-a", other to "p-b")
         assertEquals("p-a", Offload.pairingIdFor(known, home) { "fresh" })
         assertEquals("p-b", Offload.pairingIdFor(known, other) { "fresh" })
-        assertEquals("p-a2", Offload.pairingIdFor(listOf(home to "p-a", home to "p-a2"), home) { "fresh" })
+        assertEquals(
+            "p-a2",
+            Offload.pairingIdFor(listOf(home to "p-a", home to "p-a2"), home) { "fresh" },
+        )
     }
 
     @Test
@@ -353,27 +382,57 @@ class OffloadRulesTest {
         // Retryable with attempts left: a new attempt of the same execution.
         assertEquals(
             Offload.AfterFailure.RETRY,
-            Offload.afterFailure(cancelled = false, retryable = true, attempt = 1, lastRetried = 0, maxAttempts = 3),
+            Offload.afterFailure(
+                cancelled = false,
+                retryable = true,
+                attempt = 1,
+                lastRetried = 0,
+                maxAttempts = 3,
+            ),
         )
         // Not retryable, attempts used up, or cancelled: no output exists, so the saved execution
         // goes and "Try again" submits a new one.
         assertEquals(
             Offload.AfterFailure.FORGET,
-            Offload.afterFailure(cancelled = false, retryable = false, attempt = 1, lastRetried = 0, maxAttempts = 3),
+            Offload.afterFailure(
+                cancelled = false,
+                retryable = false,
+                attempt = 1,
+                lastRetried = 0,
+                maxAttempts = 3,
+            ),
         )
         assertEquals(
             Offload.AfterFailure.FORGET,
-            Offload.afterFailure(cancelled = false, retryable = true, attempt = 3, lastRetried = 0, maxAttempts = 3),
+            Offload.afterFailure(
+                cancelled = false,
+                retryable = true,
+                attempt = 3,
+                lastRetried = 0,
+                maxAttempts = 3,
+            ),
         )
         assertEquals(
             Offload.AfterFailure.FORGET,
-            Offload.afterFailure(cancelled = true, retryable = true, attempt = 1, lastRetried = 0, maxAttempts = 3),
+            Offload.afterFailure(
+                cancelled = true,
+                retryable = true,
+                attempt = 1,
+                lastRetried = 0,
+                maxAttempts = 3,
+            ),
         )
         // The attempt a retry was just sent for, seen again: thrown as it is, the execution kept
         // (its next attempt may still run).
         assertEquals(
             Offload.AfterFailure.KEEP,
-            Offload.afterFailure(cancelled = false, retryable = true, attempt = 1, lastRetried = 1, maxAttempts = 3),
+            Offload.afterFailure(
+                cancelled = false,
+                retryable = true,
+                attempt = 1,
+                lastRetried = 1,
+                maxAttempts = 3,
+            ),
         )
     }
 }

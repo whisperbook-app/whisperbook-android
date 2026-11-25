@@ -87,7 +87,15 @@ class StagesRoutingTest {
         assertEquals(0, remote.calls)
         assumeFalse(ModelPacks(composition.context).installed(CastRouting.RANKER))
         val stopped =
-            runCatching { run("cast", remoteAll, profile("en-speaker-ranker-v1", "whisperbook-cast"), local, remote) }
+            runCatching {
+                    run(
+                        "cast",
+                        remoteAll,
+                        profile("en-speaker-ranker-v1", "whisperbook-cast"),
+                        local,
+                        remote,
+                    )
+                }
                 .exceptionOrNull()
         assertTrue("$stopped", stopped is RouteUnpaired)
     }
@@ -101,7 +109,8 @@ class StagesRoutingTest {
             composition.serverFactsOverride = Paired(pairing)
             val local = Fake()
             val remote = Fake()
-            val stopped = runCatching { run("cast", remoteAll, ranker, local, remote) }.exceptionOrNull()
+            val stopped =
+                runCatching { run("cast", remoteAll, ranker, local, remote) }.exceptionOrNull()
             // Not "Waiting for": waiting cannot bring that server back; pairing it again can.
             assertTrue("$pairing: $stopped", stopped is RouteUnpaired)
             assertEquals(0, local.calls + remote.calls)
@@ -173,7 +182,12 @@ class StagesRoutingTest {
     }
 
     /** One Voice step of a passage whose earlier steps ran at [place]'s `madeAt`. */
-    private fun voiceStep(operation: String, place: PassagePlace, local: Stages, remote: Stages): List<JSONObject> {
+    private fun voiceStep(
+        operation: String,
+        place: PassagePlace,
+        local: Stages,
+        remote: Stages,
+    ): List<JSONObject> {
         composition.localStages = local
         composition.remoteStages = remote
         return composition.invoke(
@@ -193,18 +207,26 @@ class StagesRoutingTest {
         assertEquals(Where.REMOTE, onServer.madeAt)
         // The server dropped: this phone can run it, so the first step runs here.
         val here = PassagePlace()
-        voiceStep("voice.prepare", here, Fake(), Fake(failure = ServerUnreachable("server", IOException("down"))))
+        voiceStep(
+            "voice.prepare",
+            here,
+            Fake(),
+            Fake(failure = ServerUnreachable("server", IOException("down"))),
+        )
         assertEquals(Where.LOCAL, here.madeAt)
     }
 
     @Test
     fun a_server_prepared_passage_is_never_synthesized_here() {
-        // F-P1 (phone run 2026-11-24): the phone's Voice refuses a render request the server's Voice
+        // F-P1 (phone run 2026-11-24): the phone's Voice refuses a render request the server's
+        // Voice
         // made, so the passage must start again here instead.
         val place = PassagePlace().apply { madeAt = Where.REMOTE }
         val local = Fake()
-        val remote = Fake(failure = ServerUnreachable("server", IOException("unexpected end of stream")))
-        val moved = runCatching { voiceStep("voice.synthesize", place, local, remote) }.exceptionOrNull()
+        val remote =
+            Fake(failure = ServerUnreachable("server", IOException("unexpected end of stream")))
+        val moved =
+            runCatching { voiceStep("voice.synthesize", place, local, remote) }.exceptionOrNull()
         assertTrue("$moved", moved is PassageMoved)
         assertEquals(Where.REMOTE, (moved as PassageMoved).madeAt)
         assertEquals(Where.LOCAL, moved.now)
@@ -216,9 +238,19 @@ class StagesRoutingTest {
     fun a_server_prepared_passage_moves_when_its_pairing_is_refused() {
         val place = PassagePlace().apply { madeAt = Where.REMOTE }
         val local = Fake()
-        val refused = Fake(failure = RemoteErrors.map("voice", "voice.synthesize", "p", "https://nas.local:8443",
-            CompanionClient.HttpException(401, JSONObject())))
-        val moved = runCatching { voiceStep("voice.synthesize", place, local, refused) }.exceptionOrNull()
+        val refused =
+            Fake(
+                failure =
+                    RemoteErrors.map(
+                        "voice",
+                        "voice.synthesize",
+                        "p",
+                        "https://nas.local:8443",
+                        CompanionClient.HttpException(401, JSONObject()),
+                    )
+            )
+        val moved =
+            runCatching { voiceStep("voice.synthesize", place, local, refused) }.exceptionOrNull()
         assertTrue("$moved", moved is PassageMoved)
         assertEquals(0, local.calls)
     }
@@ -302,7 +334,13 @@ class StagesRoutingTest {
         val remote = Fake()
         val stopped =
             runCatching {
-                    run("cast", remoteAll, withModel(profile("en-speaker-ranker-v1", "whisperbook-cast")), local, remote)
+                    run(
+                        "cast",
+                        remoteAll,
+                        withModel(profile("en-speaker-ranker-v1", "whisperbook-cast")),
+                        local,
+                        remote,
+                    )
                 }
                 .exceptionOrNull()
         // Not "Waiting for": only a new pairing helps.
@@ -314,10 +352,27 @@ class StagesRoutingTest {
         assertEquals(0, remote.calls)
         // A 401 answered to the call itself, likewise: stopped, or run here when it can be.
         composition.serverFactsOverride = Paired("p")
-        val answered401 = Fake(failure = RemoteErrors.map("cast", "cast.attribute", "p", "https://nas.local:8443",
-            CompanionClient.HttpException(401, JSONObject())))
+        val answered401 =
+            Fake(
+                failure =
+                    RemoteErrors.map(
+                        "cast",
+                        "cast.attribute",
+                        "p",
+                        "https://nas.local:8443",
+                        CompanionClient.HttpException(401, JSONObject()),
+                    )
+            )
         assertTrue(
-            runCatching { run("cast", remoteAll, profile("en-speaker-ranker-v1", "whisperbook-cast"), local, answered401) }
+            runCatching {
+                    run(
+                        "cast",
+                        remoteAll,
+                        profile("en-speaker-ranker-v1", "whisperbook-cast"),
+                        local,
+                        answered401,
+                    )
+                }
                 .exceptionOrNull() is PairAgain
         )
         run("cast", remoteAll, castDefault, local, answered401)
@@ -413,7 +468,10 @@ class StagesRoutingTest {
                 java.net.ConnectException("refused"),
                 java.net.SocketTimeoutException("slow"),
                 // A server stopped mid-request, as OkHttp reports it (D2 F5).
-                IOException("unexpected end of stream on com.android.okhttp.Address@1", java.io.EOFException()),
+                IOException(
+                    "unexpected end of stream on com.android.okhttp.Address@1",
+                    java.io.EOFException(),
+                ),
             )) {
             val mapped = RemoteErrors.map("cast", "cast.attribute", "p", "server", cause)
             assertTrue("$mapped", mapped is ServerUnreachable)
@@ -455,9 +513,14 @@ class StagesRoutingTest {
         assertTrue(
             map(
                 javax.net.ssl.SSLHandshakeException("x").apply {
-                    initCause(java.security.cert.CertificateException("Companion certificate fingerprint mismatch"))
+                    initCause(
+                        java.security.cert.CertificateException(
+                            "Companion certificate fingerprint mismatch"
+                        )
+                    )
                 }
-            ) is PairAgain
+            )
+                is PairAgain
         )
         val http =
             map(

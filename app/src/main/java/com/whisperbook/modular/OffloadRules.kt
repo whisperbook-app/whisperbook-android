@@ -49,7 +49,9 @@ internal object Offload {
 
     /** What to do with a reference found inside a downloaded JSON output. */
     enum class Nested {
-        /** A model file of the request's profile that the server holds: checked, never downloaded. */
+        /**
+         * A model file of the request's profile that the server holds: checked, never downloaded.
+         */
         HELD,
         /** Any other reference within the cap: downloaded and verified. */
         FETCH,
@@ -78,9 +80,13 @@ internal object Offload {
      */
     data class Pairing(val clientId: String, val pin: String)
 
-    /** Whether pairing as [next] is pairing as [known] again: the same client with the same server. */
+    /**
+     * Whether pairing as [next] is pairing as [known] again: the same client with the same server.
+     */
     fun samePairing(known: Pairing?, next: Pairing): Boolean =
-        known != null && known.clientId == next.clientId && known.pin.equals(next.pin, ignoreCase = true)
+        known != null &&
+            known.clientId == next.clientId &&
+            known.pin.equals(next.pin, ignoreCase = true)
 
     /**
      * The pairing id a pairing as [next] gets: that of the pairing it repeats ([samePairing]), the
@@ -88,8 +94,13 @@ internal object Offload {
      * books' routes and owed deletions carry over (Companion's `invite` rotation keeps the client's
      * books), and the stories of a server paired again resume; [fresh] for a new pairing.
      */
-    fun pairingIdFor(known: List<Pair<Pairing, String>>, next: Pairing, fresh: () -> String): String =
-        known.lastOrNull { (pairing, id) -> id.isNotEmpty() && samePairing(pairing, next) }?.second ?: fresh()
+    fun pairingIdFor(
+        known: List<Pair<Pairing, String>>,
+        next: Pairing,
+        fresh: () -> String,
+    ): String =
+        known.lastOrNull { (pairing, id) -> id.isNotEmpty() && samePairing(pairing, next) }?.second
+            ?: fresh()
 
     /** Whether pairing as [next] replaces the [current] pairing with another. */
     fun replacesPairing(current: Pairing?, next: Pairing): Boolean =
@@ -109,8 +120,8 @@ internal object Offload {
     }
 
     /**
-     * A failed execution is retried while [shouldRetry] allows and its [attempt] was not retried yet
-     * ([lastRetried]); one that is cancelled, not retryable, or out of attempts is forgotten.
+     * A failed execution is retried while [shouldRetry] allows and its [attempt] was not retried
+     * yet ([lastRetried]); one that is cancelled, not retryable, or out of attempts is forgotten.
      */
     fun afterFailure(
         cancelled: Boolean,
@@ -127,7 +138,8 @@ internal object Offload {
 
     /** The attempt number in an attempt id (`<execution>-attempt-<n>`); 1 when it states none. */
     fun attemptOf(attemptId: String?): Int =
-        attemptId?.let { Regex("-attempt-(\\d+)$").find(it)?.groupValues?.get(1)?.toIntOrNull() } ?: 1
+        attemptId?.let { Regex("-attempt-(\\d+)$").find(it)?.groupValues?.get(1)?.toIntOrNull() }
+            ?: 1
 
     /** Every asset sha256 is resident ([resident] is null when the server lists nothing). */
     fun holds(resident: Set<String>?, assetShas: Collection<String>): Boolean =

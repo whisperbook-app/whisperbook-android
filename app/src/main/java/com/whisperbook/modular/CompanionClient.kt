@@ -37,8 +37,9 @@ class CompanionClient(context: Context) {
     private val credentials = AtomicFile(File(root, "connection.enc"))
     private val databaseFile = File(root, "remote-executions.sqlite")
     /**
-     * Earlier pairings, so that pairing a server again restores its pairing id ([Offload.pairingIdFor]):
-     * the device name, the certificate fingerprint and the pairing id of each; no address, no token.
+     * Earlier pairings, so that pairing a server again restores its pairing id
+     * ([Offload.pairingIdFor]): the device name, the certificate fingerprint and the pairing id of
+     * each; no address, no token.
      */
     private val knownPairings = AtomicFile(File(root, "pairings-known.json"))
 
@@ -138,11 +139,11 @@ class CompanionClient(context: Context) {
     }
 
     /**
-     * Saves a pairing the server granted. Pairing again as the same client with the same server (the
-     * same certificate, at any address; Companion's `invite` rotation: the same client, its books
-     * kept, the old token dead) keeps that pairing's id, the current one's or an earlier one's, so
-     * books' routes and the deletions owed to that server carry over; another client, or another
-     * server under the same device name, gets a new one ([Offload.samePairing]).
+     * Saves a pairing the server granted. Pairing again as the same client with the same server
+     * (the same certificate, at any address; Companion's `invite` rotation: the same client, its
+     * books kept, the old token dead) keeps that pairing's id, the current one's or an earlier
+     * one's, so books' routes and the deletions owed to that server carry over; another client, or
+     * another server under the same device name, gets a new one ([Offload.samePairing]).
      */
     private fun savePaired(
         endpoint: String,
@@ -166,31 +167,39 @@ class CompanionClient(context: Context) {
             .also(::saveConnection)
     }
 
-    /** The earlier pairings this phone remembers, oldest first; none when the file is unreadable. */
+    /**
+     * The earlier pairings this phone remembers, oldest first; none when the file is unreadable.
+     */
     private fun readKnownPairings(): List<Pair<Offload.Pairing, String>> =
         runCatching {
                 val array = JSONArray(String(knownPairings.readFully(), Charsets.UTF_8))
                 (0 until array.length()).map {
                     val entry = array.getJSONObject(it)
-                    Offload.Pairing(entry.getString("client_id"), entry.getString("certificate_sha256")) to
-                        entry.getString("pairing_id")
+                    Offload.Pairing(
+                        entry.getString("client_id"),
+                        entry.getString("certificate_sha256"),
+                    ) to entry.getString("pairing_id")
                 }
             }
             .getOrDefault(emptyList())
 
     /**
-     * Adds [pairings] as the latest known ones, each replacing an earlier entry for the same pairing
-     * (among [pairings] too: the last one wins, so pairing again as the same client is one entry).
+     * Adds [pairings] as the latest known ones, each replacing an earlier entry for the same
+     * pairing (among [pairings] too: the last one wins, so pairing again as the same client is one
+     * entry).
      */
     private fun rememberPairings(pairings: List<Pair<Offload.Pairing, String>>) {
         val latest =
             pairings
                 .filter { it.second.isNotEmpty() }
                 .foldRight(emptyList<Pair<Offload.Pairing, String>>()) { entry, later ->
-                    if (later.any { Offload.samePairing(it.first, entry.first) }) later else listOf(entry) + later
+                    if (later.any { Offload.samePairing(it.first, entry.first) }) later
+                    else listOf(entry) + later
                 }
         val kept =
-            (readKnownPairings().filterNot { (known, _) -> latest.any { Offload.samePairing(known, it.first) } } + latest)
+            (readKnownPairings().filterNot { (known, _) ->
+                    latest.any { Offload.samePairing(known, it.first) }
+                } + latest)
                 .takeLast(KNOWN_PAIRINGS)
         val array =
             JSONArray(
@@ -231,7 +240,9 @@ class CompanionClient(context: Context) {
         return jsonRequest(c.endpoint, c.pin, c.token, "GET", "/v1/capabilities")
     }
 
-    /** What the server said it can do, or the failure of asking it: both are kept until a refresh. */
+    /**
+     * What the server said it can do, or the failure of asking it: both are kept until a refresh.
+     */
     private class CapabilityCache(
         val key: String,
         val document: JSONObject?,
@@ -253,9 +264,9 @@ class CompanionClient(context: Context) {
     }
 
     /**
-     * Capabilities of the paired server, asked once per connection. A failed ask is kept as a failure
-     * until [refreshCapabilities] or [FAILURE_TTL_MS], so a server that is down is not asked again for
-     * every passage, and one that came back is found within a minute.
+     * Capabilities of the paired server, asked once per connection. A failed ask is kept as a
+     * failure until [refreshCapabilities] or [FAILURE_TTL_MS], so a server that is down is not
+     * asked again for every passage, and one that came back is found within a minute.
      */
     private fun cachedCapabilities(c: Connection): JSONObject {
         val key = sha256("${c.endpoint}\n${c.pin}\n${c.token}".toByteArray(Charsets.UTF_8))
@@ -360,7 +371,8 @@ class CompanionClient(context: Context) {
 
     /**
      * The saved executions and controls of [bookId]: the server deleted them with the book, and a
-     * stage asked again would resume an execution (and an observation cursor) that no longer exists.
+     * stage asked again would resume an execution (and an observation cursor) that no longer
+     * exists.
      */
     private fun clearJobs(c: Connection, bookId: String) = database {
         val scope = c.forBook(bookId).scope()
@@ -464,7 +476,9 @@ class CompanionClient(context: Context) {
         val c = paired.forBook(bookId)
         val capabilities = cachedCapabilities(c)
         val residentAll = residentModelAssets(capabilities)
-        val holds = { adapter: String, shas: List<String> -> Offload.holds(residentAll[adapter], shas) }
+        val holds = { adapter: String, shas: List<String> ->
+            Offload.holds(residentAll[adapter], shas)
+        }
         validateOffloadRequest(request, holds)
         val immutableRequest = JSONObject(canonical(request))
         val job = job(c, localKey, immutableRequest)
@@ -562,7 +576,8 @@ class CompanionClient(context: Context) {
                             lastRetried = attempt
                             continue
                         }
-                        // No output exists: the next try is a new execution, not this failure again.
+                        // No output exists: the next try is a new execution, not this failure
+                        // again.
                         Offload.AfterFailure.FORGET -> forgetJob(c, localKey)
                         Offload.AfterFailure.KEEP -> Unit
                     }
@@ -622,7 +637,12 @@ class CompanionClient(context: Context) {
             "Only cancel/retry controls are supported"
         }
         require(commandKey.isNotBlank())
-        return controlFor(requireConnection(bookId == null).forBook(bookId), localKey, commandKey, action)
+        return controlFor(
+            requireConnection(bookId == null).forBook(bookId),
+            localKey,
+            commandKey,
+            action,
+        )
     }
 
     private fun controlFor(
@@ -779,7 +799,10 @@ class CompanionClient(context: Context) {
      */
     private fun forgetJob(c: Connection, localKey: String) = database {
         it.execSQL("DELETE FROM jobs WHERE scope=? AND local_key=?", arrayOf(c.scope(), localKey))
-        it.execSQL("DELETE FROM controls WHERE scope=? AND local_key=?", arrayOf(c.scope(), localKey))
+        it.execSQL(
+            "DELETE FROM controls WHERE scope=? AND local_key=?",
+            arrayOf(c.scope(), localKey),
+        )
     }
 
     private fun existingJob(c: Connection, localKey: String): Job = database {
@@ -878,8 +901,8 @@ class CompanionClient(context: Context) {
         )
 
     /**
-     * The saved pairing, decrypted once and reused while its file is unchanged: routing asks for
-     * it several times per passage, and each decryption is a keystore call.
+     * The saved pairing, decrypted once and reused while its file is unchanged: routing asks for it
+     * several times per passage, and each decryption is a keystore call.
      */
     private fun loadConnection(): Connection? = credentialIo {
         if (!credentials.baseFile.exists()) {
@@ -887,7 +910,11 @@ class CompanionClient(context: Context) {
             return@credentialIo null
         }
         val stamp = fileStamp(credentials.baseFile)
-        loaded?.takeIf { it.stamp == stamp }?.let { return@credentialIo it.connection }
+        loaded
+            ?.takeIf { it.stamp == stamp }
+            ?.let {
+                return@credentialIo it.connection
+            }
         connectionLoads++
         decrypt().also { loaded = Loaded(stamp, it) }
     }
@@ -1082,10 +1109,10 @@ class CompanionClient(context: Context) {
         }
 
         /**
-         * Brings a result's output artifacts into the store: each is fetched with [fetch], verified,
-         * and its nested references walked. A reference nested in an output that is a model file of
-         * the request's profile held by the server ([holds]) is checked and left there: never capped,
-         * never fetched. Every other nested reference keeps the cap.
+         * Brings a result's output artifacts into the store: each is fetched with [fetch],
+         * verified, and its nested references walked. A reference nested in an output that is a
+         * model file of the request's profile held by the server ([holds]) is checked and left
+         * there: never capped, never fetched. Every other nested reference keeps the cap.
          */
         internal fun materializeWith(
             request: JSONObject,

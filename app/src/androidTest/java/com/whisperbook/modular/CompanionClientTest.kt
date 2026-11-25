@@ -89,7 +89,9 @@ class CompanionClientTest {
         rejects {
             CompanionClient.validateOffloadRequest(
                 request("cast.attribute", JSONObject(), listOf(big))
-            ) { _, _ -> true }
+            ) { _, _ ->
+                true
+            }
         }
         pinned.put("required_features", JSONArray().put("cast.candidate_gender.v1"))
         CompanionClient.validateOffloadRequest(pinned) { _, _ -> true }
@@ -114,7 +116,8 @@ class CompanionClientTest {
                 .put("media_type", "application/octet-stream")
                 .put("byte_length", 603_161_133L)
         val call = request("cast.attribute", JSONObject(), listOf(model))
-        call.getJSONObject("execution_profile")
+        call
+            .getJSONObject("execution_profile")
             .put("profile_id", "gpu-v1")
             .put("model_assets", JSONArray().put(model))
         val result = JSONObject().put("input_dependencies", JSONArray().put(model))
@@ -164,10 +167,14 @@ class CompanionClientTest {
                 .put("media_type", "application/json")
                 .put("byte_length", body.size)
         val call = request("voice.prepare", JSONObject())
-        call.getJSONObject("execution_profile")
+        call
+            .getJSONObject("execution_profile")
             .put("profile_id", "supertonic-v1")
             .put("model_assets", JSONArray().put(vector))
-        val result = JSONObject().put("input_dependencies", JSONArray()).put("output_refs", JSONArray().put(render))
+        val result =
+            JSONObject()
+                .put("input_dependencies", JSONArray())
+                .put("output_refs", JSONArray().put(render))
         fun materialize(held: Boolean): Pair<List<String>, List<String>> {
             val fetched = mutableListOf<String>()
             val written = mutableListOf<String>()
@@ -184,7 +191,11 @@ class CompanionClientTest {
             return fetched to written
         }
         val (fetched, written) = materialize(held = true)
-        assertEquals("only the render request is fetched", listOf(render.getString("sha256")), fetched)
+        assertEquals(
+            "only the render request is fetched",
+            listOf(render.getString("sha256")),
+            fetched,
+        )
         assertEquals(listOf(render.getString("sha256")), written)
         // The server does not hold it: the 78 MB file is over the cap, as before.
         rejects { materialize(held = false) }
@@ -233,7 +244,8 @@ class CompanionClientTest {
         }
     }
 
-    private val connectionType = Class.forName("com.whisperbook.modular.CompanionClient\$Connection")
+    private val connectionType =
+        Class.forName("com.whisperbook.modular.CompanionClient\$Connection")
 
     /** Saves a synthetic pairing through the real encrypted record, as `pair` does. */
     private fun saveSynthetic(client: CompanionClient, token: String = "t".repeat(32)) {
@@ -266,13 +278,15 @@ class CompanionClientTest {
         val client = CompanionClient(context)
         saveSynthetic(client)
         try {
-            val c = method("requireConnection", Boolean::class.javaPrimitiveType).invoke(client, false)
+            val c =
+                method("requireConnection", Boolean::class.javaPrimitiveType).invoke(client, false)
             val key = "book-a:cast.attribute:${UUID.randomUUID()}"
             val call = request("cast.attribute", JSONObject().put("n", 1))
             val job = method("job", connectionType, String::class.java, JSONObject::class.java)
             fun executionId(): String =
                 job.invoke(client, c, key, JSONObject(CompanionClient.canonical(call))).let {
-                    it.javaClass.getDeclaredMethod("getId").apply { isAccessible = true }.invoke(it) as String
+                    it.javaClass.getDeclaredMethod("getId").apply { isAccessible = true }.invoke(it)
+                        as String
                 }
             val first = executionId()
             assertEquals("one execution per request digest", first, executionId())
@@ -311,7 +325,11 @@ class CompanionClientTest {
                                 .put("adapter_id", "whisperbook-voice")
                                 .put(
                                     "resident_model_assets",
-                                    JSONArray(models.map { JSONObject().put("sha256", it.getString("sha256")) }),
+                                    JSONArray(
+                                        models.map {
+                                            JSONObject().put("sha256", it.getString("sha256"))
+                                        }
+                                    ),
                                 )
                         ),
                 )
@@ -321,7 +339,9 @@ class CompanionClientTest {
                 .first()
                 .apply { isAccessible = true }
                 .newInstance(
-                    CompanionClient.sha256("https://127.0.0.1:1\n${"a".repeat(64)}\n$token".toByteArray()),
+                    CompanionClient.sha256(
+                        "https://127.0.0.1:1\n${"a".repeat(64)}\n$token".toByteArray()
+                    ),
                     capabilities,
                     null,
                     client.clock(),
@@ -332,7 +352,8 @@ class CompanionClientTest {
             .apply { isAccessible = true }
             .set(client, cache)
         val call = request("voice.synthesize", JSONObject(), models)
-        call.getJSONObject("execution_profile")
+        call
+            .getJSONObject("execution_profile")
             .put("profile_id", "supertonic3-v1")
             .put("model_assets", JSONArray(models))
         try {
@@ -403,7 +424,8 @@ class CompanionClientTest {
         into.also {
             when (value) {
                 is JSONObject -> value.keys().forEach { k -> offeredOperations(value.get(k), it) }
-                is JSONArray -> for (i in 0 until value.length()) offeredOperations(value.get(i), it)
+                is JSONArray ->
+                    for (i in 0 until value.length()) offeredOperations(value.get(i), it)
                 is String -> if (Regex("(cast|voice)\\.[a-z_]+").matches(value)) it += value
             }
         }
@@ -422,7 +444,12 @@ class CompanionClientTest {
             for (i in 0 until modules.length()) {
                 val module = modules.optJSONObject(i) ?: continue
                 if (module.optString("adapter_id") != adapter) continue
-                module.optString("adapter_version").takeIf { it.isNotEmpty() }?.let { return it }
+                module
+                    .optString("adapter_version")
+                    .takeIf { it.isNotEmpty() }
+                    ?.let {
+                        return it
+                    }
             }
         return ModelPacks(context)
             .pinnedProfile(CastRouting.RANKER, JSONObject())
@@ -483,7 +510,9 @@ class CompanionClientTest {
                 )
             val key = "$book/$operation"
             val inputs: (JSONObject) -> ByteArray = { error("This call has no input artifacts") }
-            val stored: (JSONObject, ByteArray) -> Unit = { r, b -> CompanionClient.verifyBytes(r, b) }
+            val stored: (JSONObject, ByteArray) -> Unit = { r, b ->
+                CompanionClient.verifyBytes(r, b)
+            }
             val first = client.execute(key, call, inputs, stored, bookId = book)
             assertTrue(first.getJSONArray("output_refs").length() > 0)
             val receipt = client.savedReceipt(key, book)!!
@@ -561,13 +590,7 @@ class CompanionClientTest {
             client.execute("$book/capture-2", withInput, reads, store, bookId = book)
             val afterSecond = uploads.get()
             assertEquals(1, afterSecond)
-            client.execute(
-                "$book/capture-3",
-                withInput,
-                reads,
-                store,
-                bookId = book,
-            )
+            client.execute("$book/capture-3", withInput, reads, store, bookId = book)
             assertEquals("the input was uploaded once", afterSecond, uploads.get())
         } finally {
             runCatching { client.deleteBook(book) }
@@ -585,11 +608,28 @@ class CompanionClientTest {
         val known = File(context.noBackupFilesDir, "companion/pairings-known.json")
         val keptKnown = known.takeIf { it.exists() }?.readBytes()
         val save =
-            CompanionClient::class.java.declaredMethods.first { it.name == "savePaired" }.apply { isAccessible = true }
+            CompanionClient::class
+                .java
+                .declaredMethods
+                .first { it.name == "savePaired" }
+                .apply { isAccessible = true }
         fun pairingOf(connection: Any): String =
-            connection.javaClass.getDeclaredField("pairingId").apply { isAccessible = true }.get(connection) as String
+            connection.javaClass
+                .getDeclaredField("pairingId")
+                .apply { isAccessible = true }
+                .get(connection) as String
         fun pair(endpoint: String, pin: String, client_: String = "phone"): String =
-            pairingOf(save.invoke(client, endpoint, pin, "t".repeat(32), client_, emptyList<String>(), null)!!)
+            pairingOf(
+                save.invoke(
+                    client,
+                    endpoint,
+                    pin,
+                    "t".repeat(32),
+                    client_,
+                    emptyList<String>(),
+                    null,
+                )!!
+            )
         try {
             known.delete()
             client.disconnect()
@@ -607,12 +647,21 @@ class CompanionClientTest {
             // Pairing again as the same client is one remembered entry, not two.
             assertEquals(a, pair("https://a.local:8443", "a".repeat(64)))
             val entries = JSONArray(known.readText())
-            val keys = (0 until entries.length()).map { entries.getJSONObject(it).let { e -> e.getString("client_id") + "/" + e.getString("certificate_sha256") } }
+            val keys =
+                (0 until entries.length()).map {
+                    entries.getJSONObject(it).let { e ->
+                        e.getString("client_id") + "/" + e.getString("certificate_sha256")
+                    }
+                }
             assertEquals(keys.distinct(), keys)
             assertEquals(3, keys.size)
             // What is remembered holds no address and no token.
             val text = known.readText()
-            assertFalse(text.contains("a.local") || text.contains("192.168") || text.contains("t".repeat(32)))
+            assertFalse(
+                text.contains("a.local") ||
+                    text.contains("192.168") ||
+                    text.contains("t".repeat(32))
+            )
         } finally {
             client.disconnect()
             if (keptKnown != null) known.writeBytes(keptKnown) else known.delete()

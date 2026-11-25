@@ -46,7 +46,10 @@ class StageRoutingTest {
         assertEquals(Where.WAIT, StageRouting.continuing(Where.REMOTE, Where.WAIT))
         assertNull(StageRouting.continuing(Where.REMOTE, Where.LOCAL))
         // Made here: here, even when the server is back.
-        for (alone in Where.values()) assertEquals(Where.LOCAL, StageRouting.continuing(Where.LOCAL, alone))
+        for (alone in Where.values()) assertEquals(
+            Where.LOCAL,
+            StageRouting.continuing(Where.LOCAL, alone),
+        )
     }
 
     @Test
