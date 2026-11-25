@@ -9,32 +9,30 @@ class StageRoutingTest {
     @Test
     fun where_table() {
         var rows = 0
-        for (stage in Stage.values()) for (remote in listOf(false, true)) for (capable in
-            listOf(false, true)) for (reachable in listOf(false, true)) for (holds in
-            listOf(false, true)) {
+        for (stage in Stage.values()) for (remote in listOf(false, true)) for (reachable in
+            listOf(false, true)) for (holds in listOf(false, true)) {
             val route = if (remote) StageRoute(setOf(stage), "p") else StageRoute.LOCAL
+            // ADR 0021 (Q7): a routed stage runs on its server or waits for it; it never moves to
+            // the phone on its own, even when the phone could run it.
             val expected =
                 when {
                     !remote -> Where.LOCAL
                     reachable && holds -> Where.REMOTE
-                    capable -> Where.LOCAL
                     else -> Where.WAIT
                 }
             assertEquals(
-                "$stage remote=$remote capable=$capable reachable=$reachable holds=$holds",
+                "$stage remote=$remote reachable=$reachable holds=$holds",
                 expected,
-                StageRouting.where(stage, route, capable, reachable, holds),
+                StageRouting.where(stage, route, reachable, holds),
             )
             rows++
         }
-        assertEquals(48, rows)
-        // The 16 rows of a remote stage; a stage outside the route is always LOCAL.
-        assertEquals(
-            Where.LOCAL,
-            StageRouting.where(Stage.DOCUMENT, remoteRoute, false, true, true),
-        )
-        assertEquals(Where.REMOTE, StageRouting.where(Stage.CAST, remoteRoute, false, true, true))
-        assertEquals(Where.WAIT, StageRouting.where(Stage.VOICE, remoteRoute, false, true, false))
+        assertEquals(24, rows)
+        // A stage outside the route is always LOCAL.
+        assertEquals(Where.LOCAL, StageRouting.where(Stage.DOCUMENT, remoteRoute, true, true))
+        assertEquals(Where.REMOTE, StageRouting.where(Stage.CAST, remoteRoute, true, true))
+        assertEquals(Where.WAIT, StageRouting.where(Stage.VOICE, remoteRoute, true, false))
+        assertEquals(Where.WAIT, StageRouting.where(Stage.VOICE, remoteRoute, false, true))
     }
 
     @Test

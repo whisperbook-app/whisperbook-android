@@ -53,21 +53,25 @@ class StagesRoutingTest {
     }
 
     @Test
-    fun a_story_of_another_pairing_runs_here_and_never_on_the_paired_server() {
+    fun a_story_of_another_pairing_stops_and_never_runs_on_the_paired_server() {
         // Parked at the final review: a story's stages went to whichever server was paired now.
+        // ADR 0021 (Q7): nor do they move to this phone on their own; the listener restarts the
+        // story here, or pairs its server again.
         composition.serverFactsOverride = Paired("another")
         val local = Fake()
         val remote = Fake()
-        run("cast", remoteAll, castDefault, local, remote)
-        run("voice", remoteAll, voiceSystem, local, remote)
-        assertEquals(2, local.calls)
-        assertEquals(0, remote.calls)
+        for ((module, profile) in listOf("cast" to castDefault, "voice" to voiceSystem)) {
+            val stopped =
+                runCatching { run(module, remoteAll, profile, local, remote) }.exceptionOrNull()
+            assertTrue("$module: $stopped", stopped is RouteUnpaired)
+        }
+        assertEquals(0, local.calls + remote.calls)
     }
 
     @Test
-    fun an_unreadable_pairing_runs_here_or_stops_and_never_waits() {
+    fun an_unreadable_pairing_stops_and_never_waits() {
         // Review of the pairing fix: nothing can be sent without the pairing record, so a step is
-        // not left waiting for a server it cannot reach.
+        // not left waiting for a server it cannot reach; and it does not move here on its own.
         composition.serverFactsOverride =
             object : ServerFacts {
                 override fun paired(): Pair<String, String>? = throw IOException("unreadable")
@@ -82,22 +86,10 @@ class StagesRoutingTest {
             }
         val local = Fake()
         val remote = Fake()
-        run("cast", remoteAll, castDefault, local, remote)
-        assertEquals(1, local.calls)
-        assertEquals(0, remote.calls)
-        assumeFalse(ModelPacks(composition.context).installed(CastRouting.RANKER))
         val stopped =
-            runCatching {
-                    run(
-                        "cast",
-                        remoteAll,
-                        profile("en-speaker-ranker-v1", "whisperbook-cast"),
-                        local,
-                        remote,
-                    )
-                }
-                .exceptionOrNull()
+            runCatching { run("cast", remoteAll, castDefault, local, remote) }.exceptionOrNull()
         assertTrue("$stopped", stopped is RouteUnpaired)
+        assertEquals(0, local.calls + remote.calls)
     }
 
     @Test
@@ -173,12 +165,15 @@ class StagesRoutingTest {
     }
 
     @Test
-    fun unreachable_and_capable_runs_local() {
+    fun unreachable_waits_even_when_this_phone_could_run_it() {
+        // ADR 0021 (Q7): no silent fallback; the step waits for its server.
         val local = Fake()
         val remote = Fake(failure = ServerUnreachable("server", IOException("down")))
-        run("cast", remoteAll, castDefault, local, remote)
+        val waiting =
+            runCatching { run("cast", remoteAll, castDefault, local, remote) }.exceptionOrNull()
+        assertTrue("$waiting", waiting is WaitingForServer)
         assertEquals(1, remote.calls)
-        assertEquals(1, local.calls)
+        assertEquals(0, local.calls)
     }
 
     /** One Voice step of a passage whose earlier steps ran at [place]'s `madeAt`. */
@@ -205,37 +200,42 @@ class StagesRoutingTest {
         val onServer = PassagePlace()
         voiceStep("voice.prepare", onServer, Fake(), Fake())
         assertEquals(Where.REMOTE, onServer.madeAt)
-        // The server dropped: this phone can run it, so the first step runs here.
-        val here = PassagePlace()
-        voiceStep(
-            "voice.prepare",
-            here,
-            Fake(),
-            Fake(failure = ServerUnreachable("server", IOException("down"))),
-        )
-        assertEquals(Where.LOCAL, here.madeAt)
+        // The server dropped: the first step waits for it, and nothing is recorded as made.
+        val waiting = PassagePlace()
+        val local = Fake()
+        val stopped =
+            runCatching {
+                    voiceStep(
+                        "voice.prepare",
+                        waiting,
+                        local,
+                        Fake(failure = ServerUnreachable("server", IOException("down"))),
+                    )
+                }
+                .exceptionOrNull()
+        assertTrue("$stopped", stopped is WaitingForServer)
+        assertEquals(0, local.calls)
+        assertNull(waiting.madeAt)
     }
 
     @Test
     fun a_server_prepared_passage_is_never_synthesized_here() {
         // F-P1 (phone run 2026-11-24): the phone's Voice refuses a render request the server's
         // Voice
-        // made, so the passage must start again here instead.
+        // made. Since ADR 0021 (Q7) the passage waits for its server instead of moving here.
         val place = PassagePlace().apply { madeAt = Where.REMOTE }
         val local = Fake()
         val remote =
             Fake(failure = ServerUnreachable("server", IOException("unexpected end of stream")))
-        val moved =
+        val waiting =
             runCatching { voiceStep("voice.synthesize", place, local, remote) }.exceptionOrNull()
-        assertTrue("$moved", moved is PassageMoved)
-        assertEquals(Where.REMOTE, (moved as PassageMoved).madeAt)
-        assertEquals(Where.LOCAL, moved.now)
+        assertTrue("$waiting", waiting is WaitingForServer)
         assertEquals(1, remote.calls)
         assertEquals(0, local.calls)
     }
 
     @Test
-    fun a_server_prepared_passage_moves_when_its_pairing_is_refused() {
+    fun a_server_prepared_passage_stops_when_its_pairing_is_refused() {
         val place = PassagePlace().apply { madeAt = Where.REMOTE }
         val local = Fake()
         val refused =
@@ -249,9 +249,9 @@ class StagesRoutingTest {
                         CompanionClient.HttpException(401, JSONObject()),
                     )
             )
-        val moved =
+        val stopped =
             runCatching { voiceStep("voice.synthesize", place, local, refused) }.exceptionOrNull()
-        assertTrue("$moved", moved is PassageMoved)
+        assertTrue("$stopped", stopped is PairAgain)
         assertEquals(0, local.calls)
     }
 
@@ -326,7 +326,7 @@ class StagesRoutingTest {
         )
 
     @Test
-    fun a_refused_pairing_stops_with_pair_again_and_a_capable_phone_runs_here() {
+    fun a_refused_pairing_stops_with_pair_again_even_when_this_phone_could_run_it() {
         // The ranker pack is not installed on the test emulator, so this phone cannot run it.
         assumeFalse(ModelPacks(composition.context).installed(CastRouting.RANKER))
         composition.serverFactsOverride = Revoked()
@@ -346,11 +346,21 @@ class StagesRoutingTest {
         // Not "Waiting for": only a new pairing helps.
         assertTrue("$stopped", stopped is PairAgain)
         assertEquals(0, local.calls + remote.calls)
-        // A step this phone can run goes on here, with the same profile.
-        run("cast", remoteAll, withModel(profile("default", "whisperbook-cast")), local, remote)
-        assertEquals(1, local.calls)
-        assertEquals(0, remote.calls)
-        // A 401 answered to the call itself, likewise: stopped, or run here when it can be.
+        // ADR 0021 (Q7): a step this phone could run stops too; it never moves here on its own.
+        assertTrue(
+            runCatching {
+                    run(
+                        "cast",
+                        remoteAll,
+                        withModel(profile("default", "whisperbook-cast")),
+                        local,
+                        remote,
+                    )
+                }
+                .exceptionOrNull() is PairAgain
+        )
+        assertEquals(0, local.calls + remote.calls)
+        // A 401 answered to the call itself, likewise.
         composition.serverFactsOverride = Paired("p")
         val answered401 =
             Fake(
@@ -375,8 +385,11 @@ class StagesRoutingTest {
                 }
                 .exceptionOrNull() is PairAgain
         )
-        run("cast", remoteAll, castDefault, local, answered401)
-        assertEquals(2, local.calls)
+        assertTrue(
+            runCatching { run("cast", remoteAll, castDefault, local, answered401) }
+                .exceptionOrNull() is PairAgain
+        )
+        assertEquals(0, local.calls)
     }
 
     @Test

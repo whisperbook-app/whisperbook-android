@@ -1046,9 +1046,10 @@ class NativeComposition(val context: Context) {
     }
 
     /**
-     * Where a routed [stage] runs now. A server that no longer accepts this pairing holds nothing
-     * for a phone that can run the step itself; for one that cannot, waiting would not help, so it
-     * stops with [PairAgain].
+     * Where a routed [stage] runs now: on its server, or [Where.WAIT] for it. A server that no
+     * longer accepts this pairing stops the step with [PairAgain], and a story of a server that is
+     * no longer paired with [RouteUnpaired]: waiting would not help either. Nothing moves to this
+     * phone on its own (ADR 0021, Q7).
      */
     private fun routeStage(
         stage: Stage,
@@ -1057,19 +1058,10 @@ class NativeComposition(val context: Context) {
         pinnedProfile: JSONObject?,
         reachable: Boolean,
     ): Where {
-        val capable = localCapable(module, pinnedProfile)
         // A story's stages go only to the server it was imported with: another server paired since
-        // (or none) holds nothing of it. A phone that can run the step runs it here; one that
-        // cannot
-        // stops, since waiting cannot bring that server back.
-        if (!routePaired(route)) return if (capable) Where.LOCAL else throw RouteUnpaired()
-        val holds =
-            try {
-                serverHolds(stage, pinnedProfile)
-            } catch (e: PairAgain) {
-                if (capable) false else throw e
-            }
-        return StageRouting.where(stage, route, capable, reachable, holds)
+        // (or none) holds nothing of it, and waiting cannot bring that server back.
+        if (!routePaired(route)) throw RouteUnpaired()
+        return StageRouting.where(stage, route, reachable, serverHolds(stage, pinnedProfile))
     }
 
     /**
@@ -1117,22 +1109,6 @@ class NativeComposition(val context: Context) {
             Thread.currentThread().interrupt()
             throw java.util.concurrent.CancellationException("Interrupted while asking the server")
         }
-    }
-
-    /**
-     * Whether this phone can run [module] with [pinnedProfile] today (its pack, if any, is
-     * installed).
-     */
-    private fun localCapable(module: String, pinnedProfile: JSONObject?): Boolean {
-        routingChecks++
-        val id = pinnedProfile?.optString("profile_id")?.takeIf { it.isNotEmpty() } ?: return true
-        val pack =
-            when (module) {
-                "cast" -> CastRouting.moduleForProfile(id)
-                "voice" -> VoiceRouting.moduleForProfile(id)
-                else -> null
-            }
-        return pack == null || ModelPacks(context).installed(pack)
     }
 
     fun invoke(
@@ -1230,16 +1206,6 @@ class NativeComposition(val context: Context) {
                         where = decide(reachable = false)
                         if (where == Where.WAIT) throw WaitingForServer(ServerName.of(e.server))
                         execute(where)
-                    } catch (e: PairAgain) {
-                        // Only a new pairing helps with that server: a phone that can run the step
-                        // runs it here, with the same profile (a passage the server began starts
-                        // again).
-                        if (!localCapable(module, pinnedProfile)) throw e
-                        place?.madeAt?.let { madeAt ->
-                            if (StageRouting.continuing(madeAt, Where.LOCAL) == null)
-                                throw PassageMoved(madeAt, Where.LOCAL)
-                        }
-                        execute(Where.LOCAL)
                     }
                 else execute(where)
             }

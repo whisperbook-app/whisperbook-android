@@ -45,8 +45,8 @@ internal class PairAgain(val server: String, cause: Throwable? = null) :
 
 /**
  * A story's stage belongs to a server that is no longer the paired one (another was paired since,
- * or none is), and this phone cannot run it: pairing that server again as the same device (its id
- * comes back, [Offload.pairingIdFor]) or importing the story again helps.
+ * or none is). It never moves to this phone on its own (ADR 0021): pairing that server again as the
+ * same device (its id comes back, [Offload.pairingIdFor]) or importing the story again helps.
  */
 internal class RouteUnpaired :
     IllegalStateException(

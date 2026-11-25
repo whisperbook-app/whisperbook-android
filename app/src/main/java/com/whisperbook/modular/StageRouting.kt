@@ -8,17 +8,20 @@ enum class Where {
 }
 
 object StageRouting {
+    /**
+     * A routed stage runs on its server or waits for it. It never moves to this phone on its own,
+     * even when the phone could run it (ADR 0021, Q7): voices already heard would change. Moving a
+     * story is the listener's choice, a restart.
+     */
     fun where(
         stage: Stage,
         route: StageRoute,
-        localCapable: Boolean,
         serverReachable: Boolean,
         serverHolds: Boolean,
     ): Where =
         when {
             stage !in route.remote -> Where.LOCAL
             serverReachable && serverHolds -> Where.REMOTE
-            localCapable -> Where.LOCAL
             else -> Where.WAIT
         }
 
