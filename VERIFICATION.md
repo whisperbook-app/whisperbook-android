@@ -1,5 +1,21 @@
 # Verification — 2026-11-24
 
+## 1.7.8 / code 112 — documentation only: the benchmark on the OnePlus 6T, 2026-11-25
+
+Same code as 1.7.7 / 111. The owner's "bake the benchmark and tell me what the one plus 6t did".
+
+**Setup:** OnePlus 6T (SDM845, Adreno 630, Android 11), 1.7.7, no story open, charging, 20–24 °C. The CPU pack was downloaded inside the app (Offline models → Download, 605 MB from Hugging Face). The GPU pack has no download link: its ZIP (`whisperbook-speaker-model/work/phase3/app/cast-ranker-gpu.zip`, the three files' SHA-256 matching the catalog) went in through `ModelPacks.import` via `RankerAcceptanceTest#provisionRankerPacks` (the system picker on this phone would not open folders); the test APK was uninstalled afterwards. Both runs started from Settings → Benchmark on the screen.
+
+**Measured:**
+| Run | CPU | GPU | GPU same answers | whole run |
+|---|---|---|---|---|
+| 1 (GPU kernels built on first load) | 24.8 s | 157.7 s | 100 % | 191 s |
+| 2 (kernels kept, 236 KB cache) | 25.0 s | 143.9 s | 100 % | 176 s |
+
+On the Adreno 630 the GPU pack is about **5.8 times slower** than the CPU, warm; the benchmark recommends the CPU ("Use the CPU for new books"). NPU: "Not on this phone"; the request section offers "Request an NPU model" (not tapped). Afterwards: no book in the library, no story open, no `selection.json` (no pack on).
+
+**What it means:** the GPU pack is not worth it on this generation of Adreno; on Android 9–11 Qualcomm phones 1.7.7 lets it be chosen, so the benchmark is what tells such a phone to keep the CPU. The run note "About a minute" understates this phone (about three minutes).
+
 ## 1.7.7 / code 111 — the SoC on Android 9–11 phones, 2026-11-25
 
 **Change:** `Build.SOC_MODEL` and `Build.SOC_MANUFACTURER` exist from Android 12 only, so on an Android 11 Snapdragon phone the app knew no SoC: no GPU pack, and the request read "faster model … unknown (unknown)". `CastRouting.socModel` / `socMaker` now fall back to the board name upper-cased (`Build.BOARD`, "SDM845") and to "QTI" when `Build.HARDWARE` is "qcom". Android 12+ phones are unchanged unless they report a blank SoC. **Consequence:** on Android 9–11 Qualcomm phones the GPU ranker pack is now offered and, when installed and on, used for new English books (as on Android 12+ Qualcomm phones; measured on SM8735 only).
