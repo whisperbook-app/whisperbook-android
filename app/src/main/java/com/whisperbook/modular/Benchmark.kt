@@ -1,0 +1,124 @@
+package com.whisperbook.modular
+
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** What became of one ranker pack in a benchmark. */
+internal enum class PackState {
+    /** Ran to the end; before a run, [PackResult.seconds] is null: the pack is still to run. */
+    Done,
+    Failed,
+    NotInstalled,
+    /** Needs hardware this phone does not have, or an NPU not measured with the pack. */
+    NotOnThisPhone,
+}
+
+internal data class PackResult(
+    val module: String,
+    val state: PackState,
+    val seconds: Double? = null,
+    /** The share of the CPU run's lines this pack attributed the same way; null for the CPU. */
+    val agreement: Double? = null,
+    val error: String? = null,
+)
+
+internal data class BenchmarkResult(
+    val results: List<PackResult>,
+    val appVersion: String,
+    val finishedAt: Long,
+) {
+    fun json(): JSONObject =
+        JSONObject()
+            .put("app_version", appVersion)
+            .put("finished_at", finishedAt)
+            .put(
+                "results",
+                JSONArray(
+                    results.map {
+                        JSONObject()
+                            .put("module", it.module)
+                            .put("state", it.state.name)
+                            .put("seconds", it.seconds ?: JSONObject.NULL)
+                            .put("agreement", it.agreement ?: JSONObject.NULL)
+                            .put("error", it.error ?: JSONObject.NULL)
+                    }
+                ),
+            )
+
+    companion object {
+        fun parse(json: JSONObject): BenchmarkResult {
+            val list = json.getJSONArray("results")
+            return BenchmarkResult(
+                (0 until list.length()).map {
+                    val r = list.getJSONObject(it)
+                    PackResult(
+                        r.getString("module"),
+                        PackState.valueOf(r.getString("state")),
+                        if (r.isNull("seconds")) null else r.getDouble("seconds"),
+                        if (r.isNull("agreement")) null else r.getDouble("agreement"),
+                        if (r.isNull("error")) null else r.getString("error"),
+                    )
+                },
+                json.getString("app_version"),
+                json.getLong("finished_at"),
+            )
+        }
+    }
+}
+
+/**
+ * The benchmark's rules: which English speaker ranker packs run on this phone, which was fastest,
+ * and how often each agreed with the CPU pack (design: rune `docs/plan/2026-11-25-benchmark-design.md`).
+ */
+internal object Benchmark {
+    /** The CPU pack first: it is the reference the others are compared with. */
+    val ORDER = listOf(CastRouting.RANKER, CastRouting.RANKER_GPU, CastRouting.RANKER_NPU)
+
+    /**
+     * One entry per pack in [ORDER]. The NPU pack runs only on a measured NPU, never on another
+     * SoC, whose HTP its context binaries may not fit.
+     */
+    fun plan(socModel: String?, socMaker: String?, installed: (String) -> Boolean): List<PackResult> =
+        ORDER.map { module ->
+            val fits =
+                when (module) {
+                    CastRouting.RANKER_GPU -> CastRouting.gpuDevice(socMaker)
+                    CastRouting.RANKER_NPU -> CastRouting.npuDevice(socModel)
+                    else -> true
+                }
+            PackResult(
+                module,
+                when {
+                    !fits -> PackState.NotOnThisPhone
+                    !installed(module) -> PackState.NotInstalled
+                    else -> PackState.Done
+                },
+            )
+        }
+
+    fun toRun(plan: List<PackResult>): List<String> =
+        plan.filter { it.state == PackState.Done && it.seconds == null }.map { it.module }
+
+    /** The share of [reference]'s lines with the same decision in [other]; null with none. */
+    fun agreement(reference: Map<String, String>, other: Map<String, String>): Double? =
+        if (reference.isEmpty()) null
+        else reference.count { (span, decision) -> other[span] == decision }.toDouble() / reference.size
+
+    /** The fastest pack that ran to the end; a tie goes to the earlier in [ORDER]. */
+    fun recommend(results: List<PackResult>): String? =
+        results
+            .filter { it.state == PackState.Done && it.seconds != null }
+            .minWithOrNull(compareBy<PackResult> { it.seconds }.thenBy { ORDER.indexOf(it.module) })
+            ?.module
+
+    /**
+     * The selection that makes [best] the pack new books use. `CastRouting.module` prefers the NPU,
+     * then the GPU, then the CPU, so only the packs it would prefer to [best] are turned off; the
+     * slower ones stay as they are, as fallbacks.
+     */
+    fun selectionFor(best: String): Map<String, Boolean> {
+        val at = ORDER.indexOf(best)
+        require(at >= 0) { "Not a ranker pack: $best" }
+        return mapOf(best to true) + ORDER.drop(at + 1).associateWith { false }
+    }
+}
