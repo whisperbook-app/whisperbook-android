@@ -1,5 +1,17 @@
 # Verification — 2026-11-24
 
+## 1.7.6 / code 110 — documentation only: the benchmark on the owner's phone, 2026-11-25
+
+Same code as 1.7.5 / 109. It records the first run on a phone (the owner's "Yes, on my phone").
+
+**Setup:** the owner's A024 (SM8735, QTI, Android 17), 1.7.5 (`app-debug.apk` `36f16370…`, signed with the queue key `d296b24a`, as the 1.6.27 it replaced) installed with `adb install -r`: data and pairing kept. Packs on the phone: CPU and NPU rankers (the GPU pack is not installed). The owner unlocked the phone; the run was started from Settings → Benchmark through the app's own screen (no instrumentation). Open story: *Chronicles of Amber*, chapter 3, "More than two minutes are ready to hear." Battery 71–72 %, 23 °C before and after.
+
+**Measured:** CPU **8.9 s** (reference), NPU **4.6 s** with **99.3 %** of the CPU's answers (141 of 142 lines; the screen rounds to 99%); the whole run 32 s from the tap. GPU: "Not installed". No "Use …" button: new books already use the NPU (`selection.json` unchanged, all three packs on). No request section (SM8735 is a measured NPU).
+
+**Afterwards:** the same book open with the same `opened_at`; no sample book; the home unchanged ("Chapter 3", "More than two minutes are ready to hear.", "Continue the story").
+
+**Not run:** the GPU pack (not on the phone); the request email (not offered on this phone).
+
 ## 1.7.5 / code 109 — the benchmark's review fixes, 2026-11-25
 
 A fresh whole-branch review of 1.7.0–1.7.4 found one critical and four important problems; all are fixed here, each with a device test that failed first except where noted.
