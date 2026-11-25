@@ -425,7 +425,7 @@ private fun Sample(screen: String) {
         "settings", "settings-nostory" ->
             SettingsScreen(
                 SampleState.settings.copy(storyOpen = screen == "settings"),
-                SettingsActions({}, {}, {}, {}, {}),
+                SettingsActions({}, {}, {}, {}, {}, {}),
                 none,
             )
         "library" -> LibraryScreen(SampleState.library, libraryActions, none)
@@ -438,6 +438,43 @@ private fun Sample(screen: String) {
         "library-delete" -> {
             LibraryScreen(SampleState.library, libraryActions, none)
             DeleteBookDialog("Winter Letters", onConfirm = {}, onDismiss = {})
+        }
+        "benchmark", "benchmark-done", "benchmark-running", "benchmark-nomail" -> {
+            val cpu = com.whisperbook.modular.CastRouting.RANKER
+            val gpu = com.whisperbook.modular.CastRouting.RANKER_GPU
+            val npu = com.whisperbook.modular.CastRouting.RANKER_NPU
+            val done = com.whisperbook.modular.PackState.Done
+            val plan =
+                listOf(
+                    com.whisperbook.modular.PackResult(cpu, done),
+                    com.whisperbook.modular.PackResult(gpu, done),
+                    com.whisperbook.modular.PackResult(npu, com.whisperbook.modular.PackState.NotOnThisPhone),
+                )
+            val last =
+                com.whisperbook.modular.BenchmarkResult(
+                    listOf(
+                        com.whisperbook.modular.PackResult(cpu, done, seconds = 41.2),
+                        com.whisperbook.modular.PackResult(gpu, done, seconds = 18.7, agreement = 0.99),
+                        plan[2],
+                    ),
+                    "1.7.3",
+                    0,
+                )
+            val ran = screen != "benchmark"
+            BenchmarkScreen(
+                BenchmarkModel(
+                    phone = "SM8650 (QTI) · Android 15",
+                    running = if (screen == "benchmark-running") gpu else null,
+                    message = null,
+                    rows = BenchmarkRows.build(plan, if (ran) last else null),
+                    best = if (screen == "benchmark-done") gpu else null,
+                    request = com.whisperbook.modular.RequestKind.Npu,
+                    noMailApp = screen == "benchmark-nomail",
+                    noAddress = screen == "benchmark-nomail",
+                ),
+                BenchmarkActions({}, {}, {}, {}, {}, {}),
+                none,
+            )
         }
         "models" -> ModelsScreen(Packs.build(SampleState.packs), modelsActions, none)
         "model-pack", "model-pack-working" -> {

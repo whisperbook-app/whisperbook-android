@@ -44,6 +44,8 @@ internal class SettingsActions(
     val onStorySettings: () -> Unit,
     /** The model packs' own page, [ModelsScreen]. */
     val onModels: () -> Unit,
+    /** The benchmark's own page, [BenchmarkScreen]. */
+    val onBenchmark: () -> Unit,
     val onCompanion: () -> Unit,
     val onKeepLocal: () -> Unit,
 )
@@ -79,6 +81,11 @@ internal fun SettingsScreen(
                             stringResource(R.string.settings_models),
                             stringResource(R.string.settings_models_note),
                             actions.onModels,
+                        )
+                        SettingRow(
+                            stringResource(R.string.settings_benchmark),
+                            stringResource(R.string.settings_benchmark_note),
+                            actions.onBenchmark,
                         )
                         SettingRow(
                             stringResource(R.string.settings_companion),

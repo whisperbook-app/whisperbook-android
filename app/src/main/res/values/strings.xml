@@ -385,4 +385,37 @@
         <item quantity="other">Import a ZIP containing the %1$d files of this pack (%2$s). Every file must match this app’s pinned SHA-256.</item>
     </plurals>
     <string name="pack_import_cast">Import the pinned Qwen3 4B Instruct Q4_K_M .gguf file (2.50 GB). Every byte is verified before activation.</string>
+    <string name="settings_benchmark">Benchmark</string>
+    <string name="settings_benchmark_note">Find the fastest way to understand characters on this phone.</string>
+    <string name="benchmark_title">Benchmark</string>
+    <string name="benchmark_intro">Times each English speaker ranker on this phone with a short sample, and suggests the fastest for new books.</string>
+    <string name="benchmark_phone">This phone: %1$s</string>
+    <string name="benchmark_run">Run benchmark</string>
+    <string name="benchmark_run_note">About a minute. Your open story closes and reopens where you were.</string>
+    <string name="benchmark_running">Running %1$s…</string>
+    <string name="benchmark_cancel">Cancel</string>
+    <string name="benchmark_results">Results</string>
+    <string name="benchmark_pack_cpu">English speaker ranker (CPU)</string>
+    <string name="benchmark_pack_gpu">English speaker ranker (GPU)</string>
+    <string name="benchmark_pack_npu">English speaker ranker (NPU)</string>
+    <string name="benchmark_seconds">%1$s s</string>
+    <string name="benchmark_reference">Reference</string>
+    <string name="benchmark_agreement">%1$d %% same answers</string>
+    <string name="benchmark_failed">Failed</string>
+    <string name="benchmark_not_installed">Not installed. Install it from Offline models to include it.</string>
+    <string name="benchmark_not_on_phone">Not on this phone</string>
+    <string name="benchmark_not_run">Not run yet</string>
+    <string name="benchmark_fastest">Fastest on this phone: %1$s</string>
+    <string name="benchmark_use">Use the %1$s for new books</string>
+    <string name="benchmark_used">New books use the %1$s.</string>
+    <string name="benchmark_request_npu_title">NPU model for this phone</string>
+    <string name="benchmark_request_faster_title">A faster model for this phone</string>
+    <string name="benchmark_request_npu">Request an NPU model</string>
+    <string name="benchmark_request_faster">Request a faster model for this phone</string>
+    <string name="benchmark_request_note_npu">This phone’s NPU has no model yet. Ask for one and we will look into building it. Your mail app opens with the phone’s details; nothing is sent until you send it.</string>
+    <string name="benchmark_request_note_faster">This phone has no faster model yet. Ask for one and we will look into it. Your mail app opens with the phone’s details; nothing is sent until you send it.</string>
+    <string name="benchmark_no_mail">No mail app can send this. Copy the report instead.</string>
+    <string name="benchmark_copy">Copy report</string>
+    <string name="benchmark_copied">Report copied.</string>
+    <string name="benchmark_no_address">Add an address before sending.</string>
 </resources>

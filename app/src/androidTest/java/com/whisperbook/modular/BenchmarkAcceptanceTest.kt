@@ -146,6 +146,25 @@ class BenchmarkAcceptanceTest {
     }
 
     @Test
+    fun cancel_restores_and_leaves_nothing_to_recover() {
+        val open = openTestBook()
+        val idsBefore = bookIds()
+        val runner =
+            BenchmarkRunner(host, packs) { _, bytes ->
+                host.importOnWorker(BenchmarkRunner.SAMPLE_NAME, bytes, "text/plain", "en")
+                throw kotlinx.coroutines.CancellationException("cancelled by the listener")
+            }
+        try {
+            runBlocking { runner.run(listOf(CastRouting.RANKER)) }
+            fail("A cancel ends the run")
+        } catch (_: kotlinx.coroutines.CancellationException) {}
+        assertEquals(idsBefore, bookIds())
+        assertEquals(open, host.currentBookId())
+        assertFalse(File(runner.dir, "running.json").exists())
+        assertFalse(runner.recover())
+    }
+
+    @Test
     fun sample_is_one_chapter() {
         openTestBook()
         var chapters = -1

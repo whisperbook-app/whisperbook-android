@@ -641,6 +641,54 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** The benchmark under Settings ([BenchmarkRunner]); its run outlives the screen, not the activity. */
+    internal val benchmark by lazy { BenchmarkRunner(composition, ModelPacks(this)) }
+    /** The pack the benchmark is timing now, or null. */
+    internal var benchmarkRunning by mutableStateOf<String?>(null)
+    /** Why the last run could not start or did not finish; null when none. */
+    internal var benchmarkMessage by mutableStateOf<String?>(null)
+    /** Grows when a run ends, so the screen reads the result again. */
+    internal var benchmarkChanges by mutableIntStateOf(0)
+    private var benchmarkJob: Job? = null
+
+    /**
+     * Runs the benchmark unless [playing] or a worker is busy. The open story's player is emptied
+     * first: the story is closed and reopened, and its playlist is not kept.
+     */
+    internal fun runBenchmark(playing: Boolean) {
+        if (benchmarkJob?.isActive == true) return
+        benchmarkJob =
+            activityScope.launch {
+                val busy = withContext(Dispatchers.IO) { benchmark.busyReason(playing) }
+                if (busy != null) {
+                    benchmarkMessage = busy
+                    return@launch
+                }
+                benchmarkMessage = null
+                controller?.stop()
+                controller?.clearMediaItems()
+                val awake = KeepAwake.of(this@MainActivity, "whisperbook:benchmark").apply { hold() }
+                try {
+                    withContext(Dispatchers.IO) {
+                        benchmark.run { module -> activityScope.launch { benchmarkRunning = module } }
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    benchmarkMessage = e.message
+                } finally {
+                    awake.release()
+                    benchmarkRunning = null
+                    benchmarkChanges++
+                    book = withContext(NonCancellable + Dispatchers.IO) { composition.current() }
+                }
+            }
+    }
+
+    internal fun cancelBenchmark() {
+        benchmarkJob?.cancel()
+    }
+
     /** Finishes a deletion cut short, and a store sweep put off while a worker ran. */
     internal fun sweepIfPending() {
         activityScope.launch(Dispatchers.IO) { runCatching { composition.sweepIfPending() } }

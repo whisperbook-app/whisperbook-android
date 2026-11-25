@@ -99,6 +99,8 @@ internal class BenchmarkRunner(
             }
         } finally {
             withContext(NonCancellable) { restore() }
+            // Restored: nothing is left for [recover], also after a cancel. A failed restore keeps it.
+            marker.delete()
         }
         val result =
             BenchmarkResult(

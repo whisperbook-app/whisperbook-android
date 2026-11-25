@@ -27,15 +27,20 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.media3.common.Player
+import com.whisperbook.modular.Benchmark
+import com.whisperbook.modular.BenchmarkResult
 import com.whisperbook.modular.BenchmarkRunner
 import com.whisperbook.modular.BuildConfig
 import com.whisperbook.modular.ChapterPipeline
 import com.whisperbook.modular.CompanionClient
 import com.whisperbook.modular.CompanionPanel
+import com.whisperbook.modular.DeviceFacts
 import com.whisperbook.modular.ListeningSession
 import com.whisperbook.modular.MainActivity
 import com.whisperbook.modular.ModelPacks
 import com.whisperbook.modular.ModelPackFacts
+import com.whisperbook.modular.NpuRequest
+import com.whisperbook.modular.PackResult
 import com.whisperbook.modular.CastRouting
 import com.whisperbook.modular.R
 import com.whisperbook.modular.ReaderLibrary
@@ -142,6 +147,39 @@ internal fun MainActivity.ReaderHost() {
     val modelPacks = remember { ModelPacks(this) }
     var packFacts by remember { mutableStateOf(emptyList<PackFacts>()) }
     var packsChanged by remember { mutableIntStateOf(0) }
+    // The benchmark page: what runs on this phone, the last result, and the pack new books use now.
+    var benchmarkPlan by remember { mutableStateOf<List<PackResult>>(emptyList()) }
+    var benchmarkLast by remember { mutableStateOf<BenchmarkResult?>(null) }
+    var benchmarkBest by remember { mutableStateOf<String?>(null) }
+    var benchmarkNote by remember { mutableStateOf<String?>(null) }
+    var benchmarkNoMail by remember { mutableStateOf(false) }
+    val benchmarkPhone = remember {
+        listOfNotNull(
+                CastRouting.deviceSoc()?.let { soc ->
+                    CastRouting.deviceSocManufacturer()?.let { "$soc ($it)" } ?: soc
+                } ?: "${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}",
+                "Android ${android.os.Build.VERSION.RELEASE}",
+            )
+            .joinToString(" · ")
+    }
+    LaunchedEffect(nav.current == Screen.Benchmark, packsChanged, benchmarkChanges) {
+        if (nav.current == Screen.Benchmark)
+            withContext(Dispatchers.IO) {
+                val plan = benchmark.plan()
+                val last = benchmark.last()
+                val inUse =
+                    CastRouting.module(
+                        "en",
+                        modelPacks::selected,
+                        modelPacks::installed,
+                        CastRouting.npuDevice(CastRouting.deviceSoc()),
+                        CastRouting.gpuDevice(CastRouting.deviceSocManufacturer()),
+                    )
+                benchmarkPlan = plan
+                benchmarkLast = last
+                benchmarkBest = last?.let { Benchmark.recommend(it.results) }?.takeIf { it != inUse }
+            }
+    }
     var openPack by rememberSaveable { mutableStateOf<String?>(null) }
     var companionPanel by remember { mutableStateOf(false) }
     // The chosen server's name, read once per choice and off the main thread (it opens the pairing).
@@ -917,6 +955,7 @@ internal fun MainActivity.ReaderHost() {
                     onBack = { nav.back() },
                     onStorySettings = { nav.switchTo(Screen.Book) },
                     onModels = { nav.push(Screen.Models) },
+                    onBenchmark = { nav.push(Screen.Benchmark) },
                     onCompanion = { companionPanel = true },
                     onKeepLocal = { nextImportRoute = null },
                 ),
@@ -947,6 +986,54 @@ internal fun MainActivity.ReaderHost() {
                         openLibraryBook(saved.id)
                     },
                     onDelete = { if (deletingId == null) deleteCandidate = it },
+                ),
+                noticeBar,
+            )
+        Screen.Benchmark ->
+            BenchmarkScreen(
+                BenchmarkModel(
+                    phone = benchmarkPhone,
+                    running = benchmarkRunning,
+                    message = benchmarkNote ?: benchmarkMessage,
+                    rows = BenchmarkRows.build(benchmarkPlan, benchmarkLast),
+                    best = benchmarkBest,
+                    request =
+                        NpuRequest.kind(CastRouting.deviceSocManufacturer())
+                            .takeIf { NpuRequest.shown(CastRouting.deviceSoc()) },
+                    noMailApp = benchmarkNoMail,
+                    noAddress = BuildConfig.NPU_REQUEST_EMAIL.isBlank(),
+                ),
+                BenchmarkActions(
+                    onBack = { nav.back() },
+                    onRun = {
+                        benchmarkNote = null
+                        runBenchmark(playing)
+                    },
+                    onCancel = { cancelBenchmark() },
+                    onUse = { best ->
+                        Benchmark.selectionFor(best).forEach { (module, on) -> modelPacks.select(module, on) }
+                        packsChanged++
+                        benchmarkNote = getString(R.string.benchmark_used, accelerator(best))
+                    },
+                    onRequest = {
+                        val intent =
+                            NpuRequest.intent(BuildConfig.NPU_REQUEST_EMAIL, DeviceFacts.read(), benchmarkLast)
+                        try {
+                            startActivity(intent)
+                        } catch (_: android.content.ActivityNotFoundException) {
+                            benchmarkNoMail = true
+                        }
+                    },
+                    onCopy = {
+                        getSystemService(android.content.ClipboardManager::class.java)
+                            .setPrimaryClip(
+                                android.content.ClipData.newPlainText(
+                                    NpuRequest.subject(DeviceFacts.read()),
+                                    NpuRequest.body(DeviceFacts.read(), benchmarkLast),
+                                )
+                            )
+                        benchmarkNote = getString(R.string.benchmark_copied)
+                    },
                 ),
                 noticeBar,
             )

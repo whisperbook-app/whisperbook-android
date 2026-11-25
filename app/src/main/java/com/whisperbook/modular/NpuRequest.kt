@@ -3,6 +3,7 @@ package com.whisperbook.modular
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import androidx.core.net.toUri
 import java.util.Locale
 
 /** What the listener asks for: an NPU model for a Qualcomm phone, or any faster model otherwise. */
@@ -89,7 +90,7 @@ internal object NpuRequest {
 
     /** A `mailto:` draft; with no address, one with no recipient. */
     fun intent(address: String, facts: DeviceFacts, last: BenchmarkResult?): Intent =
-        Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:" + Uri.encode(address)))
+        Intent(Intent.ACTION_SENDTO, ("mailto:" + Uri.encode(address)).toUri())
             .apply { if (address.isNotBlank()) putExtra(Intent.EXTRA_EMAIL, arrayOf(address)) }
             .putExtra(Intent.EXTRA_SUBJECT, subject(facts))
             .putExtra(Intent.EXTRA_TEXT, body(facts, last))

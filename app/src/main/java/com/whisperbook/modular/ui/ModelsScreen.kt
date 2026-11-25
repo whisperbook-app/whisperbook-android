@@ -61,7 +61,7 @@ internal fun ModelsScreen(model: ModelsModel, actions: ModelsActions, notice: @C
 }
 
 @Composable
-private fun Page(
+internal fun Page(
     back: String,
     onBack: () -> Unit,
     notice: @Composable () -> Unit,
