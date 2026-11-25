@@ -1,8 +1,16 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
+val npuRequestEmail: String =
+    rootProject.file("local.properties").takeIf { it.isFile }
+        ?.let { file -> Properties().apply { file.inputStream().use { load(it) } }.getProperty("npu.request.email") }
+        .orEmpty()
+        .trim()
+
 android {
     namespace = "com.whisperbook.modular"
     compileSdk = 36
@@ -10,11 +18,13 @@ android {
         applicationId = "com.whisperbook.modular"
         minSdk = 26
         targetSdk = 36
-        versionCode = 104
-        versionName = "1.7.0"
+        versionCode = 105
+        versionName = "1.7.1"
         ndk { abiFilters += "arm64-v8a" }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         externalNativeBuild { cmake { cppFlags += "-std=c++17" } }
+        // The owner's address for NPU model requests, from local.properties; never in the source.
+        buildConfigField("String", "NPU_REQUEST_EMAIL", "\"$npuRequestEmail\"")
     }
     buildTypes { debug { applicationIdSuffix = ".debug" }; release { isMinifyEnabled = false } }
     buildFeatures { compose = true; buildConfig = true }
@@ -41,4 +51,13 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     androidTestImplementation("androidx.test.ext:junit:1.3.0")
     androidTestImplementation("androidx.test:runner:1.7.0")
+}
+
+// No shipped build may lack a recipient for NPU model requests.
+tasks.matching { it.name == "preReleaseBuild" }.configureEach {
+    doFirst {
+        check(npuRequestEmail.isNotBlank()) {
+            "Set npu.request.email in local.properties before building a release."
+        }
+    }
 }
