@@ -1,5 +1,27 @@
 # Verification — 2026-11-24
 
+## 1.6.28 / code 95 — documentation only: the 1.6.27 entry below, 2026-11-25
+
+Same code as 1.6.27 / 94. The merge commit (`2171fbe`) went out without its entry; this commit adds it.
+
+## 1.6.27 / code 94 — `develop` (1.5.43) merged into the remote engine, 2026-11-25
+
+**Branch:** `feature/remote-stages`, merging `develop` 1.5.43 (`b76168e`: 1.5.42's library apart from Settings, model pages, chapters in sight, the page scrolling with the voice; 1.5.43's native libraries) into 1.6.26 (`772c63e`), so that `develop` can fast-forward to it (the owner's "Yes, merge them", 2026-11-25; the merge queue's rule: new work reaches `develop` fast-forward only).
+
+**Conflicts, resolved:**
+- `app/build.gradle.kts`: 1.6.27 / 94, above both sides.
+- `ui/SettingsScreen.kt`: `LibraryBook` and `LibraryRows` stay in `LibraryScreen.kt`, where `develop` moved them (both sides already had `deleting`); `OffloadNote` is the remote engine's (`server`, `cast`, `voice`).
+- `ui/ReaderHost.kt`: `develop`'s screens (Settings without the library; the library its own screen with "Add a story"; Models a screen, not a panel) with the remote engine's wiring: Settings' offload note and "keep it on the phone" read and clear `nextImportRoute` (`develop`'s `nextImportOffload` no longer exists); "Add a story" gets the remote engine's `server` choice; the companion panel gets the remote engine's parameters (route, offer, owed deletions, licence).
+- Merged without conflict: `NativeComposition.kt`, `strings.xml`, `README.md`, `DESIGN.md`, `VERIFICATION.md` (`develop`'s 1.5.42 and 1.5.43 entries moved into version order below; the title line is `develop`'s).
+- Native libraries (untracked): this worktree's, Cast `e47aeb5a…`, Voice `1f8862bb…` (both as 1.5.43's) and Conductor 1.4.8 `b742489c…` (the remote engine's).
+
+**Checked here, on 1.6.27:**
+- `scripts/build-android.sh testDebugUnitTest lintDebug assembleDebug assembleDebugAndroidTest --offline`: **381 JVM tests, 0 failures** (365 on 1.6.26 and `develop`'s, among them `ReadingWindowTest` 5 and `ui.ReaderUiTest` 11); lint **0 errors, 10 warnings**. `app-debug.apk` SHA-256 `37fadcfb2dd60437fa04232322bd710e6bf905ae00609d85bd19c3482046a461`, test APK `65ddb5a1…`, both signed `d296b24a…`.
+- **Emulator** (`emulator-5580`): `StagesRoutingTest` **19 of 19**, `RemotePreparationTest` **12 of 12**, `RemoteImportTest` **18 of 18**, `VoiceLicenceTest` **3 of 3**, `CompanionClientTest` **12 of 12**.
+- **Seen on the emulator's screen:** the home ("Shall we begin?", "Add a story"); Settings with "Offline models" and "Companion server" only; the companion panel's pairing form; "Your library" as its own screen with "Add a story".
+
+**Not run on 1.6.27:** the owner's phone; a routed import or the "Next import: … on SERVER" line in the merged Settings (needs a paired server); `develop`'s reader features (chapters in sight, the page following the voice) beyond their JVM tests.
+
 ## 1.6.26 / code 93 — documentation only: check 1 again on the owner's phone, 1.6.24 against 1.5.43, 2026-11-24/25
 
 Same code as 1.6.24 / 91 (every commit bumps the version). Only this entry changed. It records the remote-engine design's check 1 ("unchanged when local": the same audio, the same rate within 5 % as `develop`), run again because 1.6.20 had been 18.5 % slower than 1.5.43 from the same 34 °C.
