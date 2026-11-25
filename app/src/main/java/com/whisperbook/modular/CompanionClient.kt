@@ -314,6 +314,12 @@ class CompanionClient(context: Context) {
     }
 
     /**
+     * Whether the paired server releases collected jobs and keeps no book state (Companion 0.3.0).
+     */
+    fun releasesJobs(): Boolean =
+        Offload.releasesJobs(limitNames(cachedCapabilities(requireConnection(false))))
+
+    /**
      * Whether the paired server forwards this phone's telemetry (Companion 0.5.0,
      * `telemetry_relay`).
      */

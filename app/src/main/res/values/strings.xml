@@ -87,6 +87,7 @@
     <string name="server_switch_cast">Run character models on %1$s</string>
     <string name="server_switch_voice">Run voice models on %1$s</string>
     <string name="server_switch_note">Turning this on sends this story\'s text to %1$s, which keeps a copy. Deleting the story here while %1$s is paired deletes that copy.</string>
+    <string name="server_switch_note_held">Turning this on sends this story\'s text to %1$s, which holds it only while it prepares the story and deletes it within a day. Deleting the story here while %1$s is paired deletes it at once.</string>
     <string name="licence_title">Before %1$s speaks for you</string>
     <string name="licence_note">%1$s will make the voice with Supertonic 3, a model licensed under OpenRAIL-M. You must not use it, or what it makes, for the uses below.</string>
     <string name="licence_read_full">Read the full licence</string>
@@ -96,6 +97,7 @@
     <string name="licence_accept">I accept these restrictions</string>
     <string name="licence_decline">Not now, keep the voice on this phone</string>
     <string name="story_server_copy">%1$s keeps a copy of this story\'s text. Deleting the story here while %1$s is paired deletes that copy.</string>
+    <string name="story_server_held">%1$s holds this story\'s text only while it prepares it, and deletes it within a day. Deleting the story here while %1$s is paired deletes it at once.</string>
     <string name="offload_keep_local">Keep this import on the phone</string>
 
     <!-- A chapter being read -->

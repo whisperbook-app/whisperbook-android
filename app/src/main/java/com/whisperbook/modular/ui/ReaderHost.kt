@@ -974,7 +974,9 @@ internal fun MainActivity.ReaderHost() {
                         value =
                             if (storyRoute.remote.isEmpty()) null
                             else
-                                withContext(Dispatchers.IO) { ServerLine(composition.serverNameForRoute()) }
+                                withContext(Dispatchers.IO) {
+                                    ServerLine(composition.serverNameForRoute(), composition.serverKeepsCopies())
+                                }
                     }
                 StorySettings(
                     title = storyTitle(open.optString("name"), open.optString("title")),
@@ -1351,6 +1353,10 @@ internal fun MainActivity.ReaderHost() {
     // The sheet offers the server only for what this phone cannot run; a route chosen in the
     // companion panel is still shown, and is kept while the server holds it.
     val serverOffer = offerState.offer?.forImport()
+    val serverKeepsCopies by
+        produceState(true, offerState) {
+            value = withContext(Dispatchers.IO) { composition.serverKeepsCopies() }
+        }
     // A route chosen earlier that the server no longer holds is dropped, not kept out of sight.
     LaunchedEffect(addStory, offerState, nextImportRoute) {
         if (addStory && ServerChoices.stale(nextImportRoute, offerState)) nextImportRoute = null
@@ -1359,7 +1365,7 @@ internal fun MainActivity.ReaderHost() {
         AddStorySheet(
             language = language,
             busy = importing,
-            server = ServerChoices.choice(nextImportRoute, serverOffer, chosenServer),
+            server = ServerChoices.choice(nextImportRoute, serverOffer, chosenServer, serverKeepsCopies),
             actions =
                 AddStoryActions(
                     // The offer depends on the language: choose the server again after changing it.

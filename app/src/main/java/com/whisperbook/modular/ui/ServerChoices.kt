@@ -13,6 +13,7 @@ internal object ServerChoices {
         route: StageRoute?,
         offer: RemoteImport.Offer?,
         routeServer: String?,
+        keepsCopy: Boolean = true,
     ): ServerChoice? {
         if (route != null && route.remote.isNotEmpty())
             return ServerChoice(
@@ -20,6 +21,7 @@ internal object ServerChoices {
                 cast = Stage.CAST in route.remote,
                 voice = Stage.VOICE in route.remote,
                 chosen = true,
+                keepsCopy = keepsCopy,
             )
         return offer?.let {
             ServerChoice(
@@ -27,6 +29,7 @@ internal object ServerChoices {
                 cast = Stage.CAST in it.route.remote,
                 voice = Stage.VOICE in it.route.remote,
                 chosen = false,
+                keepsCopy = keepsCopy,
             )
         }
     }

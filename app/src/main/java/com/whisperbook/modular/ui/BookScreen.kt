@@ -57,7 +57,11 @@ internal data class StorySettings(
 )
 
 /** The paired server a routed story's stages run on, by its host. */
-internal data class ServerLine(val server: String)
+internal data class ServerLine(
+    val server: String,
+    /** False when the server holds a story's text only while it prepares it (ADR 0021). */
+    val keepsCopy: Boolean = true,
+)
 
 /**
  * Where the page says a story's work happens: "On this device" only for a story with no route; a
@@ -162,7 +166,11 @@ internal fun BookScreen(
                     story.legacyWarning?.let { Text(it, style = Type.Secondary, color = wb.ink) }
                     if (story.place != StoryPlace.DEVICE)
                         Text(
-                            stringResource(R.string.story_server_copy, server),
+                            stringResource(
+                                if (story.server?.keepsCopy != false) R.string.story_server_copy
+                                else R.string.story_server_held,
+                                server,
+                            ),
                             style = Type.Secondary,
                             color = wb.soft,
                         )

@@ -38,6 +38,11 @@ internal data class ServerChoice(
     val cast: Boolean,
     val voice: Boolean,
     val chosen: Boolean,
+    /**
+     * Whether the server keeps a copy of a story's text: true unless it lists a job retention
+     * (Companion 0.3.0 and later hold it only while they prepare it, ADR 0021).
+     */
+    val keepsCopy: Boolean = true,
 )
 
 /**
@@ -299,7 +304,10 @@ internal fun ServerSwitch(choice: ServerChoice, onChange: (Boolean) -> Unit) {
             Switch(checked = choice.chosen, onCheckedChange = onChange)
         }
         Text(
-            stringResource(R.string.server_switch_note, choice.server),
+            stringResource(
+                if (choice.keepsCopy) R.string.server_switch_note else R.string.server_switch_note_held,
+                choice.server,
+            ),
             style = Type.Secondary,
             color = wb.soft,
         )

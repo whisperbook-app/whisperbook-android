@@ -256,8 +256,15 @@ internal fun CompanionPanel(
                             style = MaterialTheme.typography.bodySmall,
                         )
                     }
+                    val keepsCopy by
+                        produceState(true, status) {
+                            value = withContext(Dispatchers.IO) { runCatching { !client.releasesJobs() }.getOrDefault(true) }
+                        }
                     Text(
-                        "Turning this on sends the next story's text to ${choice.server}, which keeps a copy. Deleting the story here while ${choice.server} is paired deletes that copy.",
+                        if (keepsCopy)
+                            "Turning this on sends the next story's text to ${choice.server}, which keeps a copy. Deleting the story here while ${choice.server} is paired deletes that copy."
+                        else
+                            "Turning this on sends the next story's text to ${choice.server}, which holds it only while it prepares the story and deletes it within a day. Deleting the story here while ${choice.server} is paired deletes it at once.",
                         style = MaterialTheme.typography.bodySmall,
                     )
                 } else

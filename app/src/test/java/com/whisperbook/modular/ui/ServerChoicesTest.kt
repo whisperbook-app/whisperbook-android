@@ -100,4 +100,12 @@ class ServerChoicesTest {
         assertEquals(StoryPlace.VOICES_ON_SERVER, StoryPlace.of(StageRoute(setOf(Stage.VOICE), "p")))
         assertEquals(StoryPlace.CHARACTERS_ON_SERVER, StoryPlace.of(StageRoute(setOf(Stage.CAST), "p")))
     }
+
+    @Test
+    fun a_server_that_keeps_no_book_state_is_said_to_hold_the_text_only_while_preparing() {
+        // ADR 0021: Companion 0.3.0 and later delete a story's text once its jobs are collected.
+        assertTrue(ServerChoices.choice(route, null, "nas.local")!!.keepsCopy)
+        assertFalse(ServerChoices.choice(route, null, "nas.local", keepsCopy = false)!!.keepsCopy)
+        assertFalse(ServerChoices.choice(null, offer, null, keepsCopy = false)!!.keepsCopy)
+    }
 }

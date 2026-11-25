@@ -1045,6 +1045,14 @@ class NativeComposition(val context: Context) {
      */
     internal fun serverNameForRoute(): String = pairedServerName()
 
+    /**
+     * Whether the paired server keeps a copy of a story's text: true unless it lists a job
+     * retention (Companion 0.3.0 and later hold it only while they prepare it, ADR 0021), and true
+     * when it cannot be asked, the cautious answer.
+     */
+    internal fun serverKeepsCopies(): Boolean =
+        runCatching { !realRemoteClient.releasesJobs() }.getOrDefault(true)
+
     private fun pairedServerName(): String =
         runCatching { realRemoteClient.connectionSummary()?.endpoint }
             .getOrNull()
