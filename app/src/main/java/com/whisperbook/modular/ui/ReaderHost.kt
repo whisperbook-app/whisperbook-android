@@ -27,6 +27,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.media3.common.Player
+import com.whisperbook.modular.BenchmarkRunner
 import com.whisperbook.modular.BuildConfig
 import com.whisperbook.modular.ChapterPipeline
 import com.whisperbook.modular.CompanionClient
@@ -184,6 +185,14 @@ internal fun MainActivity.ReaderHost() {
     val latestAuxiliary by rememberUpdatedState(auxiliaryCollection)
     var jumpToTop by remember { mutableStateOf(false) }
 
+    // A benchmark the app did not live to finish puts the library back first (BenchmarkRunner).
+    LaunchedEffect(Unit) {
+        val recovered =
+            withContext(Dispatchers.IO) {
+                runCatching { BenchmarkRunner(composition, modelPacks).recover() }.getOrDefault(false)
+            }
+        if (recovered) libraryChanges++
+    }
     LaunchedEffect(nav.current, bookId, libraryChanges) {
         if (nav.current == Screen.Home || nav.current == Screen.Library)
             withContext(Dispatchers.IO) {

@@ -149,6 +149,23 @@ class NativeComposition(val context: Context) {
         return book
     }
 
+    /**
+     * Opens [id] again with [openedAt] as its place in the library, as it was before the benchmark
+     * closed it ([BenchmarkRunner]). [persist] keeps the later `opened_at` of two records, so the
+     * earlier one is written here directly. Null [openedAt] opens it as [openBook] does.
+     */
+    internal fun reopenBook(id: String, openedAt: Long?) {
+        openBook(id)
+        if (openedAt == null) return
+        withLibraryLock {
+            val saved = File(booksHome, "$id.json")
+            // The stored record as it is: [readBook] would add the reading view to it.
+            val encoded = JSONObject(saved.readText()).put("opened_at", openedAt).toString().toByteArray()
+            atomic(saved, encoded)
+            if (currentBookId() == id) atomic(bookFile, encoded)
+        }
+    }
+
     fun persist(book: JSONObject, activate: Boolean = true, importAttempt: String? = null) =
         withLibraryLock {
             val id = book.getString("id")
