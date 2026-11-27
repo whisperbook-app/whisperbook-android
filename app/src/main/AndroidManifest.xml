@@ -16,6 +16,8 @@
         <service android:name=".ImportService" android:process=":import" android:exported="false" android:foregroundServiceType="dataSync" />
         <service android:name=".ModelSetupService" android:process=":modelsetup" android:exported="false" android:foregroundServiceType="dataSync" />
         <service android:name=".PreparationService" android:process=":preparation" android:exported="false" android:foregroundServiceType="dataSync" />
+        <!-- The preparation notices' Pause button (GenerationPause): runs in the app's own process. -->
+        <receiver android:name=".GenerationPauseReceiver" android:exported="false" />
         <service android:name=".PlaybackService" android:exported="true" android:foregroundServiceType="mediaPlayback"><intent-filter><action android:name="androidx.media3.session.MediaSessionService"/></intent-filter></service>
     </application>
 </manifest>

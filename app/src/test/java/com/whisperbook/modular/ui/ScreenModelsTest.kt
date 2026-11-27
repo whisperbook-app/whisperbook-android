@@ -69,6 +69,7 @@ class ScreenModelsTest {
         shelf: List<ShelfFact> = emptyList(),
         import: ImportFact? = null,
         finished: Boolean = false,
+        paused: Boolean = false,
     ) =
         Home.build(
             hour = 21,
@@ -81,6 +82,7 @@ class ScreenModelsTest {
             import = import,
             opening = false,
             finished = finished,
+            paused = paused,
         )
 
     // The greeting
@@ -240,6 +242,14 @@ class ScreenModelsTest {
         assertTrue(clothFor("long-road") in Palette.Cloth.indices)
         assertTrue(listOf("a", "b", "c", "d", "e", "f", "g", "h").map { clothFor(it) }.toSet().size > 1)
         assertEquals(home().current!!.cloth, clothFor("long-road"))
+    }
+
+    @Test
+    fun aPausedStorySaysSoUntilItIsHeardToTheEnd() {
+        assertTrue(home(paused = true).current!!.paused)
+        assertFalse(home().current!!.paused)
+        // A story heard to its end has nothing left to prepare: no pause to lift.
+        assertFalse(home(paused = true, finished = true).current!!.paused)
     }
 
     @Test

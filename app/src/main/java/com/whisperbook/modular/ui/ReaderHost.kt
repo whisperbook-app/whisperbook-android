@@ -36,6 +36,7 @@ import com.whisperbook.modular.ChapterPipeline
 import com.whisperbook.modular.CompanionClient
 import com.whisperbook.modular.CompanionPanel
 import com.whisperbook.modular.DeviceFacts
+import com.whisperbook.modular.GenerationPause
 import com.whisperbook.modular.ListeningSession
 import com.whisperbook.modular.MainActivity
 import com.whisperbook.modular.ModelPacks
@@ -297,6 +298,10 @@ internal fun MainActivity.ReaderHost() {
                 status =
                     runCatching { JSONObject(File(composition.home, "preparation.json").readText()) }
                         .getOrDefault(JSONObject())
+                // The listener's pause is what the story's preparation says, from the moment it is asked.
+                book?.optString("id")?.takeIf { GenerationPause.paused(composition.home, it) }?.let {
+                    status = GenerationPause.status(it, status, System.currentTimeMillis())
+                }
                 sessionOffer = book?.optString("id")?.let { SessionPlanner.readOffer(composition, it) }
                 if (
                     status.optString("state") in setOf("preparing", "waiting") &&
@@ -819,6 +824,7 @@ internal fun MainActivity.ReaderHost() {
                     finished = finished,
                     progress = preparationProgress,
                     step = status.optString("message").takeIf { preparing },
+                    paused = status.optString("state") == GenerationPause.STATE,
                 ),
                 HomeActions(
                     onContinue = { nav.open(Screen.Reading) },
@@ -828,6 +834,8 @@ internal fun MainActivity.ReaderHost() {
                     onSettings = { nav.open(Screen.Settings) },
                     onStopArriving = { cancelDocumentImport(it) },
                     onRetryArriving = { retryDocumentImport(it) },
+                    onPausePreparation = { pausePreparation() },
+                    onResumePreparation = { prepare() },
                 ),
                 noticeBar,
             )
@@ -1160,6 +1168,7 @@ internal fun MainActivity.ReaderHost() {
                             onBack = { nav.back() },
                             onAppSettings = { nav.switchTo(Screen.Settings) },
                             onPrepare = { prepare() },
+                            onPause = { pausePreparation() },
                             onChapter = { chapter, included ->
                                 setChapterIncluded(chapter.id, included, snapshot)
                             },

@@ -294,7 +294,18 @@ class MainActivity : ComponentActivity() {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 12)
     }
 
-    internal fun prepare(voice: String? = null) {
+    /**
+     * Starts (or restarts) the open story's preparation. Asked by the listener ([byListener]), it
+     * also lifts the story's pause (GenerationPause): Resume, Prepare, a chapter to start from, a
+     * correction or Play with nothing ready all ask for audio again. The automatic carry-on of a
+     * story reopened after it was left while it got ready leaves a pause in place.
+     */
+    internal fun prepare(voice: String? = null, byListener: Boolean = true) {
+        val bookId = book?.optString("id")?.ifEmpty { null } ?: composition.currentBookId()
+        if (bookId != null && GenerationPause.paused(composition.home, bookId)) {
+            if (!byListener) return
+            GenerationPause.lift(composition.home, bookId)
+        }
         askForNotices()
         ContextCompat.startForegroundService(
             this,
@@ -410,9 +421,23 @@ class MainActivity : ComponentActivity() {
                         )
                 } else if (resume) paused.delete()
                 // The story that was left while it got ready carries on where it stopped.
-                if (resume) prepare()
+                if (resume) prepare(byListener = false)
             }
             .onFailure { message = it.message }
+    }
+
+    /**
+     * Pauses the open story's preparation at once (GenerationPause): its chapter step and its
+     * narration stop, the passage being recorded is dropped, and nothing starts again until the
+     * listener asks for audio. Ready recordings stay playable.
+     */
+    internal fun pausePreparation() {
+        val bookId = book?.optString("id")?.ifEmpty { null } ?: return
+        // Shown at once; the workers stop off the main thread.
+        GenerationPause.hold(composition.home, bookId)
+        activityScope.launch {
+            withContext(Dispatchers.IO) { runCatching { GenerationPause.pause(composition, bookId) } }
+        }
     }
 
     /** Whether [bookId]'s narration or chapter understanding is being prepared now. */

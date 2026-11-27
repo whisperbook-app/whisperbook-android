@@ -13,7 +13,7 @@ import androidx.compose.runtime.Composable
  * reads the library or the native processors, and nothing a tap does is carried out.
  *
  * `adb shell am start -n com.whisperbook.modular.debug/com.whisperbook.modular.ui.PreviewActivity
- * --es screen home|home-many|home-preparing|arriving|reading|preparing|speaker|contents|people|book|
+ * --es screen home|home-many|home-preparing|home-paused|book-paused|arriving|reading|preparing|speaker|contents|people|book|
  * settings|settings-nostory|library|library-archived|library-archived-shown|library-delete|models|
  * model-pack|model-pack-working|voices|home-long-title`
  */
@@ -187,6 +187,21 @@ private object SampleState {
             opening = false,
             progress = preparing,
             step = "Preparing the next part of chapter 4",
+        )
+
+    /** The same story with its preparation paused by the listener. */
+    val homePaused =
+        Home.build(
+            hour = 21,
+            currentId = idFor("the-long-road", 0),
+            currentName = "The Long Road",
+            started = true,
+            chapter = chapterNames[2],
+            ready = twelve,
+            shelf = shelf,
+            import = null,
+            opening = false,
+            paused = true,
         )
 
     val homeMany =
@@ -416,9 +431,15 @@ private fun Sample(screen: String) {
                 notice = none,
                 chapters = SampleState.contents.rows,
             )
-        "book" ->
+        "book", "book-paused" ->
             BookScreen(
-                SampleState.story,
+                if (screen == "book") SampleState.story
+                else
+                    SampleState.story.copy(
+                        preparationState = "paused",
+                        preparationMessage = "Paused. The passages already recorded stay ready to hear.",
+                        progress = null,
+                    ),
                 BookActions({}, {}, {}, { _, _ -> }, {}, {}, {}, {}, {}, {}, {}, {}, {}),
                 none,
             )
@@ -512,6 +533,8 @@ private fun Sample(screen: String) {
         }
         "home-preparing" ->
             HomeScreen(SampleState.homePreparing, HomeActions({}, {}, {}, {}, {}, {}, {}), none)
+        "home-paused" ->
+            HomeScreen(SampleState.homePaused, HomeActions({}, {}, {}, {}, {}, {}, {}), none)
         "arriving" -> HomeScreen(SampleState.arriving, HomeActions({}, {}, {}, {}, {}, {}, {}), none)
         "contents" ->
             ContentsScreen(

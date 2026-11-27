@@ -34,7 +34,10 @@ internal data class StorySettings(
     val title: String,
     val french: Boolean,
     val legacyWarning: String?,
-    /** The preparation's state as its status file gives it: "", "preparing", "waiting", "error", "ready". */
+    /**
+     * The preparation's state as its status file gives it: "", "preparing", "waiting", "error",
+     * "ready", or "paused" when the listener paused it (GenerationPause).
+     */
     val preparationState: String,
     val preparationMessage: String,
     /** The preparation's own step and count, when it gives one. */
@@ -114,6 +117,8 @@ internal class BookActions(
     val onPartNext: () -> Unit,
     /** Restarts a routed story on this phone (ADR 0021); null when the story is already here. */
     val onRestartHere: (() -> Unit)? = null,
+    /** Pauses the story's preparation at once (GenerationPause); Resume is [onPrepare]. */
+    val onPause: () -> Unit = {},
 )
 
 /** The story's own page: its narration, chapters, changes, cleanup, people and parts. */
@@ -245,18 +250,26 @@ private fun Narration(story: StorySettings, actions: BookActions) {
             story.preparationMessage,
             story.progress,
             Modifier.padding(top = Measure.GapSmall),
-        )
+        ) {
+            QuietLink(stringResource(R.string.pause_preparation), actions.onPause)
+        }
     else if (story.preparationMessage.isNotBlank())
         Text(
             story.preparationMessage,
             style = Type.Secondary,
             color = if (story.preparationState == "error") wb.ink else wb.soft,
         )
+    // A wait for a server can be paused too: it is the same work, waiting to go on.
+    if (story.preparationState == "waiting")
+        QuietLink(stringResource(R.string.pause_preparation), actions.onPause)
     if (story.preparationState != "preparing" && story.preparationState != "waiting")
         QuietLink(
             stringResource(
-                if (story.preparationState == "error") R.string.try_preparing_again
-                else R.string.prepare_narration
+                when (story.preparationState) {
+                    "error" -> R.string.try_preparing_again
+                    "paused" -> R.string.resume_preparation
+                    else -> R.string.prepare_narration
+                }
             ),
             actions.onPrepare,
         )

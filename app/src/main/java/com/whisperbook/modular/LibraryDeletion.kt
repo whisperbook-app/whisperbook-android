@@ -325,6 +325,7 @@ internal class LibraryDeletion(
                     File(home, it).delete()
                 }
             if (field(File(home, PAUSED), "book_id") == bookId) File(home, PAUSED).delete()
+            GenerationPause.lift(home, bookId)
             File(home, "sessions/$bookId.json").delete()
             if (field(File(home, PENDING_IMPORT), "book_id") == bookId)
                 File(home, PENDING_IMPORT).delete()
@@ -371,6 +372,7 @@ internal class LibraryDeletion(
                 if (host.currentBookId() == bookId)
                     listOf("playlist.json", "preparation.json").forEach { File(home, it).delete() }
                 if (field(File(home, PAUSED), "book_id") == bookId) File(home, PAUSED).delete()
+                GenerationPause.lift(home, bookId)
                 File(home, "sessions/$bookId.json").delete()
                 if (field(File(home, PENDING_IMPORT), "book_id") == bookId)
                     File(home, PENDING_IMPORT).delete()
