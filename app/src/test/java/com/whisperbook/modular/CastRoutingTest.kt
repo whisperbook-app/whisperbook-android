@@ -199,9 +199,12 @@ class CastRoutingTest {
         val npu = field(CastRouting.RANKER_NPU, "url")
         assertEquals(5, npu.size)
         assertTrue(npu.all { pinned.containsMatchIn(it) && it.contains("/npu-htp-v73/") })
-        // The GPU pack's DLC is not published either: its heads and tokenizer are the NPU pack's.
+        // The GPU pack downloads (owner, 2026-11-27): its heads and tokenizer are the NPU pack's, and
+        // its DLC was published under MIT in a later commit of the same repo.
         val gpu = field(CastRouting.RANKER_GPU, "url")
-        assertEquals(npu.take(2), gpu)
+        assertEquals(3, gpu.size)
+        assertEquals(npu.take(2), gpu.take(2))
+        assertTrue(pinned.containsMatchIn(gpu[2]) && gpu[2].endsWith("/gpu-adreno-fp16/encoder.dlc"))
         assertEquals(1, (cpu + npu).map { pinned.find(it)!!.value }.toSet().size)
     }
 

@@ -32,6 +32,7 @@
     },
     {
       "filename": "encoder.dlc",
+      "url": "https://huggingface.co/chakibmed/literary-speaker-attribution-ettin-150m/resolve/141a33e3241bf2a721f2e0b022ca30586c362b60/gpu-adreno-fp16/encoder.dlc",
       "artifact": {
         "schema_id": "whisperbook.model_asset",
         "schema_version": 1,
