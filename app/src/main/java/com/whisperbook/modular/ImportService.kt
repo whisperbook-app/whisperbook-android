@@ -252,6 +252,13 @@ class ImportService : Service() {
                 NotificationChannel("import", "Book import", NotificationManager.IMPORTANCE_LOW)
             )
         val notice = WorkNotification(this, 12, "import", android.R.drawable.stat_notify_sync, "Understanding your book")
+        // A chapter step is part of a story's preparation: its notice can pause that story.
+        runCatching { JSONObject(File(directory, "request.json").readText()) }
+            .getOrNull()
+            ?.takeIf { it.optString("mode") == "chapter" }
+            ?.optString("book_id")
+            ?.takeIf { it.isNotEmpty() }
+            ?.let { notice.action = GenerationPause.noticeAction(this, 12, it) }
         val first = WorkProgress.step("Text and character preparation runs in its own worker.")
         startForeground(12, notice.build(first))
         notice.started(first)

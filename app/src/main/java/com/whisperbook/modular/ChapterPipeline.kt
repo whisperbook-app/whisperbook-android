@@ -66,8 +66,8 @@ internal object ChapterPipeline {
             .orEmpty()
             .any { it.processName == "${context.packageName}:$worker" }
 
-    suspend fun awaitExit(context: Context, worker: String, pid: Int? = null) =
-        withTimeout(15_000) {
+    suspend fun awaitExit(context: Context, worker: String, pid: Int? = null, timeoutMs: Long = 15_000) =
+        withTimeout(timeoutMs) {
             while (
                 context
                     .getSystemService(android.app.ActivityManager::class.java)
@@ -93,6 +93,8 @@ internal object ChapterPipeline {
         place: Pair<Int, Int>? = null,
     ) {
         if (host.currentBookId() != bookId) return
+        // A paused story's status is the pause's; a step that is ending says nothing after it.
+        if (GenerationPause.paused(host.home, bookId)) return
         val snapshot = host.observeForUi(bookId).getJSONObject("snapshot")
         val ready = ReaderLibrary.playlist(bookId, snapshot).length()
         val file = File(host.home, "preparation.json")
@@ -150,6 +152,7 @@ internal object ChapterPipeline {
     }
 
     fun startNext(host: NativeComposition, bookId: String): Boolean {
+        if (GenerationPause.paused(host.home, bookId)) return false
         val book = host.current()?.takeIf { it.optString("id") == bookId } ?: return false
         host.pendingChapter(book, host.observeForUi(bookId).getJSONObject("snapshot")) ?: return false
         if (running(host.context, "import")) return true
@@ -162,6 +165,7 @@ internal object ChapterPipeline {
      * alive and waits for the chapter's plan: the import neither waits for it to exit nor starts it again.
      */
     fun attemptNext(host: NativeComposition, bookId: String, preparationStays: Boolean): String? {
+        if (GenerationPause.paused(host.home, bookId)) return null
         val book = host.current()?.takeIf { it.optString("id") == bookId } ?: return null
         val chapter =
             host.pendingChapter(book, host.observeForUi(bookId).getJSONObject("snapshot"))
@@ -231,6 +235,7 @@ internal object ChapterPipeline {
     fun startVoiceAfterImport(host: NativeComposition, bookId: String, attemptId: String) {
         if (host.currentBookId() != bookId || !host.importAttemptActive(attemptId))
             return
+        if (GenerationPause.paused(host.home, bookId)) return
         ContextCompat.startForegroundService(
             host.context,
             Intent(host.context, PreparationService::class.java)
@@ -238,6 +243,24 @@ internal object ChapterPipeline {
                 .putExtra("chapter_attempt", attemptId)
                 .putExtra("wait_for_import_pid", android.os.Process.myPid()),
         )
+    }
+
+    /**
+     * Stops the import worker when what it runs is a chapter step of [bookId], and only then: a
+     * document import is a new book arriving, which a story's pause does not stop.
+     */
+    fun cancelChapterImport(host: NativeComposition, bookId: String) {
+        val id =
+            runCatching {
+                    JSONObject(File(host.home, "requested-import.json").readText()).getString("id")
+                }
+                .getOrNull() ?: return
+        val request =
+            runCatching { JSONObject(File(host.home, "imports/$id/request.json").readText()) }
+                .getOrNull() ?: return
+        if (request.optString("mode") != "chapter" || request.optString("book_id") != bookId) return
+        if (host.importAttemptActive(id)) host.terminateImportAttempt(id)
+        host.context.stopService(Intent(host.context, ImportService::class.java))
     }
 
     fun cancelImport(host: NativeComposition) {

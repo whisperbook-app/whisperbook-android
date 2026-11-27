@@ -80,6 +80,9 @@ internal class WorkNotification(
 
     @Volatile var bookId: String? = null
 
+    /** A button on the notice (Pause, for a story being prepared); none when null. */
+    @Volatile var action: NotificationCompat.Action? = null
+
     private fun openIntent(): PendingIntent =
         PendingIntent.getActivity(
             context,
@@ -102,6 +105,7 @@ internal class WorkNotification(
             .setCategory(NotificationCompat.CATEGORY_PROGRESS)
             .setContentIntent(openIntent())
             .setProgress(progress.total.coerceAtLeast(0), progress.done, !progress.determinate)
+            .apply { action?.let { addAction(it) } }
             .build()
 
     /** Marks [progress] as on screen: the notice [build] made for `startForeground`. */

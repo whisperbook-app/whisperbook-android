@@ -27,6 +27,8 @@ internal data class CurrentStory(
     val progress: Progress? = null,
     /** While it is being prepared: the step, in the preparation's own words. */
     val step: String? = null,
+    /** The listener paused its preparation (GenerationPause): it waits for Resume. */
+    val paused: Boolean = false,
 )
 
 internal data class ShelfStory(
@@ -144,6 +146,7 @@ internal object Home {
         finished: Boolean = false,
         progress: Progress? = null,
         step: String? = null,
+        paused: Boolean = false,
     ): HomeModel =
         HomeModel(
             greeting = greetingFor(hour),
@@ -160,6 +163,7 @@ internal object Home {
                         finished = finished,
                         progress = progress.takeUnless { finished },
                         step = step?.takeIf { progress != null && !finished && it.isNotBlank() },
+                        paused = paused && !finished,
                     ),
             shelf =
                 shelf

@@ -41,6 +41,10 @@ internal class HomeActions(
     val onSettings: () -> Unit,
     val onStopArriving: (String) -> Unit,
     val onRetryArriving: (String) -> Unit,
+    /** Pauses the current story's preparation at once (GenerationPause). */
+    val onPausePreparation: () -> Unit = {},
+    /** Lifts that pause: the preparation carries on from the passages already recorded. */
+    val onResumePreparation: () -> Unit = {},
 )
 
 /**
@@ -101,7 +105,24 @@ internal fun HomeScreen(model: HomeModel, actions: HomeActions, notice: @Composa
                         CurrentStoryBlock(current)
                         current.progress?.let {
                             Gap(Measure.GapCard)
-                            WorkCard(current.step, it)
+                            WorkCard(current.step, it) {
+                                QuietLink(
+                                    stringResource(R.string.pause_preparation),
+                                    actions.onPausePreparation,
+                                )
+                            }
+                        }
+                        if (current.paused) {
+                            Gap(Measure.GapCard)
+                            Text(
+                                stringResource(R.string.preparation_paused),
+                                style = Type.Secondary,
+                                color = wb.soft,
+                            )
+                            QuietLink(
+                                stringResource(R.string.resume_preparation),
+                                actions.onResumePreparation,
+                            )
                         }
                         Gap(Measure.GapBlock)
                         PrimaryButton(

@@ -283,6 +283,9 @@
     <string name="story_language_fr_characters">French · Characters on %1$s</string>
     <string name="settings_preparation">Narration</string>
     <string name="try_preparing_again">Try preparing again</string>
+    <string name="pause_preparation">Pause</string>
+    <string name="resume_preparation">Resume</string>
+    <string name="preparation_paused">Paused. The passages already recorded stay ready to hear.</string>
     <string name="settings_chapters">Chapters read aloud</string>
     <string name="settings_chapters_note">Choose chapters for narration. Your reading text stays available.</string>
     <string name="first_chapters">First chapters</string>

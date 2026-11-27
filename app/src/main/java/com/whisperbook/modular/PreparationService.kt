@@ -70,6 +70,7 @@ class PreparationService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val first = WorkProgress.step("You can keep reading while audio is prepared.")
         notice.bookId = intent?.getStringExtra("book_id") ?: composition.currentBookId()
+        notice.action = notice.bookId?.let { GenerationPause.noticeAction(this, 10, it) }
         startForeground(10, notice.build(first))
         notice.started(first)
         val waitForImport = intent?.getIntExtra("wait_for_import_pid", 0) ?: 0
@@ -81,6 +82,14 @@ class PreparationService : Service() {
         ) {
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf(startId)
+            return START_NOT_STICKY
+        }
+        // A paused story starts again only when the listener lifts the pause (GenerationPause).
+        if (GenerationPause.paused(composition.home, expectedBook ?: composition.currentBookId())) {
+            if (job == null || job?.isCompleted == true) {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf(startId)
+            }
             return START_NOT_STICKY
         }
         if (waitForImport == 0 && ChapterPipeline.running(this, "import")) {
@@ -103,12 +112,19 @@ class PreparationService : Service() {
     }
 
     private fun begin(voice: String?, waitForImport: Int = 0, chapterAttempt: String? = null, expectedBook: String? = null) {
+        // A restart for the next chapter does not outlast the listener's pause.
+        if (GenerationPause.paused(composition.home, expectedBook ?: composition.currentBookId())) {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+            return
+        }
         handedOff = false
         noticePlace = null
         noticeWithin = null
         placeSelection = null
         preparingBookId = expectedBook ?: composition.currentBookId()
         notice.bookId = preparingBookId
+        notice.action = preparingBookId?.let { GenerationPause.noticeAction(this, 10, it) }
         keepAwake.hold()
         // A step that needs a server which cannot be reached waits and tries again until this stops.
         var waitRecorded = false
@@ -187,6 +203,8 @@ class PreparationService : Service() {
         server: String? = null) {
         if (preparingBookId != null && composition.currentBookId() != preparingBookId)
             return
+        // Paused: the pause writes the status, and a run that is ending says nothing after it.
+        if (GenerationPause.paused(composition.home, preparingBookId)) return
         val file = File(composition.home, "preparation.json")
         NativeComposition.atomic(
             file,
