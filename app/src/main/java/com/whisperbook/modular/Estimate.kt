@@ -282,6 +282,18 @@ internal object Estimates {
         return Suggestion(pick.module, other.module)
     }
 
+    /** A figure as the screen and the request show it: 25, 4.6, 0.6, 0.01. */
+    fun figure(x: Double): String =
+        String.format(
+            java.util.Locale.ROOT,
+            when {
+                x >= 10 -> "%.0f"
+                x >= 0.1 -> "%.1f"
+                else -> "%.2f"
+            },
+            x,
+        )
+
     fun suggestVoice(rtf: Double?): VoiceAdvice =
         when {
             rtf == null -> VoiceAdvice.Unknown

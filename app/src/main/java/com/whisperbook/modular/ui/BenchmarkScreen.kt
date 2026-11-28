@@ -16,6 +16,10 @@ import androidx.compose.ui.semantics.semantics
 import com.whisperbook.modular.Benchmark
 import com.whisperbook.modular.BenchmarkResult
 import com.whisperbook.modular.CastRouting
+import com.whisperbook.modular.EstimateResult
+import com.whisperbook.modular.Estimates
+import com.whisperbook.modular.QuickEstimate
+import com.whisperbook.modular.Source
 import com.whisperbook.modular.PackResult
 import com.whisperbook.modular.R
 import com.whisperbook.modular.RequestKind
@@ -29,6 +33,14 @@ internal sealed interface RowValue {
     data object NotInstalled : RowValue
     data object NotOnThisPhone : RowValue
     data object NotRun : RowValue
+
+    /** The quick estimate's figure and range, in seconds. */
+    data class Estimated(val seconds: Double, val low: Double, val high: Double) : RowValue
+
+    data object NotCalibrated : RowValue
+
+    /** The NPU on a SoC that has no model yet. */
+    data object NoModel : RowValue
 }
 
 internal data class BenchmarkRow(
@@ -38,6 +50,8 @@ internal data class BenchmarkRow(
     val agreement: Double?,
     /** The CPU pack: the others are compared with it. */
     val reference: Boolean,
+    /** False for a pack that is not installed but has an estimate. */
+    val installed: Boolean = true,
 )
 
 internal object BenchmarkRows {
@@ -45,26 +59,35 @@ internal object BenchmarkRows {
      * One row per pack, in [Benchmark.ORDER]. What the phone has now wins over the last run: a pack
      * removed or never installed says so even if it ran before.
      */
-    fun build(plan: List<PackResult>, last: BenchmarkResult?): List<BenchmarkRow> {
+    fun build(plan: List<PackResult>, last: BenchmarkResult?, estimate: EstimateResult? = null): List<BenchmarkRow> {
         val ran = last?.results.orEmpty().associateBy { it.module }
+        val guessed = estimate?.rows.orEmpty().associateBy { it.module }
         return plan.map { now ->
             val before = ran[now.module]
+            val installed = now.state != RunState.NotInstalled
+            val guess = guessed[now.module]
             val value =
-                when (now.state) {
-                    RunState.NotInstalled -> RowValue.NotInstalled
-                    RunState.NotOnThisPhone -> RowValue.NotOnThisPhone
-                    else ->
-                        when {
-                            before?.state == RunState.Failed -> RowValue.Failed
-                            before?.state == RunState.Done && before.seconds != null -> RowValue.Seconds(before.seconds)
-                            else -> RowValue.NotRun
-                        }
+                when {
+                    now.state == RunState.NotOnThisPhone -> RowValue.NotOnThisPhone
+                    // A measurement wins over an estimate.
+                    installed && before?.state == RunState.Failed -> RowValue.Failed
+                    installed && before?.state == RunState.Done && before.seconds != null ->
+                        RowValue.Seconds(before.seconds)
+                    guess?.source == Source.Estimated && guess.seconds != null ->
+                        RowValue.Estimated(guess.seconds, guess.low ?: guess.seconds, guess.high ?: guess.seconds)
+                    // Installing would not help: there is no model for this SoC.
+                    guess?.source == Source.NoModel -> RowValue.NoModel
+                    !installed -> RowValue.NotInstalled
+                    guess?.source == Source.NotCalibrated -> RowValue.NotCalibrated
+                    guess?.source == Source.Failed -> RowValue.Failed
+                    else -> RowValue.NotRun
                 }
             BenchmarkRow(
                 now.module,
                 value,
                 agreement = before?.agreement.takeIf { value is RowValue.Seconds },
                 reference = now.module == CastRouting.RANKER,
+                installed = installed,
             )
         }
     }
@@ -86,6 +109,14 @@ internal data class BenchmarkModel(
     val noMailApp: Boolean,
     /** The build has no address for requests (a debug build without one). */
     val noAddress: Boolean,
+    /** What the quick estimate is timing now, or null. */
+    val estimating: QuickEstimate.Step? = null,
+    val voices: List<VoiceRow> = emptyList(),
+    val suggestions: List<Suggest> = emptyList(),
+    /** The last estimate was made with another calibration. */
+    val estimateStale: Boolean = false,
+    /** Download sizes by module, as Offline models shows them. */
+    val sizes: Map<String, String> = emptyMap(),
 )
 
 internal class BenchmarkActions(
@@ -95,6 +126,11 @@ internal class BenchmarkActions(
     val onUse: (String) -> Unit,
     val onRequest: () -> Unit,
     val onCopy: () -> Unit,
+    val onEstimate: () -> Unit = {},
+    /** Opens Offline models at this pack. */
+    val onOpenPack: (String) -> Unit = {},
+    /** Turns a voice pack on (true) or off (false) for new books. */
+    val onVoice: (String, Boolean) -> Unit = { _, _ -> },
 )
 
 @Composable
@@ -106,6 +142,25 @@ internal fun packName(module: String): String =
             else -> R.string.benchmark_pack_cpu
         }
     )
+
+@Composable
+internal fun voiceName(module: String): String =
+    stringResource(
+        when (module) {
+            "voice-fr" -> R.string.benchmark_voice_fr
+            Estimates.SYSTEM_VOICE -> R.string.benchmark_voice_system
+            else -> R.string.benchmark_voice_en
+        }
+    )
+
+/** A pack's name, ranker or voice. */
+@Composable
+private fun anyPackName(module: String): String =
+    if (module == "voice" || module == "voice-fr") voiceName(module) else packName(module)
+
+@Composable
+private fun language(module: String): String =
+    stringResource(if (module == "voice-fr") R.string.benchmark_language_fr else R.string.benchmark_language_en)
 
 /** "CPU", "GPU" or "NPU", as the Use button names it. */
 internal fun accelerator(module: String): String =
@@ -132,8 +187,30 @@ internal fun BenchmarkScreen(model: BenchmarkModel, actions: BenchmarkActions, n
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(Measure.GapSmall)) {
                 Text(stringResource(R.string.benchmark_phone, model.phone), style = Type.Note, color = wb.text)
-                if (model.running == null) {
-                    PrimaryButton(stringResource(R.string.benchmark_run), actions.onRun, Modifier.fillMaxWidth())
+                val idle = model.running == null && model.estimating == null
+                if (model.estimating != null) {
+                    Text(
+                        stringResource(
+                            if (model.estimating == QuickEstimate.Step.SystemVoice) R.string.benchmark_estimating_voice
+                            else R.string.benchmark_estimating_probes
+                        ),
+                        style = Type.Row,
+                        color = wb.ink,
+                    )
+                } else if (model.running == null) {
+                    PrimaryButton(
+                        stringResource(R.string.benchmark_estimate),
+                        actions.onEstimate,
+                        Modifier.fillMaxWidth(),
+                        enabled = idle,
+                    )
+                    Text(stringResource(R.string.benchmark_estimate_note), style = Type.Secondary, color = wb.soft)
+                    OutlineButton(
+                        stringResource(R.string.benchmark_run),
+                        actions.onRun,
+                        Modifier.fillMaxWidth(),
+                        enabled = idle,
+                    )
                     Text(stringResource(R.string.benchmark_run_note), style = Type.Secondary, color = wb.soft)
                 } else {
                     Text(
@@ -155,6 +232,20 @@ internal fun BenchmarkScreen(model: BenchmarkModel, actions: BenchmarkActions, n
                 model.rows.forEach { ResultLine(it) }
                 Hairline()
             }
+            if (model.voices.isNotEmpty())
+                Column {
+                    Text(
+                        stringResource(R.string.benchmark_voices),
+                        style = Type.Label,
+                        color = wb.soft,
+                        modifier = Modifier.padding(bottom = Measure.GapTight).semantics { heading() },
+                    )
+                    model.voices.forEach { VoiceLine(it) }
+                    Hairline()
+                }
+            if (model.estimateStale)
+                Text(stringResource(R.string.benchmark_estimate_stale), style = Type.Secondary, color = wb.ink)
+            if (model.suggestions.isNotEmpty()) Suggestions(model, actions)
             model.best?.let { best ->
                 Column(verticalArrangement = Arrangement.spacedBy(Measure.GapSmall)) {
                     Text(stringResource(R.string.benchmark_fastest, packName(best)), style = Type.Row, color = wb.ink)
@@ -182,12 +273,24 @@ private fun ResultLine(row: BenchmarkRow) {
         ) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Measure.GapHair)) {
                 Text(packName(row.module), style = Type.Row, color = wb.ink)
+                val v = row.value
                 val note =
                     when {
-                        row.value is RowValue.NotInstalled -> stringResource(R.string.benchmark_not_installed)
-                        row.reference && row.value is RowValue.Seconds -> stringResource(R.string.benchmark_reference)
+                        v is RowValue.NotInstalled -> stringResource(R.string.benchmark_not_installed)
+                        v is RowValue.Estimated -> {
+                            val range =
+                                stringResource(R.string.benchmark_estimate_range, Estimates.figure(v.low), Estimates.figure(v.high))
+                            if (row.installed) range
+                            else "$range · ${stringResource(R.string.benchmark_not_installed_short)}"
+                        }
+                        row.reference && v is RowValue.Seconds ->
+                            stringResource(R.string.benchmark_measured_with, stringResource(R.string.benchmark_reference))
                         row.agreement != null ->
-                            stringResource(R.string.benchmark_agreement, Math.round(row.agreement * 100).toInt())
+                            stringResource(
+                                R.string.benchmark_measured_with,
+                                stringResource(R.string.benchmark_agreement, Math.round(row.agreement * 100).toInt()),
+                            )
+                        v is RowValue.Seconds -> stringResource(R.string.benchmark_measured)
                         else -> null
                     }
                 note?.let { Text(it, style = Type.Secondary, color = wb.soft) }
@@ -196,13 +299,135 @@ private fun ResultLine(row: BenchmarkRow) {
                 when (val v = row.value) {
                     is RowValue.Seconds ->
                         stringResource(R.string.benchmark_seconds, String.format(Locale.ROOT, "%.1f", v.seconds))
+                    is RowValue.Estimated -> stringResource(R.string.benchmark_about_seconds, Estimates.figure(v.seconds))
                     RowValue.Failed -> stringResource(R.string.benchmark_failed)
                     RowValue.NotOnThisPhone -> stringResource(R.string.benchmark_not_on_phone)
+                    RowValue.NotCalibrated -> stringResource(R.string.benchmark_not_calibrated)
+                    RowValue.NoModel -> stringResource(R.string.benchmark_no_model)
                     RowValue.NotRun, RowValue.NotInstalled -> stringResource(R.string.benchmark_not_run)
                 },
                 style = Type.Secondary,
-                color = if (row.value is RowValue.Seconds) wb.ink else wb.soft,
+                color = if (row.value is RowValue.Seconds || row.value is RowValue.Estimated) wb.ink else wb.soft,
             )
+        }
+    }
+}
+
+@Composable
+private fun VoiceLine(row: VoiceRow) {
+    Column {
+        Hairline()
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = Measure.Touch).padding(vertical = Measure.GapSmall),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Measure.GapItem),
+        ) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Measure.GapHair)) {
+                Text(voiceName(row.module), style = Type.Row, color = wb.ink)
+                row.advice?.let { advice ->
+                    val meaning =
+                        when (advice) {
+                            com.whisperbook.modular.VoiceAdvice.Neural -> R.string.benchmark_voice_neural
+                            com.whisperbook.modular.VoiceAdvice.NeuralPrepareAhead -> R.string.benchmark_voice_prepare
+                            com.whisperbook.modular.VoiceAdvice.SystemVoice -> R.string.benchmark_voice_slow
+                            com.whisperbook.modular.VoiceAdvice.Unknown -> null
+                        }
+                    meaning?.let { Text(stringResource(it), style = Type.Secondary, color = wb.soft) }
+                }
+                val v = row.value
+                if (v is VoiceValue.Rtf)
+                    Text(
+                        if (v.measured) stringResource(R.string.benchmark_measured)
+                        else if (row.low != null && row.high != null)
+                            stringResource(R.string.benchmark_rtf_range, Estimates.figure(row.low), Estimates.figure(row.high))
+                        else stringResource(R.string.benchmark_estimate),
+                        style = Type.Secondary,
+                        color = wb.soft,
+                    )
+            }
+            Text(
+                when (val v = row.value) {
+                    is VoiceValue.Rtf ->
+                        stringResource(
+                            if (v.measured) R.string.benchmark_rtf else R.string.benchmark_rtf_about,
+                            Estimates.figure(v.rtf),
+                        )
+                    VoiceValue.NotCalibrated -> stringResource(R.string.benchmark_not_calibrated)
+                    VoiceValue.Failed -> stringResource(R.string.benchmark_failed)
+                    VoiceValue.NotRun -> stringResource(R.string.benchmark_not_run)
+                },
+                style = Type.Secondary,
+                color = if (row.value is VoiceValue.Rtf) wb.ink else wb.soft,
+            )
+        }
+    }
+}
+
+@Composable
+private fun Suggestions(model: BenchmarkModel, actions: BenchmarkActions) {
+    val idle = model.running == null && model.estimating == null
+    Column(verticalArrangement = Arrangement.spacedBy(Measure.GapParagraph)) {
+        Text(
+            stringResource(R.string.benchmark_suggested),
+            style = Type.Label,
+            color = wb.soft,
+            modifier = Modifier.semantics { heading() },
+        )
+        model.suggestions.forEach { s ->
+            Column(verticalArrangement = Arrangement.spacedBy(Measure.GapTight)) {
+                when (s) {
+                    is Suggest.Download -> {
+                        Text(
+                            stringResource(
+                                R.string.benchmark_suggest_download,
+                                anyPackName(s.module),
+                                model.sizes[s.module] ?: Packs.size(s.bytes),
+                            ),
+                            style = Type.Row,
+                            color = wb.ink,
+                        )
+                        s.aboutTheSameAs?.let {
+                            Text(
+                                stringResource(R.string.benchmark_suggest_about_same, anyPackName(it)),
+                                style = Type.Secondary,
+                                color = wb.soft,
+                            )
+                        }
+                        OutlineButton(
+                            stringResource(R.string.benchmark_open_models),
+                            { actions.onOpenPack(s.module) },
+                            Modifier.fillMaxWidth(),
+                            enabled = idle,
+                        )
+                    }
+                    is Suggest.SystemVoice -> {
+                        Text(
+                            stringResource(R.string.benchmark_suggest_system, voiceName(s.module)),
+                            style = Type.Row,
+                            color = wb.ink,
+                        )
+                        OutlineButton(
+                            stringResource(R.string.benchmark_use_system, language(s.module)),
+                            { actions.onVoice(s.module, false) },
+                            Modifier.fillMaxWidth(),
+                            enabled = idle,
+                        )
+                    }
+                    is Suggest.NeuralVoice -> {
+                        Text(
+                            stringResource(R.string.benchmark_suggest_neural, voiceName(s.module)),
+                            style = Type.Row,
+                            color = wb.ink,
+                        )
+                        OutlineButton(
+                            stringResource(R.string.benchmark_use_neural, voiceName(s.module)),
+                            { actions.onVoice(s.module, true) },
+                            Modifier.fillMaxWidth(),
+                            enabled = idle,
+                        )
+                    }
+                }
+            }
         }
     }
 }

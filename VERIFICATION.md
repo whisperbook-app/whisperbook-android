@@ -1,5 +1,34 @@
 # Verification — 2026-11-28
 
+## 1.8.3 / code 117 — the Benchmark screen's quick estimate, voices and suggestions, 2026-11-28
+
+Task 6 of benchmark part 2 (rune `docs/plan/2026-11-27-quick-estimate-plan.md`). The listener now sees the quick estimate.
+
+**What changes on Settings → Benchmark:**
+- **Two buttons:** "Quick estimate" ("About 15 seconds. Nothing is downloaded, and nothing in your library changes.") and "Full benchmark" ("Times the models installed on this phone, a few minutes…"), which replaces part 1's "About a minute".
+- **While an estimate runs,** the screen says what is being timed: the character model's sample, then this phone's own voice. The two runs never overlap (`EstimateSession` and `BenchmarkSession` refuse each other).
+- **"Characters (English)":** each ranker row shows a measurement ("Measured", "Measured · Reference", "Measured · 99% same answers") or an estimate ("about 41 s", "Estimate, 33 to 52 s"). A pack that is not installed shows its estimate with "Not installed". Rows with no figure say "Not calibrated yet", "No model for this phone yet", "Not on this phone" or "Failed".
+- **"Voice":** the English voice, the French voices and this phone's own voice, each with "about 0.4× real time" or a measured figure, and what it means for listening: keeps well ahead; keeps up, but a chapter may prepare first; slower than listening.
+- **"Suggested":**
+  - the fastest ranker pack when it is not installed, "Download the …: 325.3 MB." with "About as fast here as the …, and a smaller download." when two ranges overlap, and "Open Offline models" at that pack;
+  - per neural voice: the phone's voice for new books when it would not keep up, switching it on when it keeps up but is off, or downloading it.
+  - Nothing changes without the tap.
+- **The request email** carries the estimate, each row marked "estimate" or "measured", and the probe milliseconds. A failed row says "failed" without its message, which can hold a path.
+
+**Changed from the plan:** an NPU with no model for the SoC reads "No model for this phone yet" even when its pack is not installed, since installing would not help.
+
+**Checked here:**
+- `scripts/build-android.sh testDebugUnitTest lintDebug assembleDebug assembleDebugAndroidTest --offline`: **455 JVM tests, 0 failures**; lint **0 errors, 8 warnings**. `app-debug.apk` 67,206,584 bytes, SHA-256 `352b7a5f6335f017a3c392127c62b55eac47092927eb8272528cb9e4f963c8bf`.
+  - New: `BenchmarkEstimateRowsTest` 10 (estimate and measured labels, uncalibrated rows, "no model" and failed rows, voice rows and advice, download and voice suggestions, "about the same"), and `NpuRequestTest` 2 (the estimate in the body, no path; "No quick estimate yet.").
+- **Emulator** (`emulator-5580`): `QuickEstimateAcceptanceTest` 7 of 7, `ProbeAcceptanceTest` 5 of 5, `EstimateJsonTest` 3 of 3, `BenchmarkAcceptanceTest` 9 of 9.
+- **Seen on the emulator's screen** (1080 × 2400):
+  - the debug previews `benchmark-estimate` (light; an SM8650 with the GPU fastest and not installed: "Download the English speaker ranker (GPU): 325.3 MB."), `benchmark-estimate-gpu-loses` (light; a 6T-shaped estimate: the CPU fastest and installed, so no download; the English voice at about 1.3× suggests this phone's voice), `benchmark-mixed` (night; the CPU measured 38.6 s beside the estimates) and `benchmark-estimating` (night; "Timing a small part of the character model…");
+  - one real run from Settings → Benchmark → Quick estimate. The estimate was written at the tap (CPU probe 37.7 ms). The screen showed the CPU pack's earlier measurement (4.5 s, "Measured · Reference"), GPU and NPU "Not on this phone", both neural voices "Not calibrated yet", this phone's voice "0.01× real time, Measured", no suggestion, and the faster-model request.
+  - Night mode was switched on for the previews and back off.
+- Two copy fixes after looking: "Download the … (GPU) (325.3 MB)." became "…: 325.3 MB."; more space between suggestions.
+
+**Not checked:** a phone; a mail app with the estimate in the draft; any real ratio (the table is still a placeholder, so on a real phone every probed row reads "Not calibrated yet" until Task 8).
+
 ## 1.8.2 / code 116 — the quick estimate's runner, 2026-11-28
 
 Task 5 of benchmark part 2 (rune `docs/plan/2026-11-27-quick-estimate-plan.md`). The listener still sees nothing new: the screen is Task 6.

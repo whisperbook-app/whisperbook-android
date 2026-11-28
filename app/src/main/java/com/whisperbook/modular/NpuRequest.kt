@@ -54,7 +54,7 @@ internal object NpuRequest {
         }
 
     /** Plain text. A failed pack is named without its error message, which can hold a path. */
-    fun body(facts: DeviceFacts, last: BenchmarkResult?): String = buildString {
+    fun body(facts: DeviceFacts, last: BenchmarkResult?, estimate: EstimateResult? = null): String = buildString {
         appendLine("Phone: ${facts.manufacturer} ${facts.model}")
         appendLine("SoC: ${soc(facts)}")
         appendLine("Android SDK: ${facts.sdk}")
@@ -79,12 +79,44 @@ internal object NpuRequest {
                     }
                 appendLine("${r.module}: $value")
             }
+        appendLine()
+        if (estimate == null) appendLine("No quick estimate yet.")
+        else {
+            appendLine("Quick estimate (calibration ${estimate.calibrationVersion}):")
+            for (r in estimate.rows) appendLine("${r.module}: ${describe(r)}")
+            estimate.probeMs["cpu"]?.let { appendLine(String.format(Locale.ROOT, "CPU probe: %.1f ms", it)) }
+            estimate.probeMs["gpu"]?.let { appendLine(String.format(Locale.ROOT, "GPU probe: %.1f ms", it)) }
+        }
         if (kind(facts.socMaker) == RequestKind.Faster) {
             appendLine()
             appendLine("This phone has no NPU or GPU support in the app yet.")
         }
         appendLine()
         appendLine("You can add anything before sending.")
+    }
+
+    /** One estimate row as plain text; a failure's message is left out, as it can hold a path. */
+    private fun describe(r: Estimate): String {
+        val f = Estimates::figure
+        return when (r.source) {
+            Source.Estimated,
+            Source.Measured -> {
+                val tag = if (r.source == Source.Measured) "measured" else "estimate"
+                val about = if (r.source == Source.Estimated) "about " else ""
+                when {
+                    r.seconds != null ->
+                        if (r.source == Source.Estimated && r.low != null && r.high != null && r.low != r.high)
+                            "about ${f(r.seconds)} s (${f(r.low)}-${f(r.high)} s), $tag"
+                        else "$about${f(r.seconds)} s, $tag"
+                    r.rtf != null -> "$about${f(r.rtf)}x real time, $tag"
+                    else -> tag
+                }
+            }
+            Source.NoModel -> "no model"
+            Source.NotCalibrated -> "not calibrated"
+            Source.NotOnThisPhone -> "not on this phone"
+            Source.Failed -> "failed"
+        }
     }
 
     /**
@@ -98,9 +130,9 @@ internal object NpuRequest {
     }
 
     /** A `mailto:` draft; with no address, one with no recipient. */
-    fun intent(address: String, facts: DeviceFacts, last: BenchmarkResult?): Intent =
-        Intent(Intent.ACTION_SENDTO, mailto(address, subject(facts), body(facts, last)).toUri())
+    fun intent(address: String, facts: DeviceFacts, last: BenchmarkResult?, estimate: EstimateResult? = null): Intent =
+        Intent(Intent.ACTION_SENDTO, mailto(address, subject(facts), body(facts, last, estimate)).toUri())
             .apply { if (address.isNotBlank()) putExtra(Intent.EXTRA_EMAIL, arrayOf(address)) }
             .putExtra(Intent.EXTRA_SUBJECT, subject(facts))
-            .putExtra(Intent.EXTRA_TEXT, body(facts, last))
+            .putExtra(Intent.EXTRA_TEXT, body(facts, last, estimate))
 }

@@ -109,4 +109,40 @@ class NpuRequestTest {
         )
         assertEquals("mailto:?subject=s&body=b", NpuRequest.mailto("", "s", "b"))
     }
+    @Test
+    fun request_body_marks_estimates() {
+        val estimate =
+            EstimateResult(
+                listOf(
+                    Estimate(RANKER, 25.0, 20.0, 31.0, source = Source.Estimated),
+                    Estimate(RANKER_GPU, source = Source.NotOnThisPhone),
+                    Estimate(RANKER_NPU, source = Source.NoModel),
+                    Estimate("voice", low = 0.4, high = 0.8, rtf = 0.6, source = Source.Estimated),
+                    Estimate("voice-fr", source = Source.Failed, note = "/data/user/0/x/probe-cpu.onnx: not the CPU probe"),
+                    Estimates.systemVoice(0.3, 41.9),
+                ),
+                "1.8.3",
+                1,
+                1,
+                0,
+                mapOf("cpu" to 37.1),
+            )
+        val body = NpuRequest.body(facts(), last, estimate)
+        assertTrue(body, body.contains("Quick estimate (calibration 1):"))
+        assertTrue(body, body.contains("cast-ranker: about 25 s (20-31 s), estimate"))
+        assertTrue(body, body.contains("cast-ranker-npu: no model"))
+        assertTrue(body, body.contains("voice: about 0.6x real time, estimate"))
+        assertTrue(body, body.contains("voice-fr: failed"))
+        assertTrue(body, body.contains("system-voice: 0.01x real time, measured"))
+        assertTrue(body, body.contains("CPU probe: 37.1 ms"))
+        // A failure's message can hold a path: it is not sent.
+        assertFalse(body, body.contains("/data/"))
+        assertTrue(body.endsWith("You can add anything before sending.\n"))
+    }
+
+    @Test
+    fun body_without_estimate() {
+        assertTrue(NpuRequest.body(facts(), last, null).contains("No quick estimate yet."))
+    }
+
 }

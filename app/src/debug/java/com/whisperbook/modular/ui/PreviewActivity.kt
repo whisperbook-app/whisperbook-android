@@ -497,6 +497,62 @@ private fun Sample(screen: String) {
                 none,
             )
         }
+        "benchmark-estimate", "benchmark-estimate-gpu-loses", "benchmark-mixed", "benchmark-estimating" -> {
+            val cpu = com.whisperbook.modular.CastRouting.RANKER
+            val gpu = com.whisperbook.modular.CastRouting.RANKER_GPU
+            val npu = com.whisperbook.modular.CastRouting.RANKER_NPU
+
+            fun e(m: String, v: Double, lo: Double, hi: Double) = com.whisperbook.modular.Estimate(m, v, lo, hi, source = com.whisperbook.modular.Source.Estimated)
+            fun r(m: String, v: Double, lo: Double, hi: Double) =
+                com.whisperbook.modular.Estimate(m, low = lo, high = hi, rtf = v, source = com.whisperbook.modular.Source.Estimated)
+            val loses = screen == "benchmark-estimate-gpu-loses"
+            val rows =
+                listOf(
+                    if (loses) e(cpu, 25.0, 20.0, 31.0) else e(cpu, 41.0, 33.0, 52.0),
+                    if (loses) e(gpu, 140.0, 100.0, 190.0) else e(gpu, 18.0, 14.0, 23.0),
+                    com.whisperbook.modular.Estimate(npu, source = com.whisperbook.modular.Source.NoModel),
+                    if (loses) r("voice", 1.3, 1.0, 1.7) else r("voice", 0.35, 0.28, 0.45),
+                    if (loses) r("voice-fr", 0.8, 0.6, 1.0) else r("voice-fr", 0.4, 0.3, 0.5),
+                    com.whisperbook.modular.Estimates.systemVoice(0.6, 41.9),
+                )
+            val estimate = com.whisperbook.modular.EstimateResult(rows, "1.8.3", 1, 1, 0, mapOf("cpu" to 37.1))
+            val done = com.whisperbook.modular.PackState.Done
+            val notInstalled = com.whisperbook.modular.PackState.NotInstalled
+            val plan =
+                listOf(
+                    com.whisperbook.modular.PackResult(cpu, done),
+                    com.whisperbook.modular.PackResult(gpu, notInstalled),
+                    com.whisperbook.modular.PackResult(npu, notInstalled),
+                )
+            val last =
+                if (screen == "benchmark-mixed")
+                    com.whisperbook.modular.BenchmarkResult(
+                        listOf(com.whisperbook.modular.PackResult(cpu, done, seconds = 38.6)),
+                        "1.8.3",
+                        0,
+                    )
+                else null
+            val downloads = mapOf(cpu to 605_300_000L, gpu to 325_300_000L, npu to 589_100_000L, "voice" to 145_300_000L, "voice-fr" to 134_400_000L)
+            BenchmarkScreen(
+                BenchmarkModel(
+                    phone = if (loses) "SDM845 (QTI) · Android 11" else "SM8650 (QTI) · Android 15",
+                    running = null,
+                    message = null,
+                    rows = BenchmarkRows.build(plan, last, estimate),
+                    best = null,
+                    request = com.whisperbook.modular.RequestKind.Npu,
+                    noMailApp = false,
+                    noAddress = false,
+                    estimating = if (screen == "benchmark-estimating") com.whisperbook.modular.QuickEstimate.Step.Probes else null,
+                    voices = VoiceRows.build(estimate),
+                    suggestions =
+                        BenchmarkSuggestions.build(estimate, last, { it == cpu || it == "voice" }, { true }, downloads),
+                    sizes = downloads.mapValues { Packs.size(it.value) },
+                ),
+                BenchmarkActions({}, {}, {}, {}, {}, {}),
+                none,
+            )
+        }
         "models" -> ModelsScreen(Packs.build(SampleState.packs), modelsActions, none)
         "model-pack", "model-pack-working" -> {
             val model = Packs.build(if (screen == "model-pack") SampleState.packs else SampleState.packsWorking)

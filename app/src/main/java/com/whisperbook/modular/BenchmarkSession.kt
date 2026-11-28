@@ -40,7 +40,7 @@ internal object BenchmarkSession {
 
     /** Starts a run unless [playing] or a worker is busy; [beforeRun] empties the player. */
     fun start(context: Context, playing: Boolean, beforeRun: () -> Unit) {
-        if (running) return
+        if (running || EstimateSession.running) return
         val app = context.applicationContext
         job =
             scope.launch {

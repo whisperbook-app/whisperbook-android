@@ -31,6 +31,10 @@ import com.whisperbook.modular.Benchmark
 import com.whisperbook.modular.BenchmarkResult
 import com.whisperbook.modular.BenchmarkRunner
 import com.whisperbook.modular.BenchmarkSession
+import com.whisperbook.modular.Calibration
+import com.whisperbook.modular.EstimateResult
+import com.whisperbook.modular.EstimateSession
+import com.whisperbook.modular.Estimates
 import com.whisperbook.modular.BuildConfig
 import com.whisperbook.modular.ChapterPipeline
 import com.whisperbook.modular.CompanionClient
@@ -156,6 +160,11 @@ internal fun MainActivity.ReaderHost() {
     var benchmarkBest by remember { mutableStateOf<String?>(null) }
     var benchmarkNote by remember { mutableStateOf<String?>(null) }
     var benchmarkNoMail by remember { mutableStateOf(false) }
+    // The quick estimate: the last one, what it suggests, and whether its calibration is current.
+    var benchmarkEstimate by remember { mutableStateOf<EstimateResult?>(null) }
+    var benchmarkSuggestions by remember { mutableStateOf<List<Suggest>>(emptyList()) }
+    var benchmarkStale by remember { mutableStateOf(false) }
+    var benchmarkSizes by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     val benchmark = remember { BenchmarkRunner(composition, modelPacks) }
     val benchmarkPhone = remember {
         listOfNotNull(
@@ -166,7 +175,7 @@ internal fun MainActivity.ReaderHost() {
             )
             .joinToString(" · ")
     }
-    LaunchedEffect(nav.current == Screen.Benchmark, packsChanged, BenchmarkSession.changes) {
+    LaunchedEffect(nav.current == Screen.Benchmark, packsChanged, BenchmarkSession.changes, EstimateSession.changes) {
         if (nav.current == Screen.Benchmark)
             withContext(Dispatchers.IO) {
                 val plan = benchmark.plan()
@@ -182,6 +191,16 @@ internal fun MainActivity.ReaderHost() {
                 benchmarkPlan = plan
                 benchmarkLast = last
                 benchmarkBest = last?.let { Benchmark.recommend(it.results) }?.takeIf { it != inUse }
+                val estimate = QuickEstimate(composition).last()
+                val downloads =
+                    (Benchmark.ORDER + listOf("voice", "voice-fr")).associateWith { modelPacks.total(it) }
+                benchmarkEstimate = estimate
+                benchmarkSizes = downloads.mapValues { Packs.size(it.value) }
+                benchmarkSuggestions =
+                    BenchmarkSuggestions.build(estimate, last, modelPacks::installed, modelPacks::selected, downloads)
+                benchmarkStale =
+                    estimate != null && runCatching { Estimates.stale(estimate, Calibration.load(this@ReaderHost)) }
+                        .getOrDefault(false)
             }
     }
     var openPack by rememberSaveable { mutableStateOf<String?>(null) }
@@ -1025,14 +1044,19 @@ internal fun MainActivity.ReaderHost() {
                 BenchmarkModel(
                     phone = benchmarkPhone,
                     running = BenchmarkSession.module,
-                    message = benchmarkNote ?: BenchmarkSession.message,
-                    rows = BenchmarkRows.build(benchmarkPlan, benchmarkLast),
+                    message = benchmarkNote ?: BenchmarkSession.message ?: EstimateSession.message,
+                    rows = BenchmarkRows.build(benchmarkPlan, benchmarkLast, benchmarkEstimate),
                     best = benchmarkBest,
                     request =
                         NpuRequest.kind(CastRouting.deviceSocManufacturer())
                             .takeIf { NpuRequest.shown(CastRouting.deviceSoc()) },
                     noMailApp = benchmarkNoMail,
                     noAddress = BuildConfig.NPU_REQUEST_EMAIL.isBlank(),
+                    estimating = EstimateSession.step,
+                    voices = VoiceRows.build(benchmarkEstimate),
+                    suggestions = benchmarkSuggestions,
+                    estimateStale = benchmarkStale,
+                    sizes = benchmarkSizes,
                 ),
                 BenchmarkActions(
                     onBack = { nav.back() },
@@ -1048,7 +1072,12 @@ internal fun MainActivity.ReaderHost() {
                     },
                     onRequest = {
                         val intent =
-                            NpuRequest.intent(BuildConfig.NPU_REQUEST_EMAIL, DeviceFacts.read(), benchmarkLast)
+                            NpuRequest.intent(
+                                BuildConfig.NPU_REQUEST_EMAIL,
+                                DeviceFacts.read(),
+                                benchmarkLast,
+                                benchmarkEstimate,
+                            )
                         try {
                             startActivity(intent)
                         } catch (_: android.content.ActivityNotFoundException) {
@@ -1060,10 +1089,30 @@ internal fun MainActivity.ReaderHost() {
                             .setPrimaryClip(
                                 android.content.ClipData.newPlainText(
                                     NpuRequest.subject(DeviceFacts.read()),
-                                    NpuRequest.body(DeviceFacts.read(), benchmarkLast),
+                                    NpuRequest.body(DeviceFacts.read(), benchmarkLast, benchmarkEstimate),
                                 )
                             )
                         benchmarkNote = getString(R.string.benchmark_copied)
+                    },
+                    onEstimate = {
+                        benchmarkNote = null
+                        EstimateSession.start(this, playing)
+                    },
+                    onOpenPack = { module ->
+                        openPack = module
+                        nav.push(Screen.ModelPack)
+                    },
+                    onVoice = { module, neural ->
+                        modelPacks.select(module, neural)
+                        packsChanged++
+                        benchmarkNote =
+                            getString(
+                                R.string.benchmark_voice_used,
+                                getString(if (module == "voice-fr") R.string.benchmark_language_fr else R.string.benchmark_language_en),
+                                if (neural)
+                                    getString(if (module == "voice-fr") R.string.benchmark_voice_fr else R.string.benchmark_voice_en)
+                                else getString(R.string.benchmark_voice_system),
+                            )
                     },
                 ),
                 noticeBar,
