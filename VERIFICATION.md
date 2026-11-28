@@ -1,5 +1,27 @@
 # Verification — 2026-11-28
 
+## 1.8.5 / code 119 — documentation only: the English neural voice in the full benchmark, 2026-11-28
+
+Same code as 1.8.4 / 118. The owner's "Yes, use them" for the English voice pack's files on this Mac.
+
+**Setup:** the seven files of the English neural pack (Supertonic 3 int8) from the old whisper-book project (`app/src/main/assets/tts/sherpa-onnx-supertonic-3-tts-int8-2026-05-11/`, every SHA-256 matching `models/voice.json`). They were zipped, uncompressed, into this session's scratch folder; the old project was only read. The ZIP was put in the app's `files/model-provision/voice.zip` on `emulator-5580`, and `NeuralIntegrationTest#installPinnedPacks` imported it through `ModelPacks.import`, which checks each file against the catalog, then deleted it. That test then fails on its own last assertion, "Provide both exact French archives…": the French pack is not on this Mac and was not downloaded. The English pack stays installed on `emulator-5580` (`voice.installed`).
+
+**Checked on the emulator:**
+- `BenchmarkVoiceAcceptanceTest` **7 of 7**, with `neural_voices_are_timed_when_installed` now run, not skipped.
+- `BenchmarkAcceptanceTest` **9 of 9** (120.7 s, each run now timing Supertonic 3 too).
+- `QuickEstimateAcceptanceTest` 7 of 7.
+
+**Measured on the emulator** (Apple M5 host, ten English sentences):
+
+| Voice | Audio made | Synthesis time | Real-time factor |
+| --- | --- | --- | --- |
+| Supertonic 3 (neural) | 62.9 s | 8.04 s | 0.128 |
+| Phone's own voice (Google offline) | 51.7 s | 0.72 s | 0.014 |
+
+The voice bench measured Supertonic 3 at 0.10 on the Mac itself with two threads (`bench/voice-engines`), so the emulator figure is in line.
+
+**Not checked:** the French voices (no pack; a 134 MB download not asked for yet), and a phone.
+
 ## 1.8.4 / code 118 — voice generation in the full benchmark, 2026-11-28
 
 Task 7 of benchmark part 2 (rune `docs/plan/2026-11-27-quick-estimate-plan.md`).
