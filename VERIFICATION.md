@@ -1,5 +1,43 @@
 # Verification — 2026-11-28
 
+## 1.8.6 / code 120 — the quick estimate calibrated on the A024, 2026-11-28
+
+Task 8 of benchmark part 2 (rune `docs/plan/2026-11-27-quick-estimate-plan.md`). The owner chose **the A024 only** ("use only the a024"); the OnePlus 6T was not used.
+
+**What changes:** `assets/benchmark/calibration.json` version 2, `calibrated: true`, with the A024's ratios (full benchmark figure ÷ probe median ms, median of three rounds):
+
+| Path | Ratio (SM8735) |
+| --- | --- |
+| `cast-ranker` (CPU) | 0.072095 |
+| `cast-ranker-gpu` | 0.55681 |
+| `voice` (Supertonic 3, from the CPU probe) | 0.002472 |
+| `npu_measured` | 4.3 s (median of 5.6, 4.3, 4.3) |
+
+No ratio for `voice-fr`: the French pack is not on the phone, so that row still reads "Not calibrated yet". The version moves to 2 so an estimate saved with the placeholder reads as stale. `EstimateJsonTest.the_bundled_calibration_is_a_placeholder` becomes `the_bundled_calibration_is_the_a024s`.
+
+**Setup:** the owner's A024 (SM8735, QTI, Android 17), 1.8.5 (`.targets/app-1.8.5-apk/app-debug.apk` `85a8a799…`, signed `d296b24a`) installed with `adb install -r` over 1.7.9: data, open story and pack selection kept. On the phone already: the CPU, NPU and GPU ranker packs and the English voice. The 1.7.9 on the phone had been built from the unmerged `feature/gpu-pack-download` (its GPU catalog entry carries a download URL), so 1.8.5 read the GPU pack's marker as stale and showed it "Not installed"; the same `cast-ranker-gpu.zip` went in again through `ModelPacks.import` (`RankerAcceptanceTest#provisionRankerPacks`, 1.9 s, the objects already in the store), the test APK uninstalled afterwards, the selection unchanged. A `gpu-pack-download` build would now read the GPU pack as not installed until imported again. On battery throughout (57 % to 53 %), 23–26 °C.
+
+**Rounds:** three, 17:01–17:37. Each: app force-stopped, phone left idle 10 minutes (not rebooted: a reboot turns wireless debugging off), then on the screen Settings → Benchmark → Quick estimate (about 10 s), then Full benchmark (about 75 s), both result files pulled. The taps came from a script that taps only while the app is in front (a first attempt found another app in front and stopped without tapping).
+
+| Round | CPU probe | GPU probe | CPU full | GPU full | NPU full | Supertonic 3 | Phone's voice |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | 124.1 ms | 16.1 ms | 8.84 s | 9.52 s | 5.58 s | 19.06 s for 62.9 s (0.303) | 0.040 |
+| 2 | 122.8 ms | 17.6 ms | 8.85 s | 9.65 s | 4.31 s | 19.09 s for 62.9 s (0.303) | 0.039 |
+| 3 | 122.3 ms | 16.4 ms | 8.85 s | 9.14 s | 4.31 s | 19.13 s for 62.9 s (0.304) | 0.038 |
+
+The GPU agreed with the CPU on every line (100 %), the NPU on 99.3 %, in all three rounds.
+
+**Acceptance (design: within ±30 %, same suggestions):**
+- In-sample, each round with the three-round ratio: worst error 5.9 % (GPU, round 1); every measurement inside its range.
+- Leave-one-out, each round with the other two rounds' ratio: worst error 6.7 % (GPU, round 1); every measurement inside its range.
+- The NPU's figure against its own rounds: −23 % for round 1 (5.58 s), 0 % for the others.
+- With 1.8.6 on the phone, one more quick estimate (not cold, a few minutes after round 3): CPU 9.34 s against 8.85 measured (+5.5 %), GPU 9.50 against 9.14 (+4.0 %), NPU 4.3 against 4.31, Supertonic 3 0.32 against 0.304 (+5.3 %). From the estimates alone the suggestion is the NPU pack (no other range overlaps it) and the neural English voice (≤ 0.5), the same as from the measurements. With everything installed and selected, the screen shows no Suggested block, as designed.
+- The quick estimate's own system-voice figure, English and French sentences: 0.060 (round 1), 0.017, 0.014, 0.027 (1.8.6); the full benchmark's, English only: 0.038–0.040. Different texts, both far below 0.5: the same advice.
+
+**What this does not show:** the ratios come from one phone and are checked on that phone, so the errors above are run-to-run variation, not how well the estimate carries to another phone. The GPU probe is 7.5 times faster than the CPU probe here while the full GPU run is slower than the CPU's, so the GPU estimate rests on its ratio alone. Not measured: the French voices, any second phone, a run while charging.
+
+**Checked:** `scripts/build-android.sh testDebugUnitTest lintDebug assembleDebug assembleDebugAndroidTest --offline`: **455 JVM tests, 0 failures**; lint **0 errors, 8 warnings**. On `emulator-5580`: `EstimateJsonTest` 3 of 3, `QuickEstimateAcceptanceTest` 7 of 7. On the A024: the Benchmark screen after round 3 and after the 1.8.6 estimate, looked at (measured rows, "Not calibrated yet" for French only). `app-debug.apk` `5b0ace4c…`, in `.targets/app-1.8.6-apk/`; it is the build on the A024 now.
+
 ## 1.8.5 / code 119 — documentation only: the English neural voice in the full benchmark, 2026-11-28
 
 Same code as 1.8.4 / 118. The owner's "Yes, use them" for the English voice pack's files on this Mac.

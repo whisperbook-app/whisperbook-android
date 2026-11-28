@@ -5,11 +5,12 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.whisperbook.modular.CastRouting.RANKER
 import com.whisperbook.modular.CastRouting.RANKER_GPU
 import com.whisperbook.modular.CastRouting.RANKER_NPU
+import com.whisperbook.modular.Source.Estimated
 import com.whisperbook.modular.Source.Failed
 import com.whisperbook.modular.Source.NotCalibrated
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -66,10 +67,19 @@ class EstimateJsonTest {
     }
 
     @Test
-    fun the_bundled_calibration_is_a_placeholder() {
-        val table = Calibration.load(ApplicationProvider.getApplicationContext())
-        assertFalse(table.calibrated)
-        assertEquals(4.6, table.npuMeasured.getValue("SM8735"), 1e-9)
-        assertEquals(NotCalibrated, Estimates.ranker(RANKER, 40.0, "SM8650", table).source)
+    fun the_bundled_calibration_is_the_a024s() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val table = Calibration.load(context)
+        assertTrue(table.calibrated)
+        assertEquals(2, table.version)
+        assertEquals(ProbeFiles.manifest(context).getInt("version"), table.probeVersion)
+        assertEquals(setOf(RANKER, RANKER_GPU, "voice"), table.paths.keys)
+        assertEquals(4.3, table.npuMeasured.getValue("SM8735"), 1e-9)
+        // The A024's round 2: CPU probe 122.76 ms, full benchmark 8.85 s.
+        val cpu = Estimates.ranker(RANKER, 122.76, "SM8735", table)
+        assertEquals(Estimated, cpu.source)
+        assertEquals(8.85, cpu.seconds!!, 0.1)
+        // No ratio for the French voices yet.
+        assertEquals(NotCalibrated, Estimates.voice("voice-fr", 122.76, table).source)
     }
 }
