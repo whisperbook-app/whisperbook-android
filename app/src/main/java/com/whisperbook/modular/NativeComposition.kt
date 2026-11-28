@@ -18,6 +18,9 @@ object NativeBridge {
     /** A processor's warm-up for a coming call (Cast's `wb_cast_warm`); writes nothing. */
     external fun warm(module: String, path: String, request: String): String
 
+    /** Times one of the quick estimate's probes (Cast's `wb_cast_probe`); reads no store, writes nothing. */
+    external fun probe(request: String): String
+
     private val conductorRoundTripLock = Any()
 
     fun <T> conductorRoundTrip(action: () -> T): T =

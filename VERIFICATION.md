@@ -1,4 +1,24 @@
-# Verification — 2026-11-24
+# Verification — 2026-11-28
+
+## 1.8.0 / code 114 — the quick estimate's probes run in the import worker, 2026-11-28
+
+Task 3 of benchmark part 2 (rune `docs/plan/2026-11-27-quick-estimate-plan.md`; design approved by the owner on 2026-11-27). Branch `feature/quick-estimate` from `main` 1.7.9.
+
+**What it adds:** nothing the listener sees yet. `NativeBridge.probe` (JNI, `bridge.cpp`) calls Cast's `wb_cast_probe`; a library without it answers `unsupported`. `probeOnWorker` (in `ImportService.kt`, under the same lock as `importOnWorker`) runs probe requests one after the other in the `:import` process through a new `ProbeService` (same process as `ImportService`), and answers `crashed` or `timeout` for any request the worker did not answer. While it runs, `files/benchmark/estimate-running.json` marks it, a file of its own so that part 1's `running.json` recovery never reads it. `ProbeFiles` copies the bundled probes into `files/benchmark/probe/` and checks them against `assets/benchmark/probe.json` (SHA-256 and length); Cast pins the same bytes.
+
+**Changed from the plan:** a separate `ProbeService` in the `:import` process instead of a probe mode in `ImportService`, so the import's own code, records and notices are untouched. The probe files are not in git (the repository ignores `*.onnx` and native libraries); `scripts/install-probes.sh` copies them from whisperbook-speaker-model's work folder and checks them against the manifest.
+
+**The Cast library (not in git) is 1.7.0,** `3f684d4` on whisperbook-cast `feature/probe` (pushed to its private remote): `develop` 1.6.0 plus `wb_cast_probe`. No Cast branch holds code that `develop` lacks, so it carries everything the 1.7.9 library (`e47aeb5abe4a3a92`) did. Built with `bench/cast/build_android.sh`'s settings, `gpu,htp`, against the QAIRT 2.52 headers: sha256 `546b95e528ad8c78…`; exports `wb_cast_call`, `wb_cast_free`, `wb_cast_probe`, `wb_cast_unload_model`, `wb_cast_warm`; NEEDED `libdl`, `libm`, `libc`.
+
+**The probes (not in git):** `probe-cpu.onnx` (26,555 bytes, `8129ab08…`) and `probe_T1024.dlc` (10,725,768 bytes, `795de494…`), from whisperbook-speaker-model `feature/probe` `cd04e79`.
+
+**Checked here:**
+- `scripts/build-android.sh testDebugUnitTest lintDebug assembleDebug assembleDebugAndroidTest --offline`: **426 JVM tests, 0 failures**; lint **0 errors, 8 warnings**. `app-debug.apk` 67,710,706 bytes, SHA-256 `8ce3dfcadfb28eab0ea4f9c3270836e85e6ade105d9310cc1e402cf2ee647eb8`.
+- **Emulator** (`emulator-5580`, `adb install -r` + `am instrument`): `ProbeAcceptanceTest` **5 of 5** (new): the CPU probe answers in the `:import` process (another pid, process `com.whisperbook.modular.debug:import`); a refused request comes back as its `invalid_request`; a worker killed on purpose (`debug_abort`, debug builds only) gives `crashed` for its request and the one after, leaves no marker, run folder or process, and the next run works; the GPU probe on the emulator is refused by QNN ("GPU_ERROR_FAILED_CREATION … Invalid OpenCL driver path", `model_inference`) without a crash; a changed installed probe is copied again.
+- **Measured on the emulator** (4 cores; median of 5 runs after 2 warm-ups): CPU probe **37.8 ms**, and 40.5 ms in the run right after the crash test.
+- **With the new Cast library:** `BenchmarkAcceptanceTest` 9 of 9 (CPU pack installed), `CastWarmAcceptanceTest` 1 of 1. `ImportAcceptanceTest` 7 of 8: `syntheticLargePdfProgressCancelAndRetryPreserveSavedBook` stops at its precondition, "Prepare a saved acceptance book first" (no book open on the emulator); it fails before importing anything. Not re-run at 1.7.9.
+
+**Not checked:** the GPU probe on an Adreno, and anything on a phone.
 
 ## 1.7.8 / code 112 — documentation only: the benchmark on the OnePlus 6T, 2026-11-25
 

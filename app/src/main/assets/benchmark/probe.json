@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "source": "whisperbook-speaker-model feature/probe cd04e79: compress/probe.py (v3's static encoder cut to layer 0, bucket 1024, 256 embedding rows) and bench/gpu/convert_probe.sh (QAIRT 2.52, fp16)",
+  "licence": "MIT, the model's (whisperbook-speaker-model LICENCES.md, the GPU pack's DLC decision of 2026-11-27)",
+  "seed": 20261127,
+  "files": {
+    "cpu": {"name": "probe-cpu.onnx", "sha256": "8129ab08db26728abfaed97061fddb6020e43ecca89b36e57e23bb771e9226f9", "bytes": 26555},
+    "gpu": {"name": "probe_T1024.dlc", "sha256": "795de494349fc497b2a1f0060f977b4641c8512e5fc2b654799d88cd1a4925da", "bytes": 10725768}
+  }
+}

@@ -84,6 +84,79 @@ suspend fun NativeComposition.importOnWorker(
 ): JSONObject =
     importRequests.withLock { importOnWorkerLocked(name, bytes, mediaType, language, route, restartOf) }
 
+/**
+ * Runs the quick estimate's probe [requests] (Cast's `wb_cast_probe`) one after the other in the
+ * `:import` process ([ProbeService]) and returns one answer per request, in order. A request the
+ * worker did not answer, because it died or ran past [timeoutMs], answers
+ * `{"ok":false,"error":{"code":"crashed"|"timeout"}}`. Imports and probes take the same lock, so
+ * they never share the process; refuses when the process is already running.
+ */
+internal suspend fun NativeComposition.probeOnWorker(
+    requests: List<JSONObject>,
+    timeoutMs: Long = 120_000,
+): List<JSONObject> = importRequests.withLock {
+    fun alive() =
+        context
+            .getSystemService(android.app.ActivityManager::class.java)
+            .runningAppProcesses
+            .orEmpty()
+            .any { it.processName == "${context.packageName}:import" }
+    check(!alive()) { "The import worker is busy." }
+    val id = UUID.randomUUID().toString()
+    val dir = File(context.filesDir, "${ProbeFiles.RUNS}/$id")
+    val marker = File(context.filesDir, ProbeFiles.MARKER)
+    val answers = File(dir, "answers.json")
+    NativeComposition.atomic(File(dir, "request.json"), org.json.JSONArray(requests).toString().toByteArray())
+    NativeComposition.atomic(
+        marker,
+        JSONObject().put("id", id).put("started_at", System.currentTimeMillis()).toString().toByteArray(),
+    )
+    fun read(): JSONObject? = runCatching { JSONObject(answers.readText()) }.getOrNull()
+    var ending: String? = null
+    try {
+        context.startService(Intent(context, ProbeService::class.java).putExtra("id", id))
+        val started = System.currentTimeMillis()
+        var seen = false
+        while (true) {
+            if (read()?.optBoolean("done") == true) break
+            val up = alive()
+            // The worker writes answers.json first, so a worker that died before a poll saw it still counts.
+            seen = seen || up || answers.exists()
+            val elapsed = System.currentTimeMillis() - started
+            if (seen && !up) {
+                // The process may have written its last answer just before it ended.
+                ending = if (read()?.optBoolean("done") == true) null else "crashed"
+                break
+            }
+            if (!seen && elapsed > 10_000) {
+                ending = "crashed"
+                break
+            }
+            if (elapsed > timeoutMs) {
+                ending = "timeout"
+                break
+            }
+            delay(50)
+        }
+        val got = read()?.optJSONArray("answers") ?: org.json.JSONArray()
+        val message = if (ending == "timeout") "The probe ran too long." else "Stopped unexpectedly"
+        requests.indices.map { i ->
+            if (i < got.length()) got.getJSONObject(i)
+            else
+                JSONObject()
+                    .put("ok", false)
+                    .put("error", JSONObject().put("code", ending ?: "crashed").put("message", message))
+        }
+    } finally {
+        withContext(NonCancellable) {
+            context.stopService(Intent(context, ProbeService::class.java))
+            withTimeoutOrNull(5000) { while (alive()) delay(25) }
+            dir.deleteRecursively()
+            marker.delete()
+        }
+    }
+}
+
 /** Explicit retry reuses the staged local source; no picker or model download is required. */
 suspend fun NativeComposition.retryDocumentImport(attemptId: String): JSONObject {
     require(attemptId.matches(Regex("[a-f0-9-]{36}")))

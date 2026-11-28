@@ -66,6 +66,20 @@ extern "C" JNIEXPORT jstring JNICALL Java_com_whisperbook_modular_NativeBridge_w
     if(response) release(response); return output;
 }
 
+// The quick estimate's probe (Cast 1.7.0 and later, wb_cast_probe): times a one-layer slice of the
+// speaker ranker and reads no store. A library without it answers "unsupported".
+extern "C" JNIEXPORT jstring JNICALL Java_com_whisperbook_modular_NativeBridge_probe(JNIEnv* env,jobject,jstring request) {
+    auto r=utf8(env,request);
+    auto h=loadModule("cast");
+    if(!h) return javaString(env,"{\"ok\":false,\"error\":{\"code\":\"module_unavailable\",\"message\":\"Native processor is not installed\"}}");
+    using Probe=char*(*)(const char*); using Free=void(*)(char*);
+    auto probe=reinterpret_cast<Probe>(dlsym(h,"wb_cast_probe")); auto release=reinterpret_cast<Free>(dlsym(h,"wb_cast_free"));
+    if(!probe || !release) return javaString(env,"{\"ok\":false,\"error\":{\"code\":\"unsupported\",\"message\":\"This Cast library has no probe\"}}");
+    char* response=probe(r.c_str());
+    auto output=javaString(env,response?response:"{\"ok\":false,\"error\":{\"code\":\"internal\",\"message\":\"Processor returned no result\"}}");
+    if(response) release(response); return output;
+}
+
 // Document callbacks run synchronously on this JNI call's thread. No JNI exception or C++
 // exception may cross the C callback boundary into Rust; cancellation unwinds the native call.
 struct DocumentCallbacks {
