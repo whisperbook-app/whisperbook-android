@@ -22,6 +22,26 @@ class PreparationService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private lateinit var composition: NativeComposition
     private var tts: TextToSpeech? = null
+
+    /**
+     * This preparation's synthesis time and the audio it made, for the full benchmark's voice step
+     * (benchmark part 2): written into `preparation.json` with each status. No text, no ids.
+     */
+    private val synthesisMs = java.util.concurrent.atomic.AtomicLong()
+    private val audioMs = java.util.concurrent.atomic.AtomicLong()
+
+    private inline fun <T> timedSynthesis(block: () -> T): T {
+        val started = System.nanoTime()
+        try {
+            return block()
+        } finally {
+            synthesisMs.addAndGet((System.nanoTime() - started) / 1_000_000)
+        }
+    }
+
+    private fun madeAudio(info: WavInfo) {
+        if (info.sampleRate > 0) audioMs.addAndGet(info.frames * 1000 / info.sampleRate)
+    }
     private val pending = ConcurrentHashMap<String, kotlin.coroutines.Continuation<Unit>>()
     private var job: Job? = null
     private var preparingBookId: String? = null
@@ -220,6 +240,8 @@ class PreparationService : Service() {
                 .put("chapter_index", chapterIndex)
                 .put("chapter_count", chapterCount)
                 .put("grants_count", grantsCount)
+                .put("synthesis_ms", synthesisMs.get())
+                .put("audio_ms", audioMs.get())
                 // The server a waiting preparation waits for; absent otherwise.
                 .put("server", server)
                 // The reader's count is the notice's: the chapter among the chosen ones.
@@ -317,6 +339,8 @@ class PreparationService : Service() {
     }
 
     private suspend fun prepare(requestedVoice: String?) {
+        synthesisMs.set(0)
+        audioMs.set(0)
         composition.requireStorage(8L * 1024 * 1024)
         val packs = ModelPacks(this)
         val book = composition.current() ?: error("Import a book first.")
@@ -936,7 +960,7 @@ class PreparationService : Service() {
                         val ref =
                             run("voice", "voice.prepare", JSONObject().put("script", scriptRef).put("utterance_id", id), settings, place)
                                 .first { it.getString("schema_id") == "whisperbook.render_request" }
-                        ref to (if (neural) run("voice", "voice.synthesize", JSONObject().put("render_request", ref), settings, place) else null)
+                        ref to (if (neural) timedSynthesis { run("voice", "voice.synthesize", JSONObject().put("render_request", ref), settings, place) } else null)
                     }
                 renderRef = madeRender
                 val render = composition.artifact(renderRef)
@@ -950,6 +974,7 @@ class PreparationService : Service() {
                     check(info.sampleRate == settings.getInt("sample_rate") && info.frames > 0) {
                         "Neural speech returned an incompatible WAV."
                     }
+                    madeAudio(info)
                     AudioScreening.requireAcceptable(
                         composition.objectFile(take.getJSONObject("audio")).readBytes(),
                         render.getString("engine_text"),
@@ -964,7 +989,7 @@ class PreparationService : Service() {
                     check(engine.setVoice(effectiveVoice) == TextToSpeech.SUCCESS) {
                         "The assigned offline voice is unavailable."
                     }
-                    withTimeout(90_000) { synthesize(engine, render.getString("engine_text"), wav) }
+                    timedSynthesis { withTimeout(90_000) { synthesize(engine, render.getString("engine_text"), wav) } }
                     val rawBytes = wav.readBytes()
                     sourceRates.put(WavInfo.parse(rawBytes).sampleRate)
                     val synthesisJob = currentCoroutineContext()[Job]
@@ -973,6 +998,7 @@ class PreparationService : Service() {
                             synthesisJob?.isActive == false
                         }
                     val info = WavInfo.parse(bytes)
+                    madeAudio(info)
                     AudioScreening.requireAcceptable(
                         bytes,
                         render.getString("engine_text"),
@@ -1211,7 +1237,7 @@ class PreparationService : Service() {
                 run("voice", "voice.prepare", JSONObject().put("script", scriptRef).put("utterance_id", utterance.getString("utterance_id")), itemSettings, at)
                     .first { it.getString("schema_id") == "whisperbook.render_request" }
             fun synthesizeNeural(ref: JSONObject, at: PassagePlace) =
-                run("voice", "voice.synthesize", JSONObject().put("render_request", ref), itemSettings, at)
+                timedSynthesis { run("voice", "voice.synthesize", JSONObject().put("render_request", ref), itemSettings, at) }
                     .first { it.getString("schema_id") == "whisperbook.take" }
             // A render request the Conductor already holds was made earlier, where is not known: it is
             // voiced where its synthesis runs now, or prepared again there ([PassagePlace.voiceHeld]).
@@ -1226,6 +1252,7 @@ class PreparationService : Service() {
                 val audio = composition.objectFile(composition.artifact(take).getJSONObject("audio")).readBytes()
                 val info = WavInfo.parse(audio)
                 check(info.sampleRate == itemSettings.getInt("sample_rate") && info.frames > 0) { "Neural speech returned an incompatible WAV." }
+                madeAudio(info)
                 AudioScreening.requireAcceptable(audio, render.getString("engine_text"), AudioScreening.speedFactor(render.optJSONObject("settings")))
                 take
             } else {
@@ -1234,10 +1261,11 @@ class PreparationService : Service() {
                     val systemVoice = engine!!.voices.firstOrNull { it.name == render.getString("preset_id") }
                         ?: error("The voice assigned to this passage is no longer installed.")
                     check(engine.setVoice(systemVoice) == TextToSpeech.SUCCESS) { "The assigned offline voice is unavailable." }
-                    withTimeout(90_000) { synthesize(engine, render.getString("engine_text"), wav) }
+                    timedSynthesis { withTimeout(90_000) { synthesize(engine, render.getString("engine_text"), wav) } }
                     val synthesisJob = currentCoroutineContext()[Job]
                     val bytes = PlatformAudio.normalizeWav(wav.readBytes(), itemSettings.getInt("sample_rate")) { synthesisJob?.isActive == false }
                     val info = WavInfo.parse(bytes)
+                    madeAudio(info)
                     AudioScreening.requireAcceptable(bytes, render.getString("engine_text"), null, AudioScreening.DurationRule.SYSTEM_SPEECH)
                     currentCoroutineContext().ensureActive()
                     val audio = composition.put(bytes, "whisperbook.audio_bytes", "audio/wav")

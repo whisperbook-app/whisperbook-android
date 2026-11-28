@@ -79,6 +79,11 @@ internal object NpuRequest {
                     }
                 appendLine("${r.module}: $value")
             }
+        for (v in last?.voices.orEmpty())
+            appendLine(
+                "${v.module}: " +
+                    (v.rtf?.let { "${Estimates.figure(it)}x real time, measured" } ?: "failed")
+            )
         appendLine()
         if (estimate == null) appendLine("No quick estimate yet.")
         else {

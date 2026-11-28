@@ -84,8 +84,8 @@ internal object BenchmarkSuggestions {
         selected: (String) -> Boolean,
         downloads: Map<String, Long>,
     ): List<Suggest> {
-        if (estimate == null) return emptyList()
-        val rows = Estimates.merge(estimate.rows, last)
+        if (estimate == null && last == null) return emptyList()
+        val rows = Estimates.merge(estimate?.rows.orEmpty(), last, last?.voiceRows().orEmpty())
         val out = mutableListOf<Suggest>()
         Estimates.suggestRanker(rows, downloads)
             ?.takeIf { !installed(it.module) }

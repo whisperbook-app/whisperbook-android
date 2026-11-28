@@ -1,5 +1,38 @@
 # Verification — 2026-11-28
 
+## 1.8.4 / code 118 — voice generation in the full benchmark, 2026-11-28
+
+Task 7 of benchmark part 2 (rune `docs/plan/2026-11-27-quick-estimate-plan.md`).
+
+**What it adds:** after the ranker packs, the full benchmark times each voice.
+- **Which voices:** each installed voice pack (`voice`, `voice-fr`), then the phone's own voice, which every phone has.
+- **How:** for each, a bundled sample (`assets/benchmark/voice-sample-en.txt` or `-fr.txt`, ten sentences from `bench/voice-engines/texts.json`) is imported as "Benchmark sample", with Cast's rules and only that voice selected. It is prepared to the end through `PreparationService`, as an import's narration is (`BenchmarkRunner.prepareOpenBook`, five minutes at most), then deleted.
+- **What is timed:** `PreparationService` now adds up, per preparation, its synthesis time (neural `voice.synthesize`, or the phone's engine writing the WAV) and the audio it made, in both of its paths. It writes them into `preparation.json` as `synthesis_ms` and `audio_ms`: no text, no ids. The result keeps them per voice (`VoiceResult`, in `last.json`'s `voices`); a `last.json` from before reads with none.
+- **The library:** the voice samples are listed in `running.json` like the ranker samples, so part 1's restore and recovery cover them. A voice the app died in is recorded "Stopped unexpectedly".
+- **The screen** shows a measured voice in place of its estimate, and "Timing this phone’s own voice…" while it runs. The request email lists the measured voices.
+
+**Changed from the plan:**
+- The two new seams come before the ranker sample's seam, so the existing tests' trailing lambda stays the ranker import.
+- The audio is counted in whole milliseconds (`audio_ms`).
+- The phone's own voice runs once, in English.
+
+**Checked here:**
+- `scripts/build-android.sh testDebugUnitTest lintDebug assembleDebug assembleDebugAndroidTest --offline`: **455 JVM tests, 0 failures**; lint **0 errors, 8 warnings**. `app-debug.apk` 67,840,534 bytes, SHA-256 `6dd6c119556ab5d3836b8163d7497a6988d6a42d66f8cd08101b4380d67fc661`.
+- **Emulator** (`emulator-5580`, no voice pack installed): `BenchmarkVoiceAcceptanceTest` **7 of 7**, one skipped by its assumption (`neural_voices_are_timed_when_installed`, no voice pack). It covers:
+  - the phone's voice measured;
+  - the library, open book, `opened_at` and selection unchanged, with no sample import shown;
+  - voices after the rankers;
+  - recovery after a kill during the voice step;
+  - an old `last.json` still parses;
+  - a voice result round-trips.
+- `BenchmarkAcceptanceTest` **9 of 9**, now with the voice step inside every run.
+- **Measured on the emulator:** the phone's own voice (Google offline engine) made **51.7 s of audio in 0.72 s** of synthesis (real-time factor 0.014), and 0.77 s in a second run. The quick estimate had said 0.008 on six shorter sentences.
+- **Seen on the screen:** a full benchmark from Settings: CPU 5.3 s measured, "Timing this phone’s own voice…" during the voice step, then "This phone’s own voice · 0.01× real time · Measured".
+
+**Not checked:**
+- **The neural voices:** no voice pack is on the emulator. The English pack's seven files are on this Mac (the old whisper-book project, hashes matching the catalog); the French archives are not.
+- **A phone.**
+
 ## 1.8.3 / code 117 — the Benchmark screen's quick estimate, voices and suggestions, 2026-11-28
 
 Task 6 of benchmark part 2 (rune `docs/plan/2026-11-27-quick-estimate-plan.md`). The listener now sees the quick estimate.

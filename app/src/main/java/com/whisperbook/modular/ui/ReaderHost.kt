@@ -1053,7 +1053,7 @@ internal fun MainActivity.ReaderHost() {
                     noMailApp = benchmarkNoMail,
                     noAddress = BuildConfig.NPU_REQUEST_EMAIL.isBlank(),
                     estimating = EstimateSession.step,
-                    voices = VoiceRows.build(benchmarkEstimate),
+                    voices = VoiceRows.build(benchmarkEstimate, benchmarkLast?.voiceRows().orEmpty()),
                     suggestions = benchmarkSuggestions,
                     estimateStale = benchmarkStale,
                     sizes = benchmarkSizes,

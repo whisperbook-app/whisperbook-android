@@ -22,11 +22,58 @@ internal data class PackResult(
     val error: String? = null,
 )
 
+/**
+ * One voice in the full benchmark: the bundled voice sample prepared with it through the real
+ * preparation. [generationS] is the time its synthesis took, [audioS] the audio it made.
+ */
+internal data class VoiceResult(
+    /** "voice", "voice-fr" or [Estimates.SYSTEM_VOICE]. */
+    val module: String,
+    val state: PackState,
+    val generationS: Double? = null,
+    val audioS: Double? = null,
+    val error: String? = null,
+) {
+    /** Generation time over audio time; null unless it ran to the end. */
+    val rtf: Double?
+        get() =
+            if (state == PackState.Done && generationS != null && audioS != null && audioS > 0)
+                generationS / audioS
+            else null
+
+    fun json(): JSONObject =
+        JSONObject()
+            .put("module", module)
+            .put("state", state.name)
+            .put("generation_s", generationS ?: JSONObject.NULL)
+            .put("audio_s", audioS ?: JSONObject.NULL)
+            .put("error", error ?: JSONObject.NULL)
+
+    companion object {
+        fun parse(j: JSONObject) =
+            VoiceResult(
+                j.getString("module"),
+                PackState.valueOf(j.getString("state")),
+                if (j.isNull("generation_s")) null else j.getDouble("generation_s"),
+                if (j.isNull("audio_s")) null else j.getDouble("audio_s"),
+                if (j.isNull("error")) null else j.getString("error"),
+            )
+    }
+}
+
 internal data class BenchmarkResult(
     val results: List<PackResult>,
     val appVersion: String,
     val finishedAt: Long,
+    /** The voices timed after the ranker packs; empty in a result from before 1.8.4. */
+    val voices: List<VoiceResult> = emptyList(),
 ) {
+    /** The voices measured, as rows the estimate's rows can be merged with. */
+    fun voiceRows(): List<Estimate> =
+        voices.mapNotNull { v ->
+            v.rtf?.let { Estimate(v.module, low = it, high = it, rtf = it, source = Source.Measured) }
+        }
+
     fun json(): JSONObject =
         JSONObject()
             .put("app_version", appVersion)
@@ -44,6 +91,7 @@ internal data class BenchmarkResult(
                     }
                 ),
             )
+            .put("voices", JSONArray(voices.map { it.json() }))
 
     companion object {
         fun parse(json: JSONObject): BenchmarkResult {
@@ -61,6 +109,9 @@ internal data class BenchmarkResult(
                 },
                 json.getString("app_version"),
                 json.getLong("finished_at"),
+                json.optJSONArray("voices")?.let { v ->
+                    (0 until v.length()).map { VoiceResult.parse(v.getJSONObject(it)) }
+                } ?: emptyList(),
             )
         }
     }

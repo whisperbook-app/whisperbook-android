@@ -156,7 +156,8 @@ internal fun voiceName(module: String): String =
 /** A pack's name, ranker or voice. */
 @Composable
 private fun anyPackName(module: String): String =
-    if (module == "voice" || module == "voice-fr") voiceName(module) else packName(module)
+    if (module == "voice" || module == "voice-fr" || module == Estimates.SYSTEM_VOICE) voiceName(module)
+    else packName(module)
 
 @Composable
 private fun language(module: String): String =
@@ -214,7 +215,8 @@ internal fun BenchmarkScreen(model: BenchmarkModel, actions: BenchmarkActions, n
                     Text(stringResource(R.string.benchmark_run_note), style = Type.Secondary, color = wb.soft)
                 } else {
                     Text(
-                        stringResource(R.string.benchmark_running, packName(model.running)),
+                        if (model.running == Estimates.SYSTEM_VOICE) stringResource(R.string.benchmark_estimating_voice)
+                        else stringResource(R.string.benchmark_running, anyPackName(model.running)),
                         style = Type.Row,
                         color = wb.ink,
                     )
