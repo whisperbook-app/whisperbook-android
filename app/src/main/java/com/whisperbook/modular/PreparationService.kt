@@ -592,7 +592,7 @@ class PreparationService : Service() {
             val directWindowGrants = module == "conductor" && operation == "conductor.plan_window" &&
                 composition.supportsConductorOperationFeature(operation, "grants.dereferenced.v1", composition.profile("conductor", JSONObject()))
             // grants.dereferenced.v1 is an advertised capability, never a required feature.
-            val features = if (operation == "conductor.plan_window") listOf(WindowReader.FEATURE) else emptyList()
+            val features = PlanSemantics.requiredFeatures(operation)
             if (windowPath) operationStatus("Checking saved inputs", "host.grants.$operation")
             val inputs = if (directWindowGrants) listOf("reading_book", "segmentation", "attribution", "voice_assignment").map { payload.getJSONObject(it) }
                 else if (windowPath) composition.operationGrants(payload, unheld) else all

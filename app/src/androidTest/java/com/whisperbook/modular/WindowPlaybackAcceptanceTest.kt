@@ -519,7 +519,7 @@ class WindowPlaybackAcceptanceTest {
                         .put("max_utterances", maximum)
                         .put("max_script_bytes", WindowReader.MAX_BYTES),
                     grants,
-                    requiredFeatures = listOf(WindowReader.FEATURE),
+                    requiredFeatures = PlanSemantics.requiredFeatures("conductor.plan_window"),
                 )
             val fragment =
                 output.single { it.getString("schema_id") == "whisperbook.script_fragment" }

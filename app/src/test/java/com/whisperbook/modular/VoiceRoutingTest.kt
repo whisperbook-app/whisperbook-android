@@ -6,8 +6,9 @@ import org.junit.Test
 class VoiceRoutingTest {
     @Test
     fun freshDocumentAndVoiceDefaultsDoNotBumpIndependentCastAdapter() {
-        assertEquals("1.1.0", VoiceRouting.defaultAdapterVersion("voice"))
-        assertEquals("1.1.0", VoiceRouting.defaultAdapterVersion("voice-fr"))
+        // Voice 1.3.0: trimmed Supertonic takes and passage timing.
+        assertEquals("1.3.0", VoiceRouting.defaultAdapterVersion("voice"))
+        assertEquals("1.3.0", VoiceRouting.defaultAdapterVersion("voice-fr"))
         assertEquals("1.0.0", VoiceRouting.defaultAdapterVersion("cast"))
         // Document 1.3.0 is the first that gives a text file's own title (reading_book.title).
         assertEquals("1.5.0", VoiceRouting.defaultAdapterVersion("document"))

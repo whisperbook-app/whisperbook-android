@@ -12,7 +12,7 @@ internal object WindowInputRegistration {
             "The book’s reading changed. Retry preparation."
         }
         val expected = NativeComposition.digest(NativeComposition.canonical(JSONObject()
-            .put("semantics", "whisperbook.conductor.plan_window.v1").put("inputs", inputs)).toByteArray(Charsets.UTF_8))
+            .put("semantics", PlanSemantics.PLAN_WINDOW).put("inputs", inputs)).toByteArray(Charsets.UTF_8))
         check(manifest.getString("plan_key") == expected) { "The planned input identity changed. Retry preparation." }
         val accepted = chapter.getJSONObject("coverage").optString("plan_key").takeIf { it.isNotEmpty() && it != "null" }
         if (accepted == expected) return emptyList()

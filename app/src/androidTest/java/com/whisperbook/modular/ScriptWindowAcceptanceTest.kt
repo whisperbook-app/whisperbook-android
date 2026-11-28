@@ -129,7 +129,7 @@ class ScriptWindowAcceptanceTest {
                             .put("max_utterances", maximum)
                             .put("max_script_bytes", WindowReader.MAX_BYTES),
                         if (direct) inputRefs else inputGrants,
-                        requiredFeatures = listOf(WindowReader.FEATURE),
+                        requiredFeatures = PlanSemantics.requiredFeatures("conductor.plan_window"),
                     )
                 assertEquals(
                     listOf("whisperbook.script_fragment", "whisperbook.script"),

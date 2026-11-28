@@ -12,7 +12,9 @@ internal object VoiceRouting {
             // lower gets none of these, whatever library is installed, so the bundled library
             // must be 1.5.0 or later.
             "document" -> "1.5.0"
-            "voice", "voice-fr" -> "1.1.0"
+            // 1.3.0 is the first Voice that trims Supertonic's silence and times a passage of
+            // several sentences (the Conductor plans passages since 1.5.0).
+            "voice", "voice-fr" -> "1.3.0"
             else -> "1.0.0"
         }
 

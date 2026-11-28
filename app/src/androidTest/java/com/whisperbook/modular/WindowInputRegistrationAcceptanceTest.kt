@@ -14,7 +14,7 @@ class WindowInputRegistrationAcceptanceTest {
         .put("segmentation", ref("segmentation", 'b')).put("attribution", ref("attribution", 'c'))
         .put("voice_assignment", ref("voice_assignment", 'd'))
     private fun key(inputs: JSONObject) = NativeComposition.digest(NativeComposition.canonical(JSONObject()
-        .put("semantics", "whisperbook.conductor.plan_window.v1").put("inputs", inputs)).toByteArray())
+        .put("semantics", PlanSemantics.PLAN_WINDOW).put("inputs", inputs)).toByteArray())
     private fun manifest(inputs: JSONObject) = JSONObject().put("chapter_id", "chapter")
         .put("inputs", inputs).put("plan_key", key(inputs))
     private fun head(inputs: JSONObject) = JSONObject().put("reading_book", inputs.getJSONObject("reading_book"))
