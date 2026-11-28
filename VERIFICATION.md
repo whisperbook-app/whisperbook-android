@@ -1,5 +1,48 @@
 # Verification — 2026-11-28
 
+## 1.8.2 / code 116 — the quick estimate's runner, 2026-11-28
+
+Task 5 of benchmark part 2 (rune `docs/plan/2026-11-27-quick-estimate-plan.md`). The listener still sees nothing new: the screen is Task 6.
+
+**What it adds:** `QuickEstimate.run`.
+- It refuses during playback or a preparation, as the benchmark does.
+- It runs the CPU probe and, where `CastRouting.gpuDevice` allows, the GPU probe, in one `probeOnWorker` call.
+- It times the system voice on `assets/benchmark/voice-sentences.json`: three sentences per language from `bench/voice-engines/texts.json`, a first take per language not counted, the length read from each WAV by `Wav.seconds`.
+- It turns the times into rows with `Estimates` and keeps them in `files/benchmark/estimate.json`. The result now holds each probe's median ms (`probe_ms`) even when the table has no ratio, since calibration and the request need them.
+- A crash of the worker marks the probed rows failed ("Stopped unexpectedly") and keeps the system voice row.
+- `QuickEstimate.recover` runs at launch beside the benchmark's recovery. It clears a marker and run folders left by a screen that died mid-run; there is nothing in the library to put back.
+
+**Changed from the plan:**
+- No speech seam: the device tests use the phone's own engine.
+- The system voice is one row over the languages it speaks offline, with the seconds in its note.
+- `EstimateResult` gains `probe_ms`.
+
+**Checked here:**
+- `scripts/build-android.sh testDebugUnitTest lintDebug assembleDebug assembleDebugAndroidTest --offline`: **443 JVM tests, 0 failures** (new: `WavTest` 3); lint **0 errors, 8 warnings**. `app-debug.apk` 67,761,249 bytes, SHA-256 `fa204bebd6180a6419e7939a9ce655ec7556591c794b4f3d1f2ef13b0f631cf6`.
+- **Emulator** (`emulator-5580`): `QuickEstimateAcceptanceTest` **7 of 7** (new):
+  - every file under the library's home is unchanged in length and time, with the same open book and `opened_at`, and nothing sent;
+  - one row per path, with the CPU probe's time kept;
+  - the system voice measured;
+  - saved and reloaded, not stale;
+  - refused during a preparation, with nothing saved;
+  - a worker crash recorded;
+  - recovery clears a left run.
+- `ProbeAcceptanceTest` 5 of 5, `EstimateJsonTest` 3 of 3 (now with `probe_ms`), `BenchmarkAcceptanceTest` 9 of 9.
+
+**Measured on the emulator** (`ranchu`, not Qualcomm):
+
+| Row | Result |
+| --- | --- |
+| CPU probe | 37.1 ms |
+| CPU ranker, both neural voices | "not calibrated" (placeholder table) |
+| GPU | "not on this phone" |
+| NPU | "no model" |
+| System voice (Google offline engine `20241125.02`), English and French | 0.30 s for 41.9 s of audio, a real-time factor of 0.008 |
+
+The audio length matches six sentences of about seven seconds each; that engine is that fast on the Mac's emulator.
+
+**Not checked:** a phone; any real ratio.
+
 ## 1.8.1 / code 115 — the quick estimate's rules and its placeholder calibration, 2026-11-28
 
 Task 4 of benchmark part 2 (rune `docs/plan/2026-11-27-quick-estimate-plan.md`). Nothing the listener sees yet.

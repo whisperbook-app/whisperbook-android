@@ -125,6 +125,11 @@ internal data class EstimateResult(
     val calibrationVersion: Int,
     val probeVersion: Int,
     val finishedAt: Long,
+    /**
+     * Each probe's median milliseconds by path ("cpu", "gpu"), kept even when the table has no
+     * ratio for it: they are what calibration and the request email need.
+     */
+    val probeMs: Map<String, Double> = emptyMap(),
 ) {
     fun json(): JSONObject =
         JSONObject()
@@ -133,6 +138,7 @@ internal data class EstimateResult(
             .put("calibration_version", calibrationVersion)
             .put("probe_version", probeVersion)
             .put("finished_at", finishedAt)
+            .put("probe_ms", JSONObject(probeMs as Map<*, *>))
 
     companion object {
         fun parse(j: JSONObject): EstimateResult {
@@ -143,6 +149,9 @@ internal data class EstimateResult(
                 j.getInt("calibration_version"),
                 j.getInt("probe_version"),
                 j.getLong("finished_at"),
+                (j.optJSONObject("probe_ms") ?: JSONObject()).let { p ->
+                    p.keys().asSequence().associateWith { p.getDouble(it) }
+                },
             )
         }
     }

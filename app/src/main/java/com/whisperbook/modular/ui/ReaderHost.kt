@@ -44,6 +44,7 @@ import com.whisperbook.modular.ModelPackFacts
 import com.whisperbook.modular.NpuRequest
 import com.whisperbook.modular.PackResult
 import com.whisperbook.modular.CastRouting
+import com.whisperbook.modular.QuickEstimate
 import com.whisperbook.modular.R
 import com.whisperbook.modular.ReaderLibrary
 import com.whisperbook.modular.RemoteImport
@@ -231,6 +232,10 @@ internal fun MainActivity.ReaderHost() {
         val recovered =
             withContext(Dispatchers.IO) {
                 runCatching { BenchmarkRunner(composition, modelPacks).recover() }.getOrDefault(false)
+                    .also {
+                        // A quick estimate cut short left only its own files: nothing to put back.
+                        runCatching { QuickEstimate.recover(composition.context) }
+                    }
             }
         if (recovered) {
             // The open story the activity read at its start may have been the sample.

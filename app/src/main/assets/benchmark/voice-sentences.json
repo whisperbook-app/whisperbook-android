@@ -1,0 +1,13 @@
+{
+  "note": "Three sentences per language for timing the system voice in the quick estimate, from rune-whisperbook bench/voice-engines/texts.json (public-domain novels: Austen, Pride and Prejudice; Dumas, Le Comte de Monte-Cristo).",
+  "en": [
+    "It is a truth universally acknowledged, that a single man in possession of a good fortune, must be in want of a wife.",
+    "\"My dear Mr. Bennet,\" said his lady to him one day, \"have you heard that Netherfield Park is let at last?\"",
+    "Mr. Bennet replied that he had not."
+  ],
+  "fr": [
+    "Le 24 février 1815, la vigie de Notre-Dame de la Garde signala le trois-mâts le Pharaon, venant de Smyrne, Trieste et Naples.",
+    "Comme d'habitude, un pilote côtier partit aussitôt du port, rasa le château d'If, et alla aborder le navire entre le cap de Morgion et l'île de Rion.",
+    "Aussitôt, comme d'habitude encore, la plate-forme du fort Saint-Jean s'était couverte de curieux."
+  ]
+}

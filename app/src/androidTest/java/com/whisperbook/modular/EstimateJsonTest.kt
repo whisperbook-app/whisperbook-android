@@ -60,6 +60,7 @@ class EstimateJsonTest {
                 3,
                 1,
                 1_700_000_000_000L,
+                mapOf("cpu" to 37.8, "gpu" to 12.5),
             )
         assertEquals(result, EstimateResult.parse(result.json()))
     }
