@@ -1,5 +1,13 @@
 # Verification — 2026-11-28
 
+## 1.8.7 / code 121 — merge: the GPU pack downloads from Hugging Face, 2026-11-28
+
+Brings `feature/gpu-pack-download` (one commit, built there as 1.7.9 / 113, entry below) into `main` at the owner's "merge everything to main". The GPU pack's `encoder.dlc` now has its Hugging Face URL in `assets/models/cast-ranker-gpu.json`, so the pack shows "Download" instead of "Import pack".
+
+**Consequence:** the GPU catalog entry's digest changes again. A phone whose GPU pack was installed by 1.8.0–1.8.6 (the owner's A024 since today's calibration) sees it as not installed after this update; "Download" finds the stored files valid, fetches nothing, and marks it installed again. A phone last on the branch's 1.7.9 build keeps it installed.
+
+**Checked here:** `scripts/build-android.sh testDebugUnitTest lintDebug assembleDebug --offline` on the merge: **455 JVM tests, 0 failures** (`CastRoutingTest.rankerDownloadsArePinnedToOneHuggingFaceCommit` as the branch changed it); lint **0 errors, 8 warnings**. Not run on a device: the change is one catalog URL and the branch's own phone check (below) covers the download.
+
 ## 1.8.6 / code 120 — the quick estimate calibrated on the A024, 2026-11-28
 
 Task 8 of benchmark part 2 (rune `docs/plan/2026-11-27-quick-estimate-plan.md`). The owner chose **the A024 only** ("use only the a024"); the OnePlus 6T was not used.
@@ -212,6 +220,17 @@ Task 3 of benchmark part 2 (rune `docs/plan/2026-11-27-quick-estimate-plan.md`; 
 - **With the new Cast library:** `BenchmarkAcceptanceTest` 9 of 9 (CPU pack installed), `CastWarmAcceptanceTest` 1 of 1. `ImportAcceptanceTest` 7 of 8: `syntheticLargePdfProgressCancelAndRetryPreserveSavedBook` stops at its precondition, "Prepare a saved acceptance book first" (no book open on the emulator); it fails before importing anything. Not re-run at 1.7.9.
 
 **Not checked:** the GPU probe on an Adreno, and anything on a phone.
+
+## Built as 1.7.9 / code 113 on `feature/gpu-pack-download`, merged as 1.8.7 — the GPU pack downloads from Hugging Face, 2026-11-27
+
+The branch's own number, not `main`'s 1.7.9 (pause and resume a story's preparation).
+
+**Change:** the owner decided (2026-11-27) to publish the GPU pack's `encoder.dlc` (converted with QAIRT 2.52) on Hugging Face under the model's MIT licence. It is `gpu-adreno-fp16/encoder.dlc` in `chakibmed/literary-speaker-attribution-ettin-150m`, commit `141a33e3241bf2a721f2e0b022ca30586c362b60`; checked over HTTPS: `X-Linked-Size` 316,589,248 and `X-Linked-ETag` `831cfb87821c831357028453aa6cfc8930a03a951f1c8e507252fab34500879c`, the catalog's pin. `assets/models/cast-ranker-gpu.json` now names that URL, so every file of the GPU pack has a source and the pack shows "Download" instead of "Import pack". Its heads and tokenizer stay at the NPU pack's URLs (commit `12b88f9`).
+
+**Consequence:** the catalog's digest changes, so a phone that already holds the GPU pack (the OnePlus 6T) sees it as not installed after this update; "Download" then finds the stored files valid, fetches nothing, and marks it installed again.
+
+**Checked here, on 1.7.9:** **418 JVM tests, 0 failures** (`CastRoutingTest.rankerDownloadsArePinnedToOneHuggingFaceCommit` now expects the DLC's URL; it failed first); lint **0 errors**; `app-debug.apk` SHA-256 `fddf57d8557fd037d1e88e4641abd065ac7c04897f752a41a45b2aeb91558d92`, signed `d296b24a`.
+**On the owner's A024** (no worker running: Amber's preparation paused; 1.7.9 installed over 1.7.8 with `adb install -r`): Offline models showed the GPU pack with "Download"; tapped, it downloaded 325.3 MB in 161 s and ended "Installed and verified · ready offline". All three ranker packs are on; new English books still use the NPU first.
 
 ## 1.7.8 / code 112 — documentation only: the benchmark on the OnePlus 6T, 2026-11-25
 
