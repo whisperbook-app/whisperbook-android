@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "probe_version": 1,
+  "calibrated": false,
+  "note": "Placeholder until the owner's phones calibrate it (benchmark part 2, Task 8): no ratios, so every probed path reads Not calibrated yet. npu_measured is the NPU pack's full benchmark on the A024 (SM8735), 1.7.6 record: 4.6 s.",
+  "paths": {},
+  "npu_measured": {"SM8735": 4.6}
+}

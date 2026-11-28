@@ -1,5 +1,33 @@
 # Verification — 2026-11-28
 
+## 1.8.1 / code 115 — the quick estimate's rules and its placeholder calibration, 2026-11-28
+
+Task 4 of benchmark part 2 (rune `docs/plan/2026-11-27-quick-estimate-plan.md`). Nothing the listener sees yet.
+
+**What it adds:** `Estimate.kt`, pure rules from probe times to estimates.
+- **A ranker pack's seconds** on the benchmark sample: probe ms × the mean of the reference phones' ratios, within probe ms × [0.85 × the lowest ratio, 1.15 × the highest].
+- **The NPU** has no probe: on a SoC in `npu_measured` its figure is the one measured there (SM8735: 4.6 s, the 1.7.6 record); elsewhere "no model".
+- **A voice's real-time factor:** the CPU probe, scaled the same way.
+- **The system voice** is a measurement.
+- **A row the full benchmark measured** replaces its estimate.
+- **The suggested pack** is the fastest with a number; when another pack's range overlaps it, the smaller download of the two, "about the same".
+- **Voice advice:** a real-time factor of at most 0.5 is the neural voice; at most 1.0, the neural voice with a chapter preparing ahead; above, the system voice.
+- **An estimate is stale** when the calibration's or the probes' version changed.
+
+`assets/benchmark/calibration.json` version 1 is a **placeholder** (`"calibrated": false`, no ratios), so every probed path gives "not calibrated" and no number until the owner's phones calibrate it (Task 8). Only the NPU's measured 4.6 s on SM8735 is in it.
+
+**Changed from the plan:**
+- `suggestRanker` takes the packs' download sizes, which the runner reads.
+- `merge` takes measured voices as rows, since the voice result of the full benchmark does not exist yet (Task 7).
+- `stale` takes the saved `EstimateResult`.
+- A path this phone cannot run is a `NotOnThisPhone` row the runner makes.
+- The JSON tests are device tests (`EstimateJsonTest`), since the JVM tests have no `org.json` and adding it would be a download.
+- **The CPU probe runs at Cast's 4 threads for every path,** voices included. A voice engine's own thread count is not passed to the probe; the voice ratio carries the difference, as long as it is the same on every phone. Calibration will show whether it is.
+
+**Checked here:** `scripts/build-android.sh testDebugUnitTest lintDebug assembleDebug assembleDebugAndroidTest --offline`: **440 JVM tests, 0 failures** (new: `EstimateTest` 14); lint **0 errors, 8 warnings**. `app-debug.apk` 67,143,073 bytes, SHA-256 `3c4b12c79cf067fb6ca44cb283f3ba1cbee48eb2c2f9ac5fb8e68acbcf00189b`. Emulator (`emulator-5580`): `EstimateJsonTest` **3 of 3** (new; the calibration parses, an estimate round-trips, the bundled table is the placeholder), `ProbeAcceptanceTest` 5 of 5.
+
+**Not checked:** any real ratio; there are none yet.
+
 ## 1.8.0 / code 114 — the quick estimate's probes run in the import worker, 2026-11-28
 
 Task 3 of benchmark part 2 (rune `docs/plan/2026-11-27-quick-estimate-plan.md`; design approved by the owner on 2026-11-27). Branch `feature/quick-estimate` from `main` 1.7.9.
