@@ -654,6 +654,57 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private val samePersonPrefs
+        get() = getSharedPreferences("same_person", MODE_PRIVATE)
+
+    /** The "Not the same" answers, kept in the app across a reload of the library. */
+    internal val samePersonDeclines by lazy {
+        SamePersonDeclines(
+            { samePersonPrefs.getStringSet("declined", emptySet()).orEmpty().toSet() },
+            { samePersonPrefs.edit { putStringSet("declined", it) } },
+        )
+    }
+
+    /** "Same person": the described person [description] is the named [named] (candidate ids). */
+    internal fun confirmSamePerson(description: String, named: String, onDone: () -> Unit = {}) {
+        val currentBook = book ?: return
+        activityScope.launch {
+            runCatching {
+                    withContext(Dispatchers.IO) {
+                        val id = currentBook.getString("id")
+                        val snapshot =
+                            composition.observeForUi(id, boundedBeforeScript = true)
+                                .getJSONObject("snapshot")
+                        val logicalId =
+                            composition.candidateBindings(id, snapshot)?.get(named)
+                                ?: error("This character is not accepted yet.")
+                        composition.rebindCandidate(
+                            id,
+                            composition.savedBook(id).getJSONObject("candidates"),
+                            description,
+                            logicalId,
+                        )
+                    }
+                }
+                .onSuccess {
+                    refreshAfterChange(currentBook.getString("id"))
+                    onDone()
+                    prepare()
+                }
+                .onFailure { message = it.message }
+        }
+    }
+
+    /** "Not the same": the question about [description] is not asked again for this analysis. */
+    internal fun declineSamePerson(description: String) {
+        val currentBook = book ?: return
+        samePersonDeclines.decline(
+            currentBook.getString("id"),
+            currentBook.getJSONObject("candidates").getString("sha256"),
+            description,
+        )
+    }
+
     /**
      * Deletes a book for good after its confirmation, and gives its storage back. The open book's
      * player stops here; its preparation is stopped, and awaited, before anything is removed.

@@ -1,6 +1,7 @@
 package com.whisperbook.modular
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.whisperbook.modular.ui.StateReader
 import java.io.Reader
 import org.json.JSONArray
 import org.json.JSONObject
@@ -272,6 +273,85 @@ class CharacterSummariesAcceptanceTest {
         assertFalse(atEnd.getBoolean("reset_required"))
         assertEquals(0, atEnd.getJSONArray("items").length())
         assertTrue(atEnd.isNull("next_cursor"))
+    }
+
+    /**
+     * "Said the doctor" four times, each with Mr. Losberne as the ranker's alternative: the People
+     * page asks once. After "Same person" (the one re-bind the Conductor then applies to the cast
+     * snapshot) the page lists one Mr. Losberne, the doctor's row is gone, and the question too.
+     */
+    @Test
+    fun confirmingASuggestionLeavesOneMrLosberneAndNoDoctor() {
+        val attribution =
+            JSONObject()
+                .put(
+                    "decisions",
+                    JSONArray(
+                        (1..4).map {
+                            JSONObject()
+                                .put("span_id", "s$it")
+                                .put("speaker_kind", "candidate")
+                                .put("candidate_id", "cand-doctor")
+                                .put("confidence", JSONObject.NULL)
+                                .put(
+                                    "alternatives",
+                                    JSONArray()
+                                        .put(
+                                            JSONObject()
+                                                .put("candidate_id", "cand-losberne")
+                                                .put("confidence", 0.8)
+                                        ),
+                                )
+                        }
+                    ),
+                )
+        val decisions = SamePerson.decisions(attribution)
+        val suggestions =
+            suggestions(decisions, setOf("cand-doctor"), setOf("cand-losberne"))
+        assertEquals(listOf(Suggestion("cand-doctor", "cand-losberne", 4, 4)), suggestions)
+
+        val labels = mapOf("cand-losberne" to "Mr. Losberne", "cand-doctor" to "the doctor")
+        fun character(name: String) =
+            JSONObject().put("aliases", JSONArray().put(name)).put("voice_id", "v")
+        val view =
+            JSONObject()
+                .put(
+                    "characters",
+                    JSONObject()
+                        .put("character-cand-losberne", character("Mr. Losberne"))
+                        .put("character-cand-doctor", character("the doctor")),
+                )
+                .put("utterances", JSONArray())
+        fun listed(bindings: Map<String, String>) =
+            StateReader.people(view, true, null, SamePerson.boundCharacters(bindings)).map {
+                it.name
+            }
+
+        val before =
+            mapOf(
+                "cand-losberne" to "character-cand-losberne",
+                "cand-doctor" to "character-cand-doctor",
+            )
+        assertEquals(listOf("Mr. Losberne", "the doctor"), listed(before))
+        val asked = SamePerson.asks(suggestions, before, labels) { true }
+        assertEquals("Mr. Losberne", asked.getValue("character-cand-doctor").namedName)
+
+        val sent = mutableListOf<JSONObject>()
+        SamePerson.rebind(
+            { kind, payload ->
+                assertEquals("accept_cast", kind)
+                sent.add(payload)
+            },
+            { 3L },
+            reference(),
+            "cand-doctor",
+            before.getValue("cand-losberne"),
+            listOf("the doctor"),
+        )
+        assertEquals(1, sent.single().getJSONArray("characters").length())
+        val after = before + ("cand-doctor" to before.getValue("cand-losberne"))
+        assertEquals(listOf("Mr. Losberne"), listed(after))
+        assertTrue(SamePerson.asks(suggestions, after, labels) { true }.isEmpty())
     }
 
     private fun snapshot(rows: String) =

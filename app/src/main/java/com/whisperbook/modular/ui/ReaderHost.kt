@@ -51,6 +51,7 @@ import com.whisperbook.modular.CastRouting
 import com.whisperbook.modular.QuickEstimate
 import com.whisperbook.modular.R
 import com.whisperbook.modular.ReaderLibrary
+import com.whisperbook.modular.SamePerson
 import com.whisperbook.modular.RemoteImport
 import com.whisperbook.modular.SessionPlanner
 import com.whisperbook.modular.Stage
@@ -136,6 +137,10 @@ internal fun MainActivity.ReaderHost() {
     var chapterCursor by remember(bookId) { mutableStateOf<JSONObject?>(null) }
     var auxiliaryCursor by remember(bookId) { mutableStateOf<JSONObject?>(null) }
     var showAllCharacters by remember(bookId) { mutableStateOf(false) }
+    // "Same person as ...?": what the ranker suggested and which characters are bound, read while
+    // the people are shown, and a count that re-reads them after an answer.
+    var samePersonFacts by remember(bookId) { mutableStateOf<SamePerson.Facts?>(null) }
+    var samePersonAnswers by remember(bookId) { mutableIntStateOf(0) }
     // Names of the people, kept per cast revision so the reading page can say who is speaking
     // without re-reading the cast on every tick of a long book.
     var names by remember(bookId) { mutableStateOf(emptyMap<String, String>()) }
@@ -241,6 +246,32 @@ internal fun MainActivity.ReaderHost() {
             else -> null
         }
     LaunchedEffect(auxiliaryCollection) { auxiliaryCursor = null }
+    LaunchedEffect(
+        bookId,
+        wantsPeople,
+        snapshot.optLong("cast_revision"),
+        samePersonAnswers,
+    ) {
+        if (!wantsPeople || bookId == null) return@LaunchedEffect
+        withContext(Dispatchers.IO) {
+            runCatching {
+                    val bindings = composition.candidateBindings(bookId, snapshot) ?: return@runCatching
+                    samePersonFacts = SamePerson.facts(composition, bookId, bindings)
+                }
+                .onFailure { if (it is CancellationException) throw it }
+        }
+    }
+    val samePersonAsks =
+        remember(samePersonFacts, samePersonAnswers) {
+            val facts = samePersonFacts
+            val sha = book?.optJSONObject("candidates")?.optString("sha256")
+            if (facts == null || bookId == null || sha.isNullOrEmpty()) emptyMap()
+            else
+                SamePerson.asks(facts.suggestions, facts.bindings, facts.labels) {
+                    !samePersonDeclines.declined(bookId, sha, it)
+                }
+        }
+    val boundCharacters = samePersonFacts?.let { SamePerson.boundCharacters(it.bindings) }
     // The polling loop below outlives recompositions: it reads these two through their latest value.
     val latestCollection by rememberUpdatedState(windowCollection)
     val latestAuxiliary by rememberUpdatedState(auxiliaryCollection)
@@ -962,12 +993,13 @@ internal fun MainActivity.ReaderHost() {
         Screen.People ->
             CastScreen(
                 Cast.build(
-                    people = StateReader.people(snapshot, showAllCharacters),
+                    people = StateReader.people(snapshot, showAllCharacters, bound = boundCharacters),
                     lines = lines,
                     voices = currentBook?.let { StateReader.voices(it) }.orEmpty(),
                     storytellerVoiceId =
                         currentBook?.let { StateReader.storytellerVoiceId(it, snapshot) },
                     speakingNowId = line?.speakerId.takeIf { playing },
+                    asks = samePersonAsks,
                 ),
                 hasEarlier = windowed && auxiliaryCursor != null,
                 hasMore = windowed && snapshot.optJSONObject("window_characters_next_cursor") != null,
@@ -980,6 +1012,17 @@ internal fun MainActivity.ReaderHost() {
                                 ?.optJSONObject("adopted_take")
                                 ?.optJSONObject("audio")
                                 ?.let { playSample(it) }
+                        },
+                        onSamePerson = { row ->
+                            row.samePerson?.let { ask ->
+                                confirmSamePerson(ask.description, ask.named) { samePersonAnswers++ }
+                            }
+                        },
+                        onNotSame = { row ->
+                            row.samePerson?.let {
+                                declineSamePerson(it.description)
+                                samePersonAnswers++
+                            }
                         },
                         onFirst = { auxiliaryCursor = null },
                         onMore = {
@@ -1265,8 +1308,12 @@ internal fun MainActivity.ReaderHost() {
     val picked = pickedLineId
     if (picked != null && currentBook != null && nav.current == Screen.Reading) {
         val model =
-            remember(picked, lines, snapshot.opt("characters"), showAllCharacters) {
-                SpeakerSheet.build(picked, lines, StateReader.people(snapshot, showAllCharacters, picked))
+            remember(picked, lines, snapshot.opt("characters"), showAllCharacters, boundCharacters) {
+                SpeakerSheet.build(
+                    picked,
+                    lines,
+                    StateReader.people(snapshot, showAllCharacters, picked, boundCharacters),
+                )
             }
         val json = passage(picked)
         if (model == null || json == null) pickedLineId = null

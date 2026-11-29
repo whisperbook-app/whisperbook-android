@@ -36,6 +36,10 @@ internal class CastActions(
     /** Tap on a person: choose the voice they speak in. */
     val onChooseVoice: (CastRow) -> Unit,
     val onHear: (CastRow) -> Unit,
+    /** "Same person": the described person is the named one. */
+    val onSamePerson: (CastRow) -> Unit,
+    /** "Not the same": the question is not asked again. */
+    val onNotSame: (CastRow) -> Unit,
     val onFirst: () -> Unit,
     val onMore: () -> Unit,
 )
@@ -147,6 +151,27 @@ private fun PersonRow(row: CastRow, last: Boolean, actions: CastActions) {
                 ) {
                     PlayGlyph(wb.ink, Modifier.size(Measure.HearGlyph))
                 }
+            }
+        }
+        row.samePerson?.let { ask ->
+            Column(
+                Modifier.fillMaxWidth().padding(bottom = Measure.GapItem),
+                verticalArrangement = Arrangement.spacedBy(Measure.GapTight),
+            ) {
+                Text(
+                    stringResource(R.string.same_person_question, ask.namedName),
+                    style = Type.Note,
+                    color = wb.ink,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(Measure.GapParagraph)) {
+                    QuietLink(stringResource(R.string.same_person_yes), { actions.onSamePerson(row) })
+                    PlainLink(stringResource(R.string.same_person_no), { actions.onNotSame(row) })
+                }
+                Text(
+                    stringResource(R.string.same_person_later_lines),
+                    style = Type.Secondary,
+                    color = wb.soft,
+                )
             }
         }
         if (!last) Hairline()

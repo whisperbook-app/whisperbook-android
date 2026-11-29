@@ -387,3 +387,138 @@ internal object ReaderLibrary {
             .put("suffix", String(after, 0, after.size))
     }
 }
+
+/**
+ * The "not the same" answers, by (book id, cast_candidates sha256, description candidate id). They
+ * live in the app, not the library: a reload keeps them, a new analysis of the book asks again.
+ */
+internal class SamePersonDeclines(
+    private val read: () -> Set<String>,
+    private val write: (Set<String>) -> Unit,
+) {
+    private fun key(book: String, castSha: String, description: String) =
+        JSONArray(listOf(book, castSha, description)).toString()
+
+    fun declined(book: String, castSha: String, description: String): Boolean =
+        key(book, castSha, description) in read()
+
+    fun decline(book: String, castSha: String, description: String) =
+        write(read() + key(book, castSha, description))
+}
+
+/** "Same person as Mr. Losberne?": which described person is asked about, and what yes sends. */
+internal object SamePerson {
+    /** [description] is probably [named] (candidate ids); [namedName] is how the listener knows them. */
+    data class Ask(val description: String, val named: String, val namedName: String)
+
+    /** What the People page reads: the candidates' bindings, and the suggestions not yet answered. */
+    class Facts(
+        val suggestions: List<Suggestion>,
+        val bindings: Map<String, String>,
+        val labels: Map<String, String>,
+    )
+
+    /**
+     * The questions to show, by the logical id of the described person's row. Only a description
+     * and a named character that are both accepted, and not yet one character, are asked about.
+     */
+    fun asks(
+        suggestions: List<Suggestion>,
+        bindings: Map<String, String>,
+        labels: Map<String, String>,
+        wanted: (description: String) -> Boolean,
+    ): Map<String, Ask> {
+        val out = linkedMapOf<String, Ask>()
+        for (s in suggestions) {
+            val row = bindings[s.description] ?: continue
+            val named = bindings[s.named] ?: continue
+            if (row == named || !wanted(s.description)) continue
+            out.putIfAbsent(
+                row,
+                Ask(s.description, s.named, labels[s.named]?.takeIf { it.isNotBlank() } ?: continue),
+            )
+        }
+        return out
+    }
+
+    /**
+     * The characters some candidate is bound to. A character no candidate is bound to any more
+     * (after a confirm) is not listed. Null when no bindings were read: then nobody is hidden.
+     */
+    fun boundCharacters(bindings: Map<String, String>): Set<String>? =
+        bindings.values.toSet().takeIf { it.isNotEmpty() }
+
+    /**
+     * Yes: one `accept_cast` binding only [description] to [namedLogicalId], over the same
+     * [castCandidates] the description is bound under, without `confirmed_merge` (a window book
+     * refuses it). Every line of the description then follows the named character.
+     */
+    fun rebind(
+        send: (kind: String, payload: JSONObject) -> Unit,
+        revision: () -> Long,
+        castCandidates: JSONObject,
+        description: String,
+        namedLogicalId: String,
+        aliases: List<String>,
+    ) =
+        send(
+            "accept_cast",
+            JSONObject()
+                .put("proposal", castCandidates)
+                .put("base_revision", revision())
+                .put(
+                    "characters",
+                    JSONArray()
+                        .put(
+                            JSONObject()
+                                .put("candidate_id", description)
+                                .put("logical_character_id", namedLogicalId)
+                                .put("aliases", JSONArray(aliases))
+                        ),
+                ),
+        )
+
+    /** The ranker's lines of one chapter: its candidate, and the alternatives it offered. */
+    fun decisions(attribution: JSONObject): List<Decision> =
+        ReaderLibrary.objects(attribution.optJSONArray("decisions")).map { d ->
+            Decision(
+                candidateId =
+                    d.optString("candidate_id")
+                        .takeIf { d.optString("speaker_kind") == "candidate" && it.isNotEmpty() },
+                alternatives =
+                    ReaderLibrary.objects(d.optJSONArray("alternatives")).map {
+                        it.getString("candidate_id") to
+                            if (it.isNull("confidence")) null else it.getDouble("confidence")
+                    },
+            )
+        }
+
+    /**
+     * The suggestions over every chapter the book has attributed (the saved book's chapter plans,
+     * each holding its attribution's reference), and the first label of each candidate.
+     */
+    fun facts(host: NativeComposition, bookId: String, bindings: Map<String, String>): Facts {
+        val book = host.savedBook(bookId)
+        val candidates = host.artifact(book.getJSONObject("candidates"))
+        val list = ReaderLibrary.objects(candidates.optJSONArray("candidates"))
+        val labels =
+            list.associate {
+                it.getString("candidate_id") to (it.optJSONArray("labels")?.optString(0).orEmpty())
+            }
+        val sets = linkedMapOf<String, JSONObject>()
+        for (c in list)
+            for (e in ReaderLibrary.objects(c.optJSONArray("evidence"))) {
+                val ref = e.getJSONObject("mentions")
+                val sha = ref.getString("sha256")
+                if (sha !in sets) runCatching { host.artifact(ref) }.onSuccess { sets[sha] = it }
+            }
+        val descriptions = descriptionIds(candidates, sets)
+        val decisions =
+            ReaderLibrary.objects(book.optJSONArray("chapter_plans")).flatMap { plan ->
+                val ref = plan.optJSONObject("attribution") ?: return@flatMap emptyList()
+                decisions(host.artifact(ref))
+            }
+        return Facts(suggestions(decisions, descriptions, labels.keys - descriptions), bindings, labels)
+    }
+}
+

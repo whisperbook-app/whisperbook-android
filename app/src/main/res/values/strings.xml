@@ -204,6 +204,10 @@
     <!-- The people in this story -->
     <string name="people_title">The people in this story</string>
     <string name="people_note">Those you have met so far. The others arrive when you reach them.</string>
+    <string name="same_person_question">Same person as %1$s?</string>
+    <string name="same_person_yes">Same person</string>
+    <string name="same_person_no">Not the same</string>
+    <string name="same_person_later_lines">Lines already prepared will be prepared again in this voice.</string>
     <string name="storyteller_voice">The voice called %1$s, for all the rest.</string>
     <string name="storyteller_no_voice">The voice for all the rest.</string>
     <string name="speaking_now_voice">Speaking now, in the voice called %1$s.</string>

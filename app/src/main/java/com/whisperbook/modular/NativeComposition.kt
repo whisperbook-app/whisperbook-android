@@ -766,6 +766,65 @@ class NativeComposition(val context: Context) {
         error("The cast changed while accepting this proposal. Try again.")
     }
 
+    /**
+     * Each accepted candidate's character, read afresh: a window book's pages at the current head,
+     * a whole snapshot's map otherwise. Null when the library moved while it was read.
+     */
+    internal fun candidateBindings(bookId: String, snapshot: JSONObject): Map<String, String>? =
+        runCatching {
+                if (WindowReader.isWindowView(snapshot))
+                    windowItems(windowHead(bookId), "candidate_bindings").associate {
+                        it.getString("candidate_id") to it.getString("logical_character_id")
+                    }
+                else {
+                    val bindings = snapshot.optJSONObject("candidate_bindings") ?: JSONObject()
+                    bindings.keys().asSequence().associateWith { bindings.getString(it) }
+                }
+            }
+            .getOrNull()
+
+    /**
+     * "Same person": binds the description candidate [candidateId] to the named character
+     * [logicalCharacterId] with one `accept_cast` over [castCandidates], the analysis it is bound
+     * under. The Conductor then gives every line of the description the named character and voice,
+     * and prepares the lines already prepared again. `character-D` stays, bound to nothing.
+     */
+    fun rebindCandidate(
+        bookId: String,
+        castCandidates: JSONObject,
+        candidateId: String,
+        logicalCharacterId: String,
+    ) {
+        val aliases =
+            WindowPlanningInputs.candidateLabels(
+                    objectFile(castCandidates).bufferedReader(),
+                    setOf(candidateId),
+                )
+                .firstOrNull()
+                ?.labels
+                .orEmpty()
+        repeat(3) { attempt ->
+            val snapshot =
+                observeForUi(bookId, boundedBeforeScript = true).getJSONObject("snapshot")
+            try {
+                SamePerson.rebind(
+                    send = { kind, payload ->
+                        if (WindowReader.isWindowView(snapshot)) commandBounded(bookId, kind, payload)
+                        else command(bookId, kind, payload)
+                    },
+                    revision = { snapshot.getLong("revision") },
+                    castCandidates = castCandidates,
+                    description = candidateId,
+                    namedLogicalId = logicalCharacterId,
+                    aliases = aliases,
+                )
+                return
+            } catch (failure: IllegalStateException) {
+                if (attempt == 2) throw failure
+            }
+        }
+    }
+
     fun artifact(ref: JSONObject): JSONObject = JSONObject(objectFile(ref).readText())
 
     private val catalogPacks by lazy { ModelPacks(context) }
