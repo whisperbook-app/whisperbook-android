@@ -675,15 +675,12 @@ class MainActivity : ComponentActivity() {
                         val snapshot =
                             composition.observeForUi(id, boundedBeforeScript = true)
                                 .getJSONObject("snapshot")
-                        val logicalId =
-                            composition.candidateBindings(id, snapshot)?.get(named)
-                                ?: error("This character is not accepted yet.")
-                        composition.rebindCandidate(
-                            id,
-                            composition.savedBook(id).getJSONObject("candidates"),
-                            description,
-                            logicalId,
-                        )
+                        val bound =
+                            composition.candidateBindings(id, snapshot)
+                                ?: error("The library changed. Try again.")
+                        val d = bound[description] ?: error("This character is not accepted yet.")
+                        val n = bound[named] ?: error("This character is not accepted yet.")
+                        composition.rebindCandidate(id, d.castCandidates, d.candidateId, n.logical)
                     }
                 }
                 .onSuccess {

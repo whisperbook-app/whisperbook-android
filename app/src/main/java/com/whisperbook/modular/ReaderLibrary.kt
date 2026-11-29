@@ -411,12 +411,77 @@ internal object SamePerson {
     /** [description] is probably [named] (candidate ids); [namedName] is how the listener knows them. */
     data class Ask(val description: String, val named: String, val namedName: String)
 
-    /** What the People page reads: the candidates' bindings, and the suggestions not yet answered. */
+    /**
+     * A candidate's binding as the Conductor holds it: the character, and the id and
+     * cast_candidates under which it was accepted. A later chapter's character is accepted under a
+     * reconciled proposal (NativeComposition.acceptCharacterProposals), whose candidate id can
+     * differ from the book's own (`reconciled` there); the Conductor requires the binding's id in
+     * the proposal it is sent over (authority_windows.rs accept_cast).
+     */
+    class Bound(val logical: String, val candidateId: String, val castCandidates: JSONObject)
+
+    /** What the People page reads: the suggestions not yet answered, and the book's bindings. */
     class Facts(
         val suggestions: List<Suggestion>,
-        val bindings: Map<String, String>,
+        /** By the candidate id the book and its attributions use. */
+        val bound: Map<String, Bound>,
         val labels: Map<String, String>,
-    )
+    ) {
+        val bindings: Map<String, String> = bound.mapValues { it.value.logical }
+    }
+
+    /**
+     * Re-keys [raw] (by the id each binding was accepted under) by the book's own candidate ids,
+     * so a description the attributions name finds its binding. A binding accepted under another
+     * proposal than the book's is matched to the book's candidate with the same evidence, as the
+     * acceptance did; one that matches nothing keeps its own id.
+     */
+    fun resolve(
+        raw: Map<String, Bound>,
+        bookCandidates: JSONObject,
+        bookSha: String,
+        proposal: (JSONObject) -> JSONObject?,
+    ): Map<String, Bound> {
+        val own = ReaderLibrary.objects(bookCandidates.optJSONArray("candidates"))
+        val byEvidence =
+            own.associateBy { NativeComposition.canonical(it.optJSONArray("evidence")) }
+        val out = linkedMapOf<String, Bound>()
+        val pending = mutableListOf<Pair<String, Bound>>()
+        for ((id, b) in raw)
+            if (b.castCandidates.optString("sha256") == bookSha) out[id] = b
+            else pending.add(id to b)
+        for ((id, b) in pending) {
+            val reconciled =
+                runCatching {
+                        proposal(b.castCandidates)?.let { doc ->
+                            ReaderLibrary.objects(doc.optJSONArray("candidates"))
+                                .firstOrNull { it.getString("candidate_id") == b.candidateId }
+                        }
+                    }
+                    .getOrNull()
+            val owner =
+                reconciled?.let { byEvidence[NativeComposition.canonical(it.optJSONArray("evidence"))] }
+                    ?.getString("candidate_id")
+            out.putIfAbsent(owner ?: id, b)
+        }
+        return out
+    }
+
+    /**
+     * Yes, for the book's candidate ids [description] and [named]: the one `accept_cast` that binds
+     * the description's own binding to the named character's logical id.
+     */
+    fun confirm(
+        send: (kind: String, payload: JSONObject) -> Unit,
+        revision: () -> Long,
+        bound: Map<String, Bound>,
+        description: String,
+        named: String,
+    ) {
+        val d = bound[description] ?: error("This character is not accepted yet.")
+        val n = bound[named] ?: error("This character is not accepted yet.")
+        rebind(send, revision, d.castCandidates, d.candidateId, n.logical)
+    }
 
     /**
      * The questions to show, by the logical id of the described person's row. Only a description
@@ -459,7 +524,6 @@ internal object SamePerson {
         castCandidates: JSONObject,
         description: String,
         namedLogicalId: String,
-        aliases: List<String>,
     ) =
         send(
             "accept_cast",
@@ -473,7 +537,10 @@ internal object SamePerson {
                             JSONObject()
                                 .put("candidate_id", description)
                                 .put("logical_character_id", namedLogicalId)
-                                .put("aliases", JSONArray(aliases))
+                                // No aliases: they attach to the named character's own list
+                                // (authority_windows.rs accept_cast), and "the doctor" is no name of
+                                // Mr. Losberne's.
+                                .put("aliases", JSONArray())
                         ),
                 ),
         )
@@ -494,12 +561,16 @@ internal object SamePerson {
         }
 
     /**
-     * The suggestions over every chapter the book has attributed (the saved book's chapter plans,
-     * each holding its attribution's reference), and the first label of each candidate.
+     * The suggestions over every chapter the book has attributed (the saved [book]'s chapter plans,
+     * each holding its attribution's reference), and the first label of each candidate. [read]
+     * resolves an artifact reference to its JSON.
      */
-    fun facts(host: NativeComposition, bookId: String, bindings: Map<String, String>): Facts {
-        val book = host.savedBook(bookId)
-        val candidates = host.artifact(book.getJSONObject("candidates"))
+    fun facts(
+        book: JSONObject,
+        read: (JSONObject) -> JSONObject,
+        bound: Map<String, Bound>,
+    ): Facts {
+        val candidates = read(book.getJSONObject("candidates"))
         val list = ReaderLibrary.objects(candidates.optJSONArray("candidates"))
         val labels =
             list.associate {
@@ -510,15 +581,14 @@ internal object SamePerson {
             for (e in ReaderLibrary.objects(c.optJSONArray("evidence"))) {
                 val ref = e.getJSONObject("mentions")
                 val sha = ref.getString("sha256")
-                if (sha !in sets) runCatching { host.artifact(ref) }.onSuccess { sets[sha] = it }
+                if (sha !in sets) runCatching { read(ref) }.onSuccess { sets[sha] = it }
             }
         val descriptions = descriptionIds(candidates, sets)
         val decisions =
             ReaderLibrary.objects(book.optJSONArray("chapter_plans")).flatMap { plan ->
                 val ref = plan.optJSONObject("attribution") ?: return@flatMap emptyList()
-                decisions(host.artifact(ref))
+                decisions(read(ref))
             }
-        return Facts(suggestions(decisions, descriptions, labels.keys - descriptions), bindings, labels)
+        return Facts(suggestions(decisions, descriptions, labels.keys - descriptions), bound, labels)
     }
 }
-

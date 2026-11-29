@@ -256,7 +256,7 @@ internal fun MainActivity.ReaderHost() {
         withContext(Dispatchers.IO) {
             runCatching {
                     val bindings = composition.candidateBindings(bookId, snapshot) ?: return@runCatching
-                    samePersonFacts = SamePerson.facts(composition, bookId, bindings)
+                    samePersonFacts = SamePerson.facts(composition.savedBook(bookId), composition::artifact, bindings)
                 }
                 .onFailure { if (it is CancellationException) throw it }
         }

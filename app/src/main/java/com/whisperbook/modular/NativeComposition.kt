@@ -767,26 +767,46 @@ class NativeComposition(val context: Context) {
     }
 
     /**
-     * Each accepted candidate's character, read afresh: a window book's pages at the current head,
-     * a whole snapshot's map otherwise. Null when the library moved while it was read.
+     * Each accepted candidate's binding, read afresh and keyed by the book's own candidate ids: a
+     * window book's pages at the current head (each row names the cast_candidates it was accepted
+     * under), a whole snapshot's map otherwise (under the book's candidates). Null when the library
+     * moved while it was read.
      */
-    internal fun candidateBindings(bookId: String, snapshot: JSONObject): Map<String, String>? =
+    internal fun candidateBindings(
+        bookId: String,
+        snapshot: JSONObject,
+    ): Map<String, SamePerson.Bound>? =
         runCatching {
-                if (WindowReader.isWindowView(snapshot))
-                    windowItems(windowHead(bookId), "candidate_bindings").associate {
-                        it.getString("candidate_id") to it.getString("logical_character_id")
+                val book = savedBook(bookId)
+                val own = book.getJSONObject("candidates")
+                val raw =
+                    if (WindowReader.isWindowView(snapshot))
+                        windowItems(windowHead(bookId), "candidate_bindings")
+                            .associate {
+                                it.getString("candidate_id") to
+                                    SamePerson.Bound(
+                                        it.getString("logical_character_id"),
+                                        it.getString("candidate_id"),
+                                        it.optJSONObject("cast_candidates") ?: own,
+                                    )
+                            }
+                    else {
+                        val bindings = snapshot.optJSONObject("candidate_bindings") ?: JSONObject()
+                        bindings.keys().asSequence().associateWith {
+                            SamePerson.Bound(bindings.getString(it), it, own)
+                        }
                     }
-                else {
-                    val bindings = snapshot.optJSONObject("candidate_bindings") ?: JSONObject()
-                    bindings.keys().asSequence().associateWith { bindings.getString(it) }
-                }
+                SamePerson.resolve(raw, artifact(own), own.getString("sha256")) { artifact(it) }
             }
             .getOrNull()
 
     /**
-     * "Same person": binds the description candidate [candidateId] to the named character
-     * [logicalCharacterId] with one `accept_cast` over [castCandidates], the analysis it is bound
-     * under. The Conductor then gives every line of the description the named character and voice,
+     * "Same person": binds the description's binding [candidateId] (the id it was accepted under,
+     * in [castCandidates]) to the named character [logicalCharacterId] with one `accept_cast`. The
+     * Conductor refuses a proposal whose base_cast is not the current accepted cast (`stale_proposal`,
+     * seen on a real book), so the book's candidates are reconciled against the accepted cast first,
+     * as accepting a character is, and the binding is sent over that proposal under the id it has
+     * there. The Conductor then gives every line of the description the named character and voice,
      * and prepares the lines already prepared again. `character-D` stays, bound to nothing.
      */
     fun rebindCandidate(
@@ -795,28 +815,65 @@ class NativeComposition(val context: Context) {
         candidateId: String,
         logicalCharacterId: String,
     ) {
-        val aliases =
-            WindowPlanningInputs.candidateLabels(
-                    objectFile(castCandidates).bufferedReader(),
-                    setOf(candidateId),
-                )
-                .firstOrNull()
-                ?.labels
-                .orEmpty()
+        val book = savedBook(bookId)
+        val originalRef = book.getJSONObject("candidates")
+        val wanted =
+            WindowPlanningInputs.candidate(objectFile(castCandidates).bufferedReader(), candidateId)
+                ?: error("This character proposal is unavailable.")
         repeat(3) { attempt ->
             val snapshot =
                 observeForUi(bookId, boundedBeforeScript = true).getJSONObject("snapshot")
+            fun change(kind: String, payload: JSONObject): JSONObject =
+                if (WindowReader.isWindowView(snapshot)) commandBounded(bookId, kind, payload)
+                else command(bookId, kind, payload)
+            val head = windowHeadOrNull(bookId)
+            val accepted =
+                if (snapshot.optLong("cast_revision") > 0)
+                    head?.getJSONObject("cast_snapshot_ref")
+                        ?: putJson(snapshot.getJSONObject("cast_snapshot"))
+                else null
+            val grants =
+                closure(listOfNotNull(originalRef, accepted))
+                    .distinctBy { it.getString("sha256") }
+                    .toMutableList()
+            castReconciles++
+            val proposal =
+                invoke(
+                        "cast",
+                        "cast.reconcile",
+                        reconcilePayload(originalRef, accepted),
+                        grants,
+                        pinnedProfile = baselineProfile("cast", JSONObject()),
+                        route = StageRoute.parse(book.optJSONObject("route")),
+                        localScope = bookId,
+                        requiredFeatures =
+                            if (originalRef.optInt("schema_version") == 2)
+                                listOf(VoiceGenders.FEATURE)
+                            else emptyList(),
+                    )
+                    .first { it.getString("schema_id") == "whisperbook.cast_candidates" }
+            grants.addAll(closure(proposal))
+            val reconciled =
+                WindowPlanningInputs.firstCandidate(objectFile(proposal).bufferedReader()) {
+                    it.getString("candidate_id") == candidateId ||
+                        canonical(it.getJSONArray("evidence")) ==
+                            canonical(wanted.getJSONArray("evidence"))
+                }
+                    ?: error("The character proposal changed. Reopen the passage before accepting it.")
+            change(
+                "accept_artifacts",
+                JSONObject()
+                    .put("artifacts", JSONArray().put(proposal))
+                    .put("input_artifacts", JSONArray(grants)),
+            )
+            val fresh = observeForUi(bookId, boundedBeforeScript = true).getJSONObject("snapshot")
             try {
                 SamePerson.rebind(
-                    send = { kind, payload ->
-                        if (WindowReader.isWindowView(snapshot)) commandBounded(bookId, kind, payload)
-                        else command(bookId, kind, payload)
-                    },
-                    revision = { snapshot.getLong("revision") },
-                    castCandidates = castCandidates,
-                    description = candidateId,
+                    send = { kind, payload -> change(kind, payload) },
+                    revision = { fresh.getLong("revision") },
+                    castCandidates = proposal,
+                    description = reconciled.getString("candidate_id"),
                     namedLogicalId = logicalCharacterId,
-                    aliases = aliases,
                 )
                 return
             } catch (failure: IllegalStateException) {
