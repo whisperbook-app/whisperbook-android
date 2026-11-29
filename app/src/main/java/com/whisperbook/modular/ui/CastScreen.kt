@@ -29,6 +29,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import com.whisperbook.modular.R
+import com.whisperbook.modular.SamePerson
 
 /** What the listener can do among the people of the story. */
 internal class CastActions(
@@ -42,6 +43,8 @@ internal class CastActions(
     val onNotSame: (CastRow) -> Unit,
     val onFirst: () -> Unit,
     val onMore: () -> Unit,
+    /** "Not the same person": a confirmed description goes back to its own voice. */
+    val onUndoSamePerson: (CastRow, SamePerson.Also) -> Unit = { _, _ -> },
 )
 
 /**
@@ -168,10 +171,23 @@ private fun PersonRow(row: CastRow, last: Boolean, actions: CastActions) {
                     PlainLink(stringResource(R.string.same_person_no), { actions.onNotSame(row) })
                 }
                 Text(
-                    stringResource(R.string.same_person_later_lines),
+                    stringResource(R.string.same_person_later_lines, ask.namedName),
                     style = Type.Secondary,
                     color = wb.soft,
                 )
+            }
+        }
+        row.alsoSpeaksAs.forEach { also ->
+            Column(
+                Modifier.fillMaxWidth().padding(bottom = Measure.GapItem),
+                verticalArrangement = Arrangement.spacedBy(Measure.GapTight),
+            ) {
+                Text(
+                    stringResource(R.string.same_person_undo_line, also.label),
+                    style = Type.Secondary,
+                    color = wb.soft,
+                )
+                PlainLink(stringResource(R.string.same_person_undo), { actions.onUndoSamePerson(row, also) })
             }
         }
         if (!last) Hairline()

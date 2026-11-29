@@ -406,6 +406,50 @@ internal class SamePersonDeclines(
         write(read() + key(book, castSha, description))
 }
 
+/**
+ * The described people the listener confirmed onto a named one, by (book id, cast_candidates
+ * sha256, description candidate id), with the logical id the description had before: "Not the same
+ * person" binds it back to that character. Kept in the app, like [SamePersonDeclines].
+ */
+internal class SamePersonConfirmed(
+    private val read: () -> Set<String>,
+    private val write: (Set<String>) -> Unit,
+) {
+    private fun entry(book: String, castSha: String, description: String, own: String) =
+        JSONArray(listOf(book, castSha, description, own)).toString()
+
+    private fun parsed(book: String, castSha: String): List<Pair<String, String>> =
+        read().mapNotNull {
+            runCatching {
+                    val a = JSONArray(it)
+                    if (a.getString(0) == book && a.getString(1) == castSha)
+                        a.getString(2) to a.getString(3)
+                    else null
+                }
+                .getOrNull()
+        }
+
+    /** Each confirmed description (candidate id) with the logical id it had before. */
+    fun confirmed(book: String, castSha: String): Map<String, String> =
+        parsed(book, castSha).toMap()
+
+    fun confirm(book: String, castSha: String, description: String, own: String) =
+        write(
+            read().filterNot { stored(it, book, castSha, description) }.toSet() +
+                entry(book, castSha, description, own)
+        )
+
+    fun forget(book: String, castSha: String, description: String) =
+        write(read().filterNot { stored(it, book, castSha, description) }.toSet())
+
+    private fun stored(raw: String, book: String, castSha: String, description: String) =
+        runCatching {
+                val a = JSONArray(raw)
+                a.getString(0) == book && a.getString(1) == castSha && a.getString(2) == description
+            }
+            .getOrDefault(false)
+}
+
 /** "Same person as Mr. Losberne?": which described person is asked about, and what yes sends. */
 internal object SamePerson {
     /** [description] is probably [named] (candidate ids); [namedName] is how the listener knows them. */
@@ -420,12 +464,17 @@ internal object SamePerson {
      */
     class Bound(val logical: String, val candidateId: String, val castCandidates: JSONObject)
 
+    /** A described person confirmed onto the row it sits on: "Also speaks as [label]". */
+    data class Also(val description: String, val label: String)
+
     /** What the People page reads: the suggestions not yet answered, and the book's bindings. */
     class Facts(
         val suggestions: List<Suggestion>,
         /** By the candidate id the book and its attributions use. */
         val bound: Map<String, Bound>,
         val labels: Map<String, String>,
+        /** The characters the read saw that no candidate is bound to; see [orphans]. */
+        val orphans: Set<String> = emptySet(),
     ) {
         val bindings: Map<String, String> = bound.mapValues { it.value.logical }
     }
@@ -485,19 +534,21 @@ internal object SamePerson {
 
     /**
      * The questions to show, by the logical id of the described person's row. Only a description
-     * and a named character that are both accepted, and not yet one character, are asked about.
+     * and a named character that are both accepted, and not yet one character, are asked about,
+     * and only when the listener has [met] the named one (a name not yet heard is not given away).
      */
     fun asks(
         suggestions: List<Suggestion>,
         bindings: Map<String, String>,
         labels: Map<String, String>,
+        met: (logicalId: String) -> Boolean = { true },
         wanted: (description: String) -> Boolean,
     ): Map<String, Ask> {
         val out = linkedMapOf<String, Ask>()
         for (s in suggestions) {
             val row = bindings[s.description] ?: continue
             val named = bindings[s.named] ?: continue
-            if (row == named || !wanted(s.description)) continue
+            if (row == named || !met(named) || !wanted(s.description)) continue
             out.putIfAbsent(
                 row,
                 Ask(s.description, s.named, labels[s.named]?.takeIf { it.isNotBlank() } ?: continue),
@@ -507,11 +558,46 @@ internal object SamePerson {
     }
 
     /**
-     * The characters some candidate is bound to. A character no candidate is bound to any more
-     * (after a confirm) is not listed. Null when no bindings were read: then nobody is hidden.
+     * The characters the read saw that no candidate is bound to any more (the description after a
+     * confirm): they are not listed. Only what the read saw can be hidden, so a character accepted
+     * since is never taken for one. Empty when no bindings were read.
      */
-    fun boundCharacters(bindings: Map<String, String>): Set<String>? =
-        bindings.values.toSet().takeIf { it.isNotEmpty() }
+    fun orphans(characterIds: Collection<String>, bindings: Map<String, String>): Set<String> {
+        val bound = bindings.values.toSet()
+        if (bound.isEmpty()) return emptySet()
+        return characterIds.filter { it !in bound && it != "narrator" && it != "unknown" }.toSet()
+    }
+
+    /**
+     * The confirmed descriptions still on a named character's row, by that row's logical id: a
+     * confirmed description is merged while another candidate is bound to the same character.
+     */
+    fun alsoSpeaksAs(
+        confirmed: Set<String>,
+        bindings: Map<String, String>,
+        labels: Map<String, String>,
+    ): Map<String, List<Also>> {
+        val out = linkedMapOf<String, MutableList<Also>>()
+        for (d in confirmed) {
+            val row = bindings[d] ?: continue
+            if (bindings.any { (id, logical) -> id != d && logical == row })
+                out.getOrPut(row) { mutableListOf() }
+                    .add(Also(d, labels[d]?.takeIf { it.isNotBlank() } ?: continue))
+        }
+        return out
+    }
+
+    /** Runs [block], again after an `IllegalStateException` (a lost revision race), [times] in all. */
+    fun <T> retrying(times: Int, pause: (attempt: Int) -> Unit = {}, block: () -> T): T {
+        repeat(times - 1) { attempt ->
+            try {
+                return block()
+            } catch (_: IllegalStateException) {
+                pause(attempt)
+            }
+        }
+        return block()
+    }
 
     /**
      * Yes: one `accept_cast` binding only [description] to [namedLogicalId], over the same
@@ -569,6 +655,8 @@ internal object SamePerson {
         book: JSONObject,
         read: (JSONObject) -> JSONObject,
         bound: Map<String, Bound>,
+        /** The characters the snapshot the bindings were read with holds. */
+        seen: Collection<String> = emptyList(),
     ): Facts {
         val candidates = read(book.getJSONObject("candidates"))
         val list = ReaderLibrary.objects(candidates.optJSONArray("candidates"))
@@ -589,6 +677,11 @@ internal object SamePerson {
                 val ref = plan.optJSONObject("attribution") ?: return@flatMap emptyList()
                 decisions(read(ref))
             }
-        return Facts(suggestions(decisions, descriptions, labels.keys - descriptions), bound, labels)
+        return Facts(
+            suggestions(decisions, descriptions, labels.keys - descriptions),
+            bound,
+            labels,
+            orphans(seen, bound.mapValues { it.value.logical }),
+        )
     }
 }

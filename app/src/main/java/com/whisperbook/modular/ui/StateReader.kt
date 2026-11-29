@@ -231,11 +231,11 @@ internal object StateReader {
         snapshot: JSONObject,
         showAll: Boolean,
         lineId: String? = null,
-        /** The characters some candidate is bound to; a character outside it is not listed. */
-        bound: Set<String>? = null,
+        /** Characters the read saw with no candidate bound to them; they are not listed. */
+        orphans: Set<String> = emptySet(),
     ): List<Person> =
         ReaderLibrary.visibleCharacters(snapshot, showAll, lineId)
-            .filter { (id, _) -> bound == null || id in bound }
+            .filter { (id, _) -> id !in orphans }
             .map { (id, character) ->
                 Person(id, ReaderLibrary.characterLabel(snapshot, id, character), text(character, "voice_id"))
             }

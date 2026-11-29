@@ -328,16 +328,27 @@ class CharacterSummariesAcceptanceTest {
             val labels = mapOf(named to "Alice", description to "Bruno")
             val suggestion = Suggestion(description, named, votes = 4, lines = 4)
 
+            // The app's own answer stores, in memory here.
+            var confirmedStore = emptySet<String>()
+            var declinedStore = emptySet<String>()
+            val confirmed = SamePersonConfirmed({ confirmedStore }, { confirmedStore = it })
+            val declines = SamePersonDeclines({ declinedStore }, { declinedStore = it })
+            val sha = book.getJSONObject("candidates").getString("sha256")
+
             fun model(): CastModel {
                 val snapshot =
                     host.observeForUi(bookId, auxiliaryCollection = "characters", boundedBeforeScript = true)
                         .getJSONObject("snapshot")
                 val bound = host.candidateBindings(bookId, snapshot) ?: error("bindings")
-                val facts = SamePerson.Facts(listOf(suggestion), bound, labels)
+                val seen = snapshot.getJSONObject("characters").keys().asSequence().toList()
+                val facts = SamePerson.Facts(listOf(suggestion), bound, labels, SamePerson.orphans(seen, bound.mapValues { it.value.logical }))
                 return Cast.build(
-                    StateReader.people(snapshot, true, null, SamePerson.boundCharacters(facts.bindings)),
+                    StateReader.people(snapshot, true, null, facts.orphans),
                     emptyList(), emptyMap(), null, null,
-                    SamePerson.asks(facts.suggestions, facts.bindings, facts.labels) { true },
+                    SamePerson.asks(facts.suggestions, facts.bindings, facts.labels, { true }) {
+                        !declines.declined(bookId, sha, it)
+                    },
+                    SamePerson.alsoSpeaksAs(confirmed.confirmed(bookId, sha).keys, facts.bindings, labels),
                 )
             }
 
@@ -362,13 +373,9 @@ class CharacterSummariesAcceptanceTest {
                                                 onSamePerson = { row ->
                                                     row.samePerson?.let { ask ->
                                                         Thread {
-                                                                val snapshot =
-                                                                    host.observeForUi(bookId, boundedBeforeScript = true)
-                                                                        .getJSONObject("snapshot")
-                                                                val bound = host.candidateBindings(bookId, snapshot)!!
-                                                                val d = bound.getValue(ask.description)
-                                                                val n = bound.getValue(ask.named)
-                                                                host.rebindCandidate(bookId, d.castCandidates, d.candidateId, n.logical)
+                                                                val own =
+                                                                    host.rebindDescription(bookId, ask.description) { it.getValue(ask.named).logical }
+                                                                confirmed.confirm(bookId, sha, ask.description, own)
                                                                 shown = model()
                                                             }
                                                             .start()
@@ -377,6 +384,16 @@ class CharacterSummariesAcceptanceTest {
                                                 onNotSame = {},
                                                 onFirst = {},
                                                 onMore = {},
+                                                onUndoSamePerson = { _, also ->
+                                                    Thread {
+                                                            val own = confirmed.confirmed(bookId, sha).getValue(also.description)
+                                                            host.rebindDescription(bookId, also.description) { own }
+                                                            confirmed.forget(bookId, sha, also.description)
+                                                            declines.decline(bookId, sha, also.description)
+                                                            shown = model()
+                                                        }
+                                                        .start()
+                                                },
                                             ),
                                         notice = {},
                                     )
@@ -408,9 +425,9 @@ class CharacterSummariesAcceptanceTest {
                 val before = waitFor("the question") { "Same person as Alice?" in it }
                 assertEquals(1, before.count { it == "Alice" })
                 assertEquals(1, before.count { it == "Bruno" })
-                assertTrue("Lines already prepared will be prepared again in this voice." in before)
+                assertTrue("Lines already prepared will be prepared again in Alice's voice." in before)
                 instrumentation.uiAutomation
-                    .executeShellCommand("screencap -p /data/local/tmp/t5-before.png").close()
+                    .executeShellCommand("screencap -p /data/local/tmp/ff-before.png").close()
                 Thread.sleep(1500)
 
                 // The label may sit on the button's own node or on a child of it.
@@ -419,23 +436,48 @@ class CharacterSummariesAcceptanceTest {
                 while (button != null && !button.isClickable) button = button.parent
                 assertNotNull("the Same person button", button)
                 button!!.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK)
-                val after = waitFor("one Alice and no Bruno") { "Bruno" !in it && "Same person as Alice?" !in it }
+                val after =
+                    waitFor("one Alice, no Bruno and the undo line") {
+                        "Bruno" !in it && "Same person as Alice?" !in it && "Also speaks as Bruno." in it
+                    }
                 assertEquals(1, after.count { it == "Alice" })
                 instrumentation.uiAutomation
-                    .executeShellCommand("screencap -p /data/local/tmp/t5-after.png").close()
+                    .executeShellCommand("screencap -p /data/local/tmp/ff-after.png").close()
+                Thread.sleep(1500)
+
+                // The Conductor holds the re-bind: both candidates on Alice's character.
+                val merged = host.candidateBindings(bookId, host.observeForUi(bookId, boundedBeforeScript = true).getJSONObject("snapshot"))!!
+                assertEquals(merged.getValue(named).logical, merged.getValue(description).logical)
+
+                // Undo: "Not the same person" brings Bruno's own row back, and the question is not asked again.
+                var undo: android.view.accessibility.AccessibilityNodeInfo? =
+                    texts().first { it.text?.toString() == "Not the same person" }
+                while (undo != null && !undo.isClickable) undo = undo.parent
+                assertNotNull("the Not the same person button", undo)
+                undo!!.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK)
+                val undone =
+                    waitFor("Alice and Bruno again") {
+                        "Bruno" in it && "Also speaks as Bruno." !in it && "Not the same person" !in it
+                    }
+                assertEquals(1, undone.count { it == "Alice" })
+                assertEquals(1, undone.count { it == "Bruno" })
+                assertFalse("Same person as Alice?" in undone)
+                instrumentation.uiAutomation
+                    .executeShellCommand("screencap -p /data/local/tmp/ff-undone.png").close()
                 Thread.sleep(1500)
             }
 
-            // The Conductor holds the re-bind: both candidates on Alice's character, Bruno's left unbound.
-            val snapshot =
-                host.observeForUi(bookId, boundedBeforeScript = true).getJSONObject("snapshot")
-            val bound = host.candidateBindings(bookId, snapshot)!!
-            assertEquals(bound.getValue(named).logical, bound.getValue(description).logical)
+            // Bruno is bound to his own character again, no longer on Alice's.
+            val back = host.candidateBindings(bookId, host.observeForUi(bookId, boundedBeforeScript = true).getJSONObject("snapshot"))!!
+            assertNotEquals(back.getValue(named).logical, back.getValue(description).logical)
+            assertTrue(declines.declined(bookId, sha, description))
+            assertTrue(confirmed.confirmed(bookId, sha).isEmpty())
+            // The re-bind was made over a reconciled proposal.
             // It was re-bound over a reconciled proposal (the accepted cast is its base_cast), and is
             // still found under the book's own candidate id.
             assertNotEquals(
                 book.getJSONObject("candidates").getString("sha256"),
-                bound.getValue(description).castCandidates.getString("sha256"),
+                back.getValue(description).castCandidates.getString("sha256"),
             )
         } finally {
             preserved.forEach { (file, bytes) -> if (bytes == null) file.delete() else NativeComposition.atomic(file, bytes) }

@@ -188,6 +188,7 @@ private object SampleState {
             voices,
             "sol",
             speakingNowId = "elsa",
+            also = mapOf("losberne" to listOf(SamePerson.Also("cand-doctor", "the doctor"))),
         )
 
     private const val MINUTE = 60_000L

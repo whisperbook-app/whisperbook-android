@@ -665,41 +665,84 @@ class MainActivity : ComponentActivity() {
         )
     }
 
-    /** "Same person": the described person [description] is the named [named] (candidate ids). */
-    internal fun confirmSamePerson(description: String, named: String, onDone: () -> Unit = {}) {
+    /** The descriptions confirmed onto a named one, kept so "Not the same person" can undo them. */
+    internal val samePersonConfirmed by lazy {
+        SamePersonConfirmed(
+            { samePersonPrefs.getStringSet("confirmed", emptySet()).orEmpty().toSet() },
+            { samePersonPrefs.edit { putStringSet("confirmed", it) } },
+        )
+    }
+
+    private fun candidatesSha(book: JSONObject) = book.getJSONObject("candidates").getString("sha256")
+
+    /**
+     * "Same person": the described person [description] is the named [named] (candidate ids).
+     * [onDone] runs after the change, [onFailed] when it could not be made.
+     */
+    internal fun confirmSamePerson(
+        description: String,
+        named: String,
+        onFailed: () -> Unit = {},
+        onDone: () -> Unit = {},
+    ) {
         val currentBook = book ?: return
         activityScope.launch {
             runCatching {
                     withContext(Dispatchers.IO) {
-                        val id = currentBook.getString("id")
-                        val snapshot =
-                            composition.observeForUi(id, boundedBeforeScript = true)
-                                .getJSONObject("snapshot")
-                        val bound =
-                            composition.candidateBindings(id, snapshot)
-                                ?: error("The library changed. Try again.")
-                        val d = bound[description] ?: error("This character is not accepted yet.")
-                        val n = bound[named] ?: error("This character is not accepted yet.")
-                        composition.rebindCandidate(id, d.castCandidates, d.candidateId, n.logical)
+                        composition.rebindDescription(currentBook.getString("id"), description) {
+                            (it[named] ?: throw IllegalArgumentException("This character is not accepted yet.")).logical
+                        }
                     }
                 }
-                .onSuccess {
+                .onSuccess { own ->
+                    samePersonConfirmed.confirm(
+                        currentBook.getString("id"),
+                        candidatesSha(currentBook),
+                        description,
+                        own,
+                    )
                     refreshAfterChange(currentBook.getString("id"))
                     onDone()
                     prepare()
                 }
-                .onFailure { message = it.message }
+                .onFailure {
+                    message = it.message
+                    onFailed()
+                }
         }
     }
 
     /** "Not the same": the question about [description] is not asked again for this analysis. */
     internal fun declineSamePerson(description: String) {
         val currentBook = book ?: return
-        samePersonDeclines.decline(
-            currentBook.getString("id"),
-            currentBook.getJSONObject("candidates").getString("sha256"),
-            description,
-        )
+        samePersonDeclines.decline(currentBook.getString("id"), candidatesSha(currentBook), description)
+    }
+
+    /**
+     * "Not the same person": binds the confirmed [description] back to the character it had, and
+     * records a decline so the question is not asked again.
+     */
+    internal fun undoSamePerson(description: String, onFailed: () -> Unit = {}, onDone: () -> Unit = {}) {
+        val currentBook = book ?: return
+        val id = currentBook.getString("id")
+        val sha = candidatesSha(currentBook)
+        val own = samePersonConfirmed.confirmed(id, sha)[description] ?: return
+        activityScope.launch {
+            runCatching {
+                    withContext(Dispatchers.IO) { composition.rebindDescription(id, description) { own } }
+                }
+                .onSuccess {
+                    samePersonConfirmed.forget(id, sha, description)
+                    samePersonDeclines.decline(id, sha, description)
+                    refreshAfterChange(id)
+                    onDone()
+                    prepare()
+                }
+                .onFailure {
+                    message = it.message
+                    onFailed()
+                }
+        }
     }
 
     /**
