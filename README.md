@@ -52,7 +52,7 @@ Requires JDK 17, Android SDK 36, NDK 27.1.12297006, CMake 3.22.1 and the four AR
 | Device tests | `./gradlew :app:connectedDebugAndroidTest` |
 | Format Kotlin | `scripts/format-kotlin.sh` (check: `--dry-run --set-exit-if-changed`) |
 
-`scripts/build-android.sh` gives repository-local Gradle and Android homes; `scripts/build-native.sh` builds local sibling sources for development only. No credentials or model weights are bundled.
+`scripts/build-android.sh` gives repository-local Gradle and Android homes; `scripts/build-native.sh` builds local sibling sources for development only. It builds Cast with its NPU and GPU ranker paths (`--features htp,gpu`) against the QNN headers of `WHISPERBOOK_QNN_SDK` (default `~/qairt/2.52.0.261104`), stops if those headers are missing, and never installs a Cast library that lacks either path (`python3 scripts/test-build-native.py`). No credentials or model weights are bundled.
 
 Docs: [VERIFICATION.md](VERIFICATION.md) (tested artifacts, pending gates), [DESIGN.md](DESIGN.md) (interface design); interface code in `app/src/main/java/com/whisperbook/modular/ui`.
 

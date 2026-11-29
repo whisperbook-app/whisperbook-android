@@ -1,5 +1,13 @@
 # Verification — 2026-11-29
 
+## 1.8.11 / code 125 — the native build keeps Cast's NPU and GPU paths, 2026-11-29
+
+`scripts/build-native.sh` now builds Cast with `--features htp,gpu`, against the QNN headers of `WHISPERBOOK_QNN_SDK` (default `~/qairt/2.52.0.261104`). It stops before any build if those headers are missing, and it refuses to install a Cast library that carries Cast's own "has no NPU path" or "has no GPU path" text. A shell's `QNN_SDK_ROOT` is not used, because it may name another SDK.
+
+**Why:** the first 1.8.10 install on the owner's phone stopped importing a book with "unsupported: en-speaker-ranker-v1-htp: this build of Cast has no NPU path". The Cast library had been built the way this script built it, without the features. The phone uses the NPU ranker, and no emulator test reaches that path. The Cast library rebuilt with both paths (`0b653b50fe3c0136`, from whisperbook-cast `097330f`) imported the book.
+
+**Checked:** `python3 scripts/test-build-native.py` runs the script against a stand-in `cargo`: 4 tests, all failing before the change and passing after. Its cases are the features and headers Cast gets, missing headers, and a library without its NPU or without its GPU path. `scripts/test-install-native.py` still passes. The guard, run on the real libraries, refuses the plain Cast build (`5d0488d1`) and accepts `0b653b50`. The real script was not run here: its Cargo home is the main checkout's `.toolchain`. No app code changed.
+
 ## 1.8.10 / code 124 — a story restart checked over passages, 2026-11-29
 
 `StoryRestartAcceptanceTest`'s book now has two sentences of one speaker in each paragraph. It asserts that each paragraph is one line (a passage), then that a restart keeps the listener's text correction, left-out line and listening position, and remakes the audio. It passed on a throwaway emulator (API 37, arm64, no voice pack, deleted afterwards), with 1.8.9's libraries; the app's code did not change. The final review found that the restart had only been checked on one sentence per paragraph.
