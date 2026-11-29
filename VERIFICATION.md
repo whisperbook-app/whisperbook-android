@@ -1,5 +1,9 @@
 # Verification — 2026-11-29
 
+## 1.8.10 / code 124 — a story restart checked over passages, 2026-11-29
+
+`StoryRestartAcceptanceTest`'s book now has two sentences of one speaker in each paragraph. It asserts that each paragraph is one line (a passage), then that a restart keeps the listener's text correction, left-out line and listening position, and remakes the audio. It passed on a throwaway emulator (API 37, arm64, no voice pack, deleted afterwards), with 1.8.9's libraries; the app's code did not change. The final review found that the restart had only been checked on one sentence per paragraph.
+
 ## 1.8.9 / code 123 — passages, with the Voice line this app ships, 2026-11-29
 
 Every book is planned in passages: one speaker's consecutive sentences in a paragraph, one take (owner's "3, merged", 2026-11-28; design `rune-whisperbook/docs/plan/2026-11-28-merged-passages-design.md`). 1.8.8 (`2a914f2`) asks for `conductor.passages.v1` on every planning request (`PlanSemantics`), registers windows under plan key semantics v2, and pins Voice 1.3.0 for new books. Its Voice library was built from the wrong line (`feature/passages`, on Voice `main`), which has no voices by gender: 6 device tests failed with "cast_candidates version 2 is not advertised". 1.8.9 bundles Voice rebuilt on 1.1.5, the line 1.8.7 shipped.

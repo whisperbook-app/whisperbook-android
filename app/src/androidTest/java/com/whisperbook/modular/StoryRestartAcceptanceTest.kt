@@ -106,7 +106,8 @@ class StoryRestartAcceptanceTest {
                 (1..2).joinToString("\n\n") { chapter ->
                     "CHAPTER $chapter\n\n" +
                         (1..4).joinToString("\n\n") {
-                            "The keeper of lamp $chapter.$it walks the harbour wall at dusk."
+                            // Two sentences of one speaker: one passage per paragraph.
+                            "The keeper of lamp $chapter.$it walks the harbour wall at dusk. He carries the key home."
                         }
                 }
             pending.delete()
@@ -121,6 +122,10 @@ class StoryRestartAcceptanceTest {
             // The listener's decisions on the first book.
             val lines = utterances(host, bookId)
             assertTrue("${lines.size}", lines.size >= 4)
+            // Every paragraph's two sentences are one line: the restart below replays onto passages.
+            val lineText = { line: JSONObject -> line.optString("original_text").ifEmpty { line.optString("text") } }
+            val passages = lines.filter { lineText(it).contains("He carries the key home.") }
+            assertTrue("${lines.map(lineText)}", passages.size >= 4 && passages.all { lineText(it).contains("walks the harbour wall") })
             val (changed, leftOut, position) = Triple(lines[1], lines[2], lines[3])
             val saved = host.savedBook(bookId)
             host.command(
