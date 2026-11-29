@@ -1,4 +1,23 @@
-# Verification — 2026-11-28
+# Verification — 2026-11-29
+
+## 1.8.9 / code 123 — passages, with the Voice line this app ships, 2026-11-29
+
+Every book is planned in passages: one speaker's consecutive sentences in a paragraph, one take (owner's "3, merged", 2026-11-28; design `rune-whisperbook/docs/plan/2026-11-28-merged-passages-design.md`). 1.8.8 (`2a914f2`) asks for `conductor.passages.v1` on every planning request (`PlanSemantics`), registers windows under plan key semantics v2, and pins Voice 1.3.0 for new books. Its Voice library was built from the wrong line (`feature/passages`, on Voice `main`), which has no voices by gender: 6 device tests failed with "cast_candidates version 2 is not advertised". 1.8.9 bundles Voice rebuilt on 1.1.5, the line 1.8.7 shipped.
+
+**Native libraries (untracked, built offline for arm64 with `scripts/build-native.sh`'s toolchain and NDK):**
+
+| Library | Source | SHA-256 |
+| --- | --- | --- |
+| `libwhisperbook_cast.so` | Cast 1.8.0, `fix/speech-tags` `097330f` | `5d0488d167bcfe36` |
+| `libwhisperbook_conductor.so` | Conductor 1.5.0, `feature/passages` `a348908` | `896504e18a48a606` |
+| `libwhisperbook_voice.so` | Voice 1.3.0, `feature/passages-1.1.5` `8b5f6c0` (on 1.1.5 `4660917`) | `f6e31d04812da52b` |
+
+**Checked here:** `testDebugUnitTest assembleDebug compileDebugAndroidTestKotlin` on 1.8.8: **457 JVM tests, 0 failures**. On a throwaway emulator (API 37, arm64, no voice pack, deleted afterwards), with 1.8.9:
+
+- Device tests: `WindowInputRegistrationAcceptanceTest`, `ScriptWindowAcceptanceTest`, `PassageWorkAcceptanceTest`, `WindowPlaybackAcceptanceTest` and `StoryRestartAcceptanceTest` pass (19 tests). `LazyPlanningAcceptanceTest`'s baseline test needs the English neural pack and was not run. `ScriptWindowAcceptanceTest` and `WindowPlaybackAcceptanceTest` now put each generated sentence in its own paragraph, so each stays one utterance as their window ordinals need.
+- A text book imported with the system voice (`selection.json` voice off): "He waited by the door. It rained all night. The lamp above the harbour went out at two." is one line, and so are "“Now. Please. Before the tide turns.”" and the last paragraph: 6 lines where one per sentence gives 11. Narration and quotes stay apart. It prepared, played to "The end of the story", and a speaker correction on the merged quote ("The storyteller") changed the whole passage (bytes 20–61) and nothing else.
+
+**Not checked:** the neural voice on a device (Supertonic trimming and passage timing were checked on the Mac: Amber chapters 2–7, 2,631 passages, no duration flag), and the owner's phone.
 
 ## 1.8.7 / code 121 — merge: the GPU pack downloads from Hugging Face, 2026-11-28
 

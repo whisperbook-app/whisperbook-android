@@ -35,8 +35,10 @@ class ScriptWindowAcceptanceTest {
                 "The installed Conductor must advertise bounded Script windows",
                 host.supportsFeature(WindowReader.FEATURE),
             )
+            // One paragraph per sentence: the Conductor says one speaker's sentences in a paragraph as
+            // one passage, and this test needs one utterance per sentence.
             val text =
-                (0 until 180).joinToString(" ") { index ->
+                (0 until 180).joinToString("\n\n") { index ->
                     "The lantern beside marker $index shines across the quiet garden."
                 }
             val book =

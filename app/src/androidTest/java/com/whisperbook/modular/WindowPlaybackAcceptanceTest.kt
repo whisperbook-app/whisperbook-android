@@ -777,8 +777,9 @@ class WindowPlaybackAcceptanceTest {
         }
     }
 
+    /** One paragraph per sentence, so that each stays one utterance (not one speaker's passage). */
     private fun sentences(count: Int) =
-        (0 until count).joinToString(" ") {
+        (0 until count).joinToString("\n\n") {
             "The lantern beside marker $it shines across the quiet garden."
         }
 
