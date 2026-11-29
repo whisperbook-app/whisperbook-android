@@ -102,7 +102,7 @@ internal data class Calibration(
     }
 }
 
-internal data class Suggestion(
+internal data class RankerSuggestion(
     val module: String,
     /** The pack that is about as fast, when the suggestion is the smaller download of the two. */
     val aboutTheSameAs: String?,
@@ -263,7 +263,7 @@ internal object Estimates {
      * The ranker pack to download: the fastest with a number. When another pack's range overlaps
      * the fastest's, they are about the same, and the smaller download of those wins.
      */
-    fun suggestRanker(rows: List<Estimate>, downloads: Map<String, Long>): Suggestion? {
+    fun suggestRanker(rows: List<Estimate>, downloads: Map<String, Long>): RankerSuggestion? {
         val candidates =
             rows.filter {
                 it.module in Benchmark.ORDER &&
@@ -275,11 +275,11 @@ internal object Estimates {
         fun high(e: Estimate) = e.high ?: e.seconds!!
         val close =
             candidates.filter { it !== best && low(it) <= high(best) && low(best) <= high(it) }
-        if (close.isEmpty()) return Suggestion(best.module, null)
+        if (close.isEmpty()) return RankerSuggestion(best.module, null)
         val group = close + best
         val pick = group.minBy { downloads[it.module] ?: Long.MAX_VALUE }
         val other = group.filter { it !== pick }.minBy { it.seconds!! }
-        return Suggestion(pick.module, other.module)
+        return RankerSuggestion(pick.module, other.module)
     }
 
     /** A figure as the screen and the request show it: 25, 4.6, 0.6, 0.01. */
