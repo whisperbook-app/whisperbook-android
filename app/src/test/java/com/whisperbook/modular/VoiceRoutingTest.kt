@@ -6,9 +6,9 @@ import org.junit.Test
 class VoiceRoutingTest {
     @Test
     fun freshDocumentAndVoiceDefaultsDoNotBumpIndependentCastAdapter() {
-        // Voice 1.3.0: trimmed Supertonic takes and passage timing.
-        assertEquals("1.3.0", VoiceRouting.defaultAdapterVersion("voice"))
-        assertEquals("1.3.0", VoiceRouting.defaultAdapterVersion("voice-fr"))
+        // Voice 1.4.0: a take that ends a sentence keeps a sentence's pause after it.
+        assertEquals("1.4.0", VoiceRouting.defaultAdapterVersion("voice"))
+        assertEquals("1.4.0", VoiceRouting.defaultAdapterVersion("voice-fr"))
         assertEquals("1.0.0", VoiceRouting.defaultAdapterVersion("cast"))
         // Document 1.6.0 is the first that keeps a PDF paragraph whole where a printed line
         // ends a sentence or the next starts with a capital (the page layout decides).

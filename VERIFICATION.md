@@ -1,5 +1,17 @@
 # Verification — 2026-11-29
 
+## 1.8.18 / code 132 — a sentence's pause between takes (Voice 1.4.0), 2026-11-30
+
+New imports pin Voice 1.4.0. A Supertonic take whose text ends a sentence keeps 400 ms after its speech; other takes keep 40 ms. A book pinned 1.3.0 runs as 1.4.0, so its next takes get the pause too.
+
+**Why:** after 1.8.17 the owner heard "no stop at dots". Voice 1.3.0 trims each take to 40 ms at both ends and this app plays takes back to back (the plan's `pause_after_ms` never reaches the player), so a sentence ending at a take boundary had about 80 ms of pause, like a comma. Inside a take Supertonic pauses 200 to 480 ms at a period (measured on seven of the owner's Amber takes and on 20 sentence pairs on the Mac).
+
+| Library | Source | SHA-256 |
+| --- | --- | --- |
+| `libwhisperbook_voice.so` | Voice 1.4.0, `fix/sentence-end-pause` `cb0db64` (on `release/1.1` `8b5f6c0`) | `23c81087df8e4b27` |
+
+**Checked here:** `testDebugUnitTest`: 481 JVM tests, 0 failures (`VoiceRoutingTest` failed first at 1.3.0); `assembleDebug`; the APK's libraries match 1.8.16's except Document, Voice and the bridge. Voice: 84 tests pass, 7 ignored; the ignored real Supertonic EN/FR test passes on sherpa-onnx 2.0.1 with 40 ms before and 400 ms after the speech. The app's neural screen (too long above chars / 7 + 1 s) leaves room for the 0.36 s added. **Not checked:** playback on a device.
+
 ## 1.8.17 / code 131 — PDF paragraphs follow the page layout (Document 1.6.0), 2026-11-30
 
 New imports pin Document 1.6.0 (`VoiceRouting.defaultAdapterVersion("document")`). For a PDF, a printed line that starts at the left text margin under a line that reaches the right margin continues that paragraph, whatever that line ends with or this one starts with; extraction records each line against its page's margins (raw book `line_layout`) and the extracted text is unchanged. Books already imported keep their pinned 1.5.0 reading.

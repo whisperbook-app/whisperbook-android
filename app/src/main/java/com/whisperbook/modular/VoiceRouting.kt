@@ -15,8 +15,10 @@ internal object VoiceRouting {
             // bundled library must be 1.6.0 or later.
             "document" -> "1.6.0"
             // 1.3.0 is the first Voice that trims Supertonic's silence and times a passage of
-            // several sentences (the Conductor plans passages since 1.5.0).
-            "voice", "voice-fr" -> "1.3.0"
+            // several sentences (the Conductor plans passages since 1.5.0); 1.4.0 the first
+            // that keeps a sentence's pause after a take that ends a sentence (the player
+            // plays takes back to back).
+            "voice", "voice-fr" -> "1.4.0"
             else -> "1.0.0"
         }
 
