@@ -19,8 +19,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * A passage with no letter or digit, such as a question mark and a closing quotation mark that
- * the sentence split cut from their sentence, is one Voice refuses to prepare. The real
+ * A passage with no letter or digit, such as a question mark and a closing quotation mark on a
+ * paragraph of their own, is one Voice refuses to prepare. The real
  * preparation worker leaves it out and goes on. Synthetic text, Android system voice.
  */
 @RunWith(AndroidJUnit4::class)
@@ -56,6 +56,7 @@ class UnspeakablePassageAcceptanceTest {
         val passages = passages(id)
         val unspeakable = passages.singleUnspeakable()
         assertEquals("skipped", unspeakable.status)
+        assertLeftOutByTheWorker(id, unspeakable)
         assertTrue("every other passage is ready: $passages",
             passages.filter { it !== unspeakable }.all { it.status == "ready" })
     }
@@ -74,6 +75,7 @@ class UnspeakablePassageAcceptanceTest {
         val passages = passages(id)
         val unspeakable = passages.singleUnspeakable()
         assertEquals("skipped", unspeakable.status)
+        assertLeftOutByTheWorker(id, unspeakable)
         assertEquals("the passage after it is prepared", "ready", passages[passages.indexOf(unspeakable) + 1].status)
     }
 
@@ -88,11 +90,38 @@ class UnspeakablePassageAcceptanceTest {
         return found.single()
     }
 
-    /** A dialogue line whose question mark follows an ellipsis and a space, as in the owner's book. */
+    /**
+     * The passage was left out by the preparation worker, with the line menu's own "leave out"
+     * correction, not by the Conductor for its role.
+     */
+    private fun assertLeftOutByTheWorker(id: String, passage: Passage) {
+        repeat(20) {
+            try {
+                val corrections = host.windowItems(host.windowHead(id), "corrections")
+                    .map { it.getJSONObject("correction") }
+                    .filter { it.getString("logical_target_id") == passage.logicalId }
+                    .toList()
+                assertEquals("one correction leaves out ${passage.text}: $corrections", 1, corrections.size)
+                assertEquals("inclusion", corrections.single().getString("kind"))
+                assertEquals("skip", corrections.single().getString("value"))
+                return
+            } catch (_: WindowReader.RevisionChanged) {
+                Thread.sleep(50)
+            }
+        }
+        error("The book kept changing while its corrections were read.")
+    }
+
+    /**
+     * A dialogue line, then its question mark and closing quotation mark on a paragraph of their
+     * own. Passages (Conductor 1.5.0) join one speaker's spans within a paragraph, so a fragment the
+     * sentence split cuts off inside its paragraph ("… ?”") is said with its sentence; a fragment
+     * in its own paragraph is still a passage with nothing to say.
+     */
     private fun import(sentences: Int): String {
         val text = buildString {
             append("The lantern at marker zero shines across the quiet garden.\n\n")
-            append("“The lantern went out… ?”\n\n")
+            append("“The lantern went out…”\n\n?”\n\n")
             (1 until sentences).joinTo(this, " ") { "The lantern at marker $it shines across the quiet garden." }
         }
         val book = host.importText("Unspeakable passage ${UUID.randomUUID()}", text, "en")

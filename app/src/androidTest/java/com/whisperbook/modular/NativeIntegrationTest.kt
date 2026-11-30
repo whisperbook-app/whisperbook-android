@@ -224,21 +224,19 @@ class NativeIntegrationTest {
         }
         assertEquals(status.optString("message"), "ready", status.optString("state"))
         val snapshot = host.observe(book.getString("id")).getJSONObject("snapshot")
-        val utterances = snapshot.getJSONArray("utterances")
-        assertTrue(utterances.length() >= 4)
-        val chapterIds =
-            (0 until utterances.length())
-                .map { utterances.getJSONObject(it).getString("chapter_id") }
-                .toSet()
+        // Each chapter is its heading, unread, and one passage of its two sentences.
+        val utterances = spokenUtterances(snapshot, setOf("Chapter 1", "Chapter 2"))
+        assertEquals(2, utterances.size)
+        val chapterIds = utterances.map { it.getString("chapter_id") }.toSet()
         assertEquals(2, chapterIds.size)
-        for (i in 0 until utterances.length()) {
-            val adopted = utterances.getJSONObject(i).getJSONObject("adopted_take")
+        for (utterance in utterances) {
+            val adopted = utterance.getJSONObject("adopted_take")
             val audio = host.objectFile(adopted.getJSONObject("audio"))
             assertTrue(WavInfo.parse(audio.readBytes()).frames > 1000)
             assertTrue(adopted.has("timing"))
         }
         val entries = JSONArray(File(host.home, "playlist.json").readText())
-        assertEquals(utterances.length(), entries.length())
+        assertEquals(utterances.size, entries.length())
         val instrumentation =
             androidx.test.platform.app.InstrumentationRegistry.getInstrumentation()
         val token =
@@ -301,6 +299,31 @@ class NativeIntegrationTest {
         )
     }
 
+    /**
+     * The snapshot's utterances that are read aloud, after checking that the only ones left unread
+     * are [headings]: the Conductor does not voice a heading block (its unspoken roles), so a
+     * chapter heading has readiness `skipped` and no adopted take. Every other utterance is a
+     * passage (Conductor 1.5.0, `conductor.passages.v1`).
+     */
+    private fun spokenUtterances(snapshot: JSONObject, headings: Set<String>): List<JSONObject> {
+        val readiness = snapshot.getJSONArray("readiness")
+        val status =
+            (0 until readiness.length())
+                .map { readiness.getJSONObject(it) }
+                .associate { it.getString("logical_utterance_id") to it.getString("status") }
+        val utterances = snapshot.getJSONArray("utterances")
+        val all = (0 until utterances.length()).map { utterances.getJSONObject(it) }
+        val unread = all.filter { status[it.getString("logical_utterance_id")] == "skipped" }
+        assertEquals(
+            "Only the chapter headings are left unread",
+            headings,
+            unread.map { it.getString("text").trim() }.toSet(),
+        )
+        assertEquals(headings.size, unread.size)
+        unread.forEach { assertTrue(it.isNull("adopted_take")) }
+        return all.filter { it !in unread }
+    }
+
     private fun waitForPreparation(
         host: NativeComposition,
         predicate: (JSONObject) -> Boolean,
@@ -324,7 +347,8 @@ class NativeIntegrationTest {
         val book =
             host.importText(
                 "Deferred passage regression",
-                "The garden is quiet. Morning light crosses the table.",
+                // Two paragraphs, so two passages: one sentence each.
+                "The garden is quiet.\n\nMorning light crosses the table.",
                 "en",
             )
         File(host.home, "preparation.json").delete()
@@ -462,24 +486,24 @@ class NativeIntegrationTest {
         assertEquals(status.optString("message"), "ready", status.optString("state"))
         val observation = host.observe(book.getString("id"))
         val snapshot = observation.getJSONObject("snapshot")
-        val utterances = snapshot.getJSONArray("utterances")
+        val utterances = spokenUtterances(snapshot, setOf("Chapitre 1", "Chapitre 2"))
         val ready = snapshot.getJSONArray("readiness")
         assertTrue(
             "The real French sample must contain multiple passages",
-            utterances.length() >= 6,
+            utterances.size >= 5,
         )
         assertEquals(
             "Earlier adopted audio must survive later system-voice sample rates",
-            utterances.length(),
+            utterances.size,
             (0 until ready.length()).count {
                 ready.getJSONObject(it).getString("status") == "ready"
             },
         )
-        assertEquals(utterances.length(), status.getInt("ready"))
+        assertEquals(utterances.size, status.getInt("ready"))
         val pinned =
             snapshot.getJSONObject("profile").getJSONObject("settings").getInt("sample_rate")
-        for (i in 0 until utterances.length()) {
-            val adopted = utterances.getJSONObject(i).getJSONObject("adopted_take")
+        for (utterance in utterances) {
+            val adopted = utterance.getJSONObject("adopted_take")
             assertEquals(pinned, adopted.getInt("sample_rate"))
             val info = WavInfo.parse(host.objectFile(adopted.getJSONObject("audio")).readBytes())
             assertEquals(pinned, info.sampleRate)
@@ -522,10 +546,12 @@ class NativeIntegrationTest {
         }
         assertEquals(status.optString("message"), "ready", status.optString("state"))
         val snapshot = host.observe(book.getString("id")).getJSONObject("snapshot")
-        val utterances = snapshot.getJSONArray("utterances")
-        assertEquals(4, utterances.length())
-        for (i in 0 until utterances.length()) {
-            val adopted = utterances.getJSONObject(i).getJSONObject("adopted_take")
+        assertEquals(4, snapshot.getJSONArray("utterances").length())
+        // Two headings, unread, and one passage per chapter.
+        val utterances = spokenUtterances(snapshot, setOf("Chapter 1", "Chapter 2"))
+        assertEquals(2, utterances.size)
+        for (utterance in utterances) {
+            val adopted = utterance.getJSONObject("adopted_take")
             assertEquals(
                 "whisperbook.audio_bytes",
                 adopted.getJSONObject("audio").getString("schema_id"),
