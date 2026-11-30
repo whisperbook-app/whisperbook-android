@@ -1,5 +1,19 @@
 # Verification — 2026-11-29
 
+## 1.8.17 / code 131 — PDF paragraphs follow the page layout (Document 1.6.0), 2026-11-30
+
+New imports pin Document 1.6.0 (`VoiceRouting.defaultAdapterVersion("document")`). For a PDF, a printed line that starts at the left text margin under a line that reaches the right margin continues that paragraph, whatever that line ends with or this one starts with; extraction records each line against its page's margins (raw book `line_layout`) and the extracted text is unchanged. Books already imported keep their pinned 1.5.0 reading.
+
+**Why:** on the owner's phone (1.8.16, the Amber omnibus PDF) the narration stopped at a period in the middle of a paragraph, and once mid-sentence ("Good enough to hold me up, though⏎I didn't know..."). Up to Document 1.5.0 a PDF line joined its paragraph only when the line above had no closing punctuation and this one began in lowercase, so each such printed line cut the paragraph into separate takes.
+
+**Native libraries (untracked):** only Document changes. Cast and Conductor are the exact files of the 1.8.16 APK on the owner's phone (no build record for them was found; `ebab048411e42f7c`, `7a6f1f96e45eead9`); Voice is unchanged.
+
+| Library | Source | SHA-256 |
+| --- | --- | --- |
+| `libwhisperbook_document.so` | Document 1.6.0, `fix/pdf-paragraph-geometry` `081e1cc` | `990c72bf598675a6` |
+
+**Checked here:** `testDebugUnitTest`: **481 JVM tests, 0 failures** (`VoiceRoutingTest` failed first with the pin at 1.5.0); `assembleDebug`; the APK's libraries match 1.8.16's except Document and the bridge Gradle builds. Document: 91 tests pass; on the owner's Amber PDF, 1.5.0 pinned reproduces the 39,561 blocks the phone had prepared, and 1.6.0 rejoins 4,560 cuts (39,552 reading blocks become 34,992; 201 chapters). **Not checked:** an import on a device or emulator with this APK.
+
 ## 1.8.11 / code 125 — the native build keeps Cast's NPU and GPU paths, 2026-11-29
 
 `scripts/build-native.sh` now builds Cast with `--features htp,gpu`, against the QNN headers of `WHISPERBOOK_QNN_SDK` (default `~/qairt/2.52.0.261104`). It stops before any build if those headers are missing, and it refuses to install a Cast library that carries Cast's own "has no NPU path" or "has no GPU path" text. A shell's `QNN_SDK_ROOT` is not used, because it may name another SDK.

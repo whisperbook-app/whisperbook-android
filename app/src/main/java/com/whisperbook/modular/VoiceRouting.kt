@@ -8,10 +8,12 @@ internal object VoiceRouting {
             // title line out of the chapters; 1.4.0 the first that keeps a chapter heading
             // coming back once per book of an omnibus PDF (not a running header); 1.5.0 the
             // first that keeps any short line coming back at page edges far apart (a reply, a
-            // line of narration) instead of dropping it as a running header. A request pinned
-            // lower gets none of these, whatever library is installed, so the bundled library
-            // must be 1.5.0 or later.
-            "document" -> "1.5.0"
+            // line of narration) instead of dropping it as a running header; 1.6.0 the first
+            // that keeps a PDF paragraph whole where a printed line ends a sentence or the next
+            // starts with a capital (a line under a full line continues its paragraph). A
+            // request pinned lower gets none of these, whatever library is installed, so the
+            // bundled library must be 1.6.0 or later.
+            "document" -> "1.6.0"
             // 1.3.0 is the first Voice that trims Supertonic's silence and times a passage of
             // several sentences (the Conductor plans passages since 1.5.0).
             "voice", "voice-fr" -> "1.3.0"
