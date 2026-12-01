@@ -377,6 +377,7 @@ class MainActivity : ComponentActivity() {
                                     putInt("sample_rate", entry.getInt("sample_rate"))
                                     putLong("sample_frames", entry.getLong("sample_frames"))
                                     putString("take", entry.getJSONObject("take").toString())
+                                    PassagePauseSources.putPause(this, entry, composition::objectFile)
                                 }
                             )
                             .build()

@@ -41,4 +41,18 @@ internal object Wav {
         }
         return null
     }
+
+    /** [milliseconds] of silence as a 16-bit PCM WAV with [channels] at [sampleRate]. */
+    fun silence(sampleRate: Int, channels: Int, milliseconds: Long): ByteArray {
+        require(sampleRate > 0 && channels > 0 && milliseconds >= 0)
+        val data = (sampleRate.toLong() * milliseconds / 1000 * channels * 2).toInt()
+        return ByteBuffer.allocate(44 + data).order(ByteOrder.LITTLE_ENDIAN).apply {
+            put("RIFF".toByteArray(Charsets.US_ASCII)).putInt(36 + data)
+            put("WAVE".toByteArray(Charsets.US_ASCII))
+            put("fmt ".toByteArray(Charsets.US_ASCII)).putInt(16)
+            putShort(1).putShort(channels.toShort()).putInt(sampleRate)
+            putInt(sampleRate * channels * 2).putShort((channels * 2).toShort()).putShort(16)
+            put("data".toByteArray(Charsets.US_ASCII)).putInt(data)
+        }.array()
+    }
 }

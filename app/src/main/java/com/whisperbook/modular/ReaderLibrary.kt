@@ -85,6 +85,12 @@ internal object ReaderLibrary {
                     .put("take", adopted.getJSONObject("take"))
                     .put("sample_rate", adopted.getInt("sample_rate"))
                     .put("sample_frames", adopted.getLong("sample_frames"))
+                    .put("channels", adopted.optInt("channels", 1))
+                    // The line's accepted Script, which plans the pause after it.
+                    .putOpt(
+                        "script",
+                        snapshot.optJSONObject("script_refs")?.optJSONObject(u.optString("chapter_id")),
+                    )
             )
         }
         return result

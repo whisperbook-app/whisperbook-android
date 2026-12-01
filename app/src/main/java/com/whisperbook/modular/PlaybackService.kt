@@ -44,7 +44,15 @@ class PlaybackService : MediaSessionService() {
     override fun onCreate() {
         super.onCreate()
         composition = NativeComposition(this)
-        val player = ExoPlayer.Builder(this).build()
+        val player =
+            ExoPlayer.Builder(this)
+                .setMediaSourceFactory(
+                    PassagePauseSources(
+                        androidx.media3.exoplayer.source.DefaultMediaSourceFactory(this),
+                        java.io.File(cacheDir, "passage-pauses"),
+                    )
+                )
+                .build()
         player.setAudioAttributes(
             AudioAttributes.Builder()
                 .setUsage(C.USAGE_MEDIA)
@@ -315,6 +323,7 @@ class PlaybackService : MediaSessionService() {
                                                 "take",
                                                 entry.getJSONObject("take").toString(),
                                             )
+                                            PassagePauseSources.putPause(this, entry, composition::objectFile)
                                         }
                                     )
                                     .build()

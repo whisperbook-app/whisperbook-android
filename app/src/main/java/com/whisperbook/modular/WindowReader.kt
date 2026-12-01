@@ -244,7 +244,9 @@ internal class WindowReader(private val host: NativeComposition) {
                 result.put(JSONObject().put("book_id", bookId).put("utterance_id", u.getString("script_utterance_id"))
                     .put("logical_id", u.getString("logical_utterance_id")).put("text", u.getString("text"))
                     .put("audio", adopted.getJSONObject("audio")).put("take", adopted.getJSONObject("take"))
-                    .put("sample_rate", adopted.getInt("sample_rate")).put("sample_frames", adopted.getLong("sample_frames")))
+                    .put("sample_rate", adopted.getInt("sample_rate")).put("sample_frames", adopted.getLong("sample_frames"))
+                    // The row's effective Script, which plans the pause after the line.
+                    .put("channels", adopted.optInt("channels", 1)).putOpt("script", row.optJSONObject("script")))
                 if (result.length() >= maximum) return stopped()
             }
             return QueuePage(result, previous, true)

@@ -1,5 +1,15 @@
 # Verification — 2026-11-29
 
+## 1.8.19 / code 133 — the player plays the pause each line's Script plans, 2026-12-01
+
+After each line's take the player now plays the silence the line's accepted Script plans (`pause_after_ms`: the Conductor gives 250 ms at the end of every passage, 0 between the language parts of one sentence). The pause is read from the Script the Conductor names for the line: a window row's `script`, or `script_refs` for the chapter of a whole book. A line whose Script cannot be read, or does not list it, plays with no pause as before; a pause above 5 s plays as 5 s. The take and its pause are one media item, so the line's id, saved place and heard ranges stay the take's own. The silence is a PCM WAV with the take's sample rate and channels (`cache/passage-pauses/`), so the audio output is not reconfigured between them.
+
+**Why:** the Conductor has always planned this pause, but its book state keeps no `pause_after_ms` and the player played takes back to back. With Voice 1.4.0 (1.8.18) a sentence that ends a take gets 400 ms after its speech; measured on the owner's phone, the 15 takes recorded on 1.8.18 all end a sentence and all have 40 ms before and 400 ms after. With this change a passage end (a paragraph's end, or a change of speaker) gets about 690 ms, while a sentence inside a passage keeps Supertonic's own pause (about 290 ms between two short sentences). The phone's Scripts give every line 250 ms (five Scripts read: 149 lines).
+
+**Native libraries (untracked):** unchanged from 1.8.18 (all 13 match its APK; the bridge Gradle builds differs).
+
+**Checked here:** `testDebugUnitTest`: **489 JVM tests, 0 failures**. The 8 new ones (`PassagePauseTest`) cover reading a line's pause from its Script, no Script or an unknown line, one read per Script, the 5 s bound, the silence WAV and its file, and both queues naming each line's Script and channels; the two queue tests failed first. `assembleDebug`, `assembleDebugAndroidTest`. On a throwaway emulator (API 37, arm64, no voice pack, deleted afterwards): the new `PassagePauseSourcesAcceptanceTest` failed with the pause switched off (a 300 ms line lasted 300 ms, not 550) and then passed 3 times out of 3: a 300 ms take with a 250 ms pause lasts 550 ms, keeps its own id, and plays for at least 520 ms before the next line. `WindowPlaybackAcceptanceTest` (4), `StoryRestartAcceptanceTest` (1) and `ListeningSessionAcceptanceTest` (2) pass, and the window playback tests played through the pause (`silence-24000-1-250.wav` was written). `PlaybackAcceptanceTest`'s 4 tests stop at their precondition, "Install the verified English neural pack before this acceptance gate", before any playback. **Not checked:** listening on the phone.
+
 ## 1.8.18 / code 132 — a sentence's pause between takes (Voice 1.4.0), 2026-11-30
 
 New imports pin Voice 1.4.0. A Supertonic take whose text ends a sentence keeps 400 ms after its speech; other takes keep 40 ms. A book pinned 1.3.0 runs as 1.4.0, so its next takes get the pause too.
