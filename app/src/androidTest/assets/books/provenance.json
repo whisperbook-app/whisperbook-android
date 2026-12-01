@@ -20,6 +20,11 @@
     {
       "file": "authored-fr.epub",
       "sha256": "cfcd1aeabd5b200fb3181f5a55f8f44236103116c00aed2339489379e8db5494"
+    },
+    {
+      "file": "authored-image-only.pdf",
+      "sha256": "4403216fa849a8472e31f6ca32f6806ef6f435122e0f3647217d7f07a9a8c09d",
+      "note": "One page holding a single 1x1 RGB image and no text, for the OCR-required path"
     }
   ]
 }
