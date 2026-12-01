@@ -35,8 +35,10 @@ class ScriptWindowAcceptanceTest {
                 "The installed Conductor must advertise bounded Script windows",
                 host.supportsFeature(WindowReader.FEATURE),
             )
+            // One paragraph per sentence: the Conductor says one speaker's sentences in a paragraph as
+            // one passage, and this test needs one utterance per sentence.
             val text =
-                (0 until 180).joinToString(" ") { index ->
+                (0 until 180).joinToString("\n\n") { index ->
                     "The lantern beside marker $index shines across the quiet garden."
                 }
             val book =
@@ -129,7 +131,7 @@ class ScriptWindowAcceptanceTest {
                             .put("max_utterances", maximum)
                             .put("max_script_bytes", WindowReader.MAX_BYTES),
                         if (direct) inputRefs else inputGrants,
-                        requiredFeatures = listOf(WindowReader.FEATURE),
+                        requiredFeatures = PlanSemantics.requiredFeatures("conductor.plan_window"),
                     )
                 assertEquals(
                     listOf("whisperbook.script_fragment", "whisperbook.script"),

@@ -29,6 +29,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import com.whisperbook.modular.R
+import com.whisperbook.modular.SamePerson
 
 /** What the listener can do among the people of the story. */
 internal class CastActions(
@@ -36,8 +37,14 @@ internal class CastActions(
     /** Tap on a person: choose the voice they speak in. */
     val onChooseVoice: (CastRow) -> Unit,
     val onHear: (CastRow) -> Unit,
+    /** "Same person": the described person is the named one. */
+    val onSamePerson: (CastRow) -> Unit,
+    /** "Not the same": the question is not asked again. */
+    val onNotSame: (CastRow) -> Unit,
     val onFirst: () -> Unit,
     val onMore: () -> Unit,
+    /** "Not the same person": a confirmed description goes back to its own voice. */
+    val onUndoSamePerson: (CastRow, SamePerson.Also) -> Unit = { _, _ -> },
 )
 
 /**
@@ -147,6 +154,40 @@ private fun PersonRow(row: CastRow, last: Boolean, actions: CastActions) {
                 ) {
                     PlayGlyph(wb.ink, Modifier.size(Measure.HearGlyph))
                 }
+            }
+        }
+        row.samePerson?.let { ask ->
+            Column(
+                Modifier.fillMaxWidth().padding(bottom = Measure.GapItem),
+                verticalArrangement = Arrangement.spacedBy(Measure.GapTight),
+            ) {
+                Text(
+                    stringResource(R.string.same_person_question, ask.namedName),
+                    style = Type.Note,
+                    color = wb.ink,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(Measure.GapParagraph)) {
+                    QuietLink(stringResource(R.string.same_person_yes), { actions.onSamePerson(row) })
+                    PlainLink(stringResource(R.string.same_person_no), { actions.onNotSame(row) })
+                }
+                Text(
+                    stringResource(R.string.same_person_later_lines, ask.namedName),
+                    style = Type.Secondary,
+                    color = wb.soft,
+                )
+            }
+        }
+        row.alsoSpeaksAs.forEach { also ->
+            Column(
+                Modifier.fillMaxWidth().padding(bottom = Measure.GapItem),
+                verticalArrangement = Arrangement.spacedBy(Measure.GapTight),
+            ) {
+                Text(
+                    stringResource(R.string.same_person_undo_line, also.label),
+                    style = Type.Secondary,
+                    color = wb.soft,
+                )
+                PlainLink(stringResource(R.string.same_person_undo), { actions.onUndoSamePerson(row, also) })
             }
         }
         if (!last) Hairline()

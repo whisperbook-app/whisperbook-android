@@ -1,6 +1,20 @@
 package com.whisperbook.modular
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.ComposeView
+import androidx.test.core.app.ActivityScenario
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.platform.app.InstrumentationRegistry
+import com.whisperbook.modular.ui.Cast
+import com.whisperbook.modular.ui.CastActions
+import com.whisperbook.modular.ui.CastModel
+import com.whisperbook.modular.ui.CastScreen
+import com.whisperbook.modular.ui.StateReader
+import com.whisperbook.modular.ui.WhisperbookTheme
+import java.io.File
 import java.io.Reader
 import org.json.JSONArray
 import org.json.JSONObject
@@ -272,6 +286,202 @@ class CharacterSummariesAcceptanceTest {
         assertFalse(atEnd.getBoolean("reset_required"))
         assertEquals(0, atEnd.getJSONArray("items").length())
         assertTrue(atEnd.isNull("next_cursor"))
+    }
+
+    /**
+     * The real flow, over a real book on the Conductor: two accepted characters (Bruno stands in
+     * for the described person, Alice for the named one; the bundled Cast has no description
+     * mentions, so the ranker's suggestion alone is a fixture). The real People screen asks "Same
+     * person as Alice?", a tap sends the real `accept_cast` re-bind, and the page then lists one
+     * Alice and no Bruno. Not covered: ReaderHost's and MainActivity's own glue (their state and
+     * `prepare()`), and a suggestion computed from Cast's real description output.
+     */
+    @Test(timeout = 300_000)
+    fun tappingSamePersonRebindsARealBookAndLeavesOneRow() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val host = NativeComposition(context)
+        val preserved =
+            listOf(
+                    File(host.home, "models/selection.json"),
+                    host.bookFile,
+                    File(host.home, "pending-import.json"),
+                )
+                .associateWith { it.takeIf(File::exists)?.readBytes() }
+        try {
+            val packs = ModelPacks(context)
+            packs.select("voice", false); packs.select("voice-fr", false); packs.select("cast", false)
+            val text =
+                (0 until 12).joinToString("\n\n") { n ->
+                    listOf("Alice", "Bruno").joinToString("\n\n") { "$it said, “Lantern $n is lit near the old gate.”" }
+                }
+            val book = host.importText("Two speakers ${java.util.UUID.randomUUID()}", text, "en")
+            val bookId = book.getString("id")
+            val ids =
+                listOf("Alice", "Bruno").associateWith { name ->
+                    WindowPlanningInputs.firstCandidate(host.objectFile(book.getJSONObject("candidates")).bufferedReader()) {
+                        it.getJSONArray("labels").getString(0) == name
+                    }?.getString("candidate_id") ?: error("$name needs a candidate")
+                }
+            val named = ids.getValue("Alice")
+            val description = ids.getValue("Bruno")
+            host.acceptCharacterProposals(bookId, listOf(named, description))
+            val labels = mapOf(named to "Alice", description to "Bruno")
+            val suggestion = Suggestion(description, named, votes = 4, lines = 4)
+
+            // The app's own answer stores, in memory here.
+            var confirmedStore = emptySet<String>()
+            var declinedStore = emptySet<String>()
+            val confirmed = SamePersonConfirmed({ confirmedStore }, { confirmedStore = it })
+            val declines = SamePersonDeclines({ declinedStore }, { declinedStore = it })
+            val sha = book.getJSONObject("candidates").getString("sha256")
+
+            fun model(): CastModel {
+                val snapshot =
+                    host.observeForUi(bookId, auxiliaryCollection = "characters", boundedBeforeScript = true)
+                        .getJSONObject("snapshot")
+                val bound = host.candidateBindings(bookId, snapshot) ?: error("bindings")
+                val seen = snapshot.getJSONObject("characters").keys().asSequence().toList()
+                val facts = SamePerson.Facts(listOf(suggestion), bound, labels, SamePerson.orphans(seen, bound.mapValues { it.value.logical }))
+                return Cast.build(
+                    StateReader.people(snapshot, true, null, facts.orphans),
+                    emptyList(), emptyMap(), null, null,
+                    SamePerson.asks(facts.suggestions, facts.bindings, facts.labels, { true }) {
+                        !declines.declined(bookId, sha, it)
+                    },
+                    SamePerson.alsoSpeaksAs(confirmed.confirmed(bookId, sha).keys, facts.bindings, labels),
+                )
+            }
+
+            var shown by mutableStateOf(model())
+            val instrumentation = InstrumentationRegistry.getInstrumentation()
+            val intent =
+                android.content.Intent(context, com.whisperbook.modular.ui.PreviewActivity::class.java)
+                    .putExtra("screen", "home")
+            ActivityScenario.launch<android.app.Activity>(intent).use { scenario ->
+                scenario.onActivity { activity ->
+                    activity.setContentView(
+                        ComposeView(activity).apply {
+                            setContent {
+                                WhisperbookTheme {
+                                    CastScreen(
+                                        shown,
+                                        hasEarlier = false,
+                                        hasMore = false,
+                                        actions =
+                                            CastActions(
+                                                {}, {}, {},
+                                                onSamePerson = { row ->
+                                                    row.samePerson?.let { ask ->
+                                                        Thread {
+                                                                val own =
+                                                                    host.rebindDescription(bookId, ask.description) { it.getValue(ask.named).logical }
+                                                                confirmed.confirm(bookId, sha, ask.description, own)
+                                                                shown = model()
+                                                            }
+                                                            .start()
+                                                    }
+                                                },
+                                                onNotSame = {},
+                                                onFirst = {},
+                                                onMore = {},
+                                                onUndoSamePerson = { _, also ->
+                                                    Thread {
+                                                            val own = confirmed.confirmed(bookId, sha).getValue(also.description)
+                                                            host.rebindDescription(bookId, also.description) { own }
+                                                            confirmed.forget(bookId, sha, also.description)
+                                                            declines.decline(bookId, sha, also.description)
+                                                            shown = model()
+                                                        }
+                                                        .start()
+                                                },
+                                            ),
+                                        notice = {},
+                                    )
+                                }
+                            }
+                        }
+                    )
+                }
+                fun texts(): List<android.view.accessibility.AccessibilityNodeInfo> {
+                    val out = mutableListOf<android.view.accessibility.AccessibilityNodeInfo>()
+                    fun walk(n: android.view.accessibility.AccessibilityNodeInfo?) {
+                        if (n == null) return
+                        out.add(n)
+                        for (k in 0 until n.childCount) walk(n.getChild(k))
+                    }
+                    walk(instrumentation.uiAutomation.rootInActiveWindow)
+                    return out
+                }
+                fun waitFor(what: String, check: (List<String>) -> Boolean): List<String> {
+                    val end = System.currentTimeMillis() + 90_000
+                    while (System.currentTimeMillis() < end) {
+                        val seen = texts().mapNotNull { it.text?.toString() }
+                        if (check(seen)) return seen
+                        Thread.sleep(500)
+                    }
+                    fail("Timed out waiting for $what; saw ${texts().mapNotNull { it.text?.toString() }}")
+                    error("unreachable")
+                }
+                val before = waitFor("the question") { "Same person as Alice?" in it }
+                assertEquals(1, before.count { it == "Alice" })
+                assertEquals(1, before.count { it == "Bruno" })
+                assertTrue("Lines already prepared will be prepared again in Alice's voice." in before)
+                instrumentation.uiAutomation
+                    .executeShellCommand("screencap -p /data/local/tmp/ff-before.png").close()
+                Thread.sleep(1500)
+
+                // The label may sit on the button's own node or on a child of it.
+                var button: android.view.accessibility.AccessibilityNodeInfo? =
+                    texts().first { it.text?.toString() == "Same person" }
+                while (button != null && !button.isClickable) button = button.parent
+                assertNotNull("the Same person button", button)
+                button!!.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK)
+                val after =
+                    waitFor("one Alice, no Bruno and the undo line") {
+                        "Bruno" !in it && "Same person as Alice?" !in it && "Also speaks as Bruno." in it
+                    }
+                assertEquals(1, after.count { it == "Alice" })
+                instrumentation.uiAutomation
+                    .executeShellCommand("screencap -p /data/local/tmp/ff-after.png").close()
+                Thread.sleep(1500)
+
+                // The Conductor holds the re-bind: both candidates on Alice's character.
+                val merged = host.candidateBindings(bookId, host.observeForUi(bookId, boundedBeforeScript = true).getJSONObject("snapshot"))!!
+                assertEquals(merged.getValue(named).logical, merged.getValue(description).logical)
+
+                // Undo: "Not the same person" brings Bruno's own row back, and the question is not asked again.
+                var undo: android.view.accessibility.AccessibilityNodeInfo? =
+                    texts().first { it.text?.toString() == "Not the same person" }
+                while (undo != null && !undo.isClickable) undo = undo.parent
+                assertNotNull("the Not the same person button", undo)
+                undo!!.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK)
+                val undone =
+                    waitFor("Alice and Bruno again") {
+                        "Bruno" in it && "Also speaks as Bruno." !in it && "Not the same person" !in it
+                    }
+                assertEquals(1, undone.count { it == "Alice" })
+                assertEquals(1, undone.count { it == "Bruno" })
+                assertFalse("Same person as Alice?" in undone)
+                instrumentation.uiAutomation
+                    .executeShellCommand("screencap -p /data/local/tmp/ff-undone.png").close()
+                Thread.sleep(1500)
+            }
+
+            // Bruno is bound to his own character again, no longer on Alice's.
+            val back = host.candidateBindings(bookId, host.observeForUi(bookId, boundedBeforeScript = true).getJSONObject("snapshot"))!!
+            assertNotEquals(back.getValue(named).logical, back.getValue(description).logical)
+            assertTrue(declines.declined(bookId, sha, description))
+            assertTrue(confirmed.confirmed(bookId, sha).isEmpty())
+            // The re-bind was made over a reconciled proposal.
+            // It was re-bound over a reconciled proposal (the accepted cast is its base_cast), and is
+            // still found under the book's own candidate id.
+            assertNotEquals(
+                book.getJSONObject("candidates").getString("sha256"),
+                back.getValue(description).castCandidates.getString("sha256"),
+            )
+        } finally {
+            preserved.forEach { (file, bytes) -> if (bytes == null) file.delete() else NativeComposition.atomic(file, bytes) }
+        }
     }
 
     private fun snapshot(rows: String) =

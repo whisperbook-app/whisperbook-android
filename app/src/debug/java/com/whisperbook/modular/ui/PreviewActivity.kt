@@ -6,6 +6,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
+import com.whisperbook.modular.SamePerson
 
 /**
  * Debug builds only. Draws one designed screen from an authored sample story ("The Long Road",
@@ -13,7 +14,7 @@ import androidx.compose.runtime.Composable
  * reads the library or the native processors, and nothing a tap does is carried out.
  *
  * `adb shell am start -n com.whisperbook.modular.debug/com.whisperbook.modular.ui.PreviewActivity
- * --es screen home|home-many|home-preparing|home-paused|book-paused|arriving|reading|preparing|speaker|contents|people|book|
+ * --es screen home|home-many|home-preparing|home-paused|book-paused|arriving|reading|preparing|speaker|contents|people|people-same|people-confirmed|book|
  * settings|settings-nostory|library|library-archived|library-archived-shown|library-delete|models|
  * model-pack|model-pack-working|voices|home-long-title`
  */
@@ -167,6 +168,28 @@ private object SampleState {
         )
 
     val cast = Cast.build(people, lines, voices, "sol", speakingNowId = "elsa")
+
+    /** A described person the ranker names: "the doctor" is probably Mr. Losberne. */
+    val castAsking =
+        Cast.build(
+            people + Person("doctor", "The doctor", "sol") + Person("losberne", "Mr. Losberne", "hugo"),
+            lines,
+            voices,
+            "sol",
+            speakingNowId = "elsa",
+            asks = mapOf("doctor" to SamePerson.Ask("cand-doctor", "cand-losberne", "Mr. Losberne")),
+        )
+
+    /** After "Same person": one Mr. Losberne, and no doctor row. */
+    val castConfirmed =
+        Cast.build(
+            people + Person("losberne", "Mr. Losberne", "hugo"),
+            lines,
+            voices,
+            "sol",
+            speakingNowId = "elsa",
+            also = mapOf("losberne" to listOf(SamePerson.Also("cand-doctor", "the doctor"))),
+        )
 
     private const val MINUTE = 60_000L
 
@@ -600,12 +623,16 @@ private fun Sample(screen: String) {
                 actions = ContentsActions({}, {}, {}, {}, {}, {}),
                 notice = none,
             )
-        "people" ->
+        "people", "people-same", "people-confirmed" ->
             CastScreen(
-                SampleState.cast,
+                when (screen) {
+                    "people-same" -> SampleState.castAsking
+                    "people-confirmed" -> SampleState.castConfirmed
+                    else -> SampleState.cast
+                },
                 hasEarlier = false,
                 hasMore = false,
-                actions = CastActions({}, {}, {}, {}, {}),
+                actions = CastActions({}, {}, {}, {}, {}, {}, {}),
                 notice = none,
             )
         else -> HomeScreen(SampleState.home, HomeActions({}, {}, {}, {}, {}, {}, {}), none)

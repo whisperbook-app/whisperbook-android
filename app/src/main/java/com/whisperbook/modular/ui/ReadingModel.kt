@@ -3,7 +3,7 @@ package com.whisperbook.modular.ui
 /** What the reading page shows: the chapter's text in order, and the floating player. */
 internal data class ReadingModel(
     val items: List<ReadingItem>,
-    /** The sentence being spoken (or where the listener stopped), when it is on this page. */
+    /** The line being spoken (or where the listener stopped), when it is on this page: one speaker's passage. */
     val spokenLineId: String?,
     val player: PlayerModel,
 ) {
@@ -40,7 +40,7 @@ internal data class ChapterOpener(
     val lineId: String?,
 ) : ReadingItem
 
-/** One paragraph of plain book text, as the sentences the story is spoken in. */
+/** One paragraph of plain book text, as the lines the story is spoken in: each one speaker's passage. */
 internal data class Paragraph(
     override val key: String,
     val sentences: List<Sentence>,

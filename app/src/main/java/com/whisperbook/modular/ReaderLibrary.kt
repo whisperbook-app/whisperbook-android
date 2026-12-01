@@ -85,6 +85,12 @@ internal object ReaderLibrary {
                     .put("take", adopted.getJSONObject("take"))
                     .put("sample_rate", adopted.getInt("sample_rate"))
                     .put("sample_frames", adopted.getLong("sample_frames"))
+                    .put("channels", adopted.optInt("channels", 1))
+                    // The line's accepted Script, which plans the pause after it.
+                    .putOpt(
+                        "script",
+                        snapshot.optJSONObject("script_refs")?.optJSONObject(u.optString("chapter_id")),
+                    )
             )
         }
         return result
@@ -385,5 +391,303 @@ internal object ReaderLibrary {
             .put("quote", String(sourceBytes, start, end - start, Charsets.UTF_8))
             .put("prefix", String(before, 0, before.size))
             .put("suffix", String(after, 0, after.size))
+    }
+}
+
+/**
+ * The "not the same" answers, by (book id, cast_candidates sha256, description candidate id). They
+ * live in the app, not the library: a reload keeps them, a new analysis of the book asks again.
+ */
+internal class SamePersonDeclines(
+    private val read: () -> Set<String>,
+    private val write: (Set<String>) -> Unit,
+) {
+    private fun key(book: String, castSha: String, description: String) =
+        JSONArray(listOf(book, castSha, description)).toString()
+
+    fun declined(book: String, castSha: String, description: String): Boolean =
+        key(book, castSha, description) in read()
+
+    fun decline(book: String, castSha: String, description: String) =
+        write(read() + key(book, castSha, description))
+}
+
+/**
+ * The described people the listener confirmed onto a named one, by (book id, cast_candidates
+ * sha256, description candidate id), with the logical id the description had before: "Not the same
+ * person" binds it back to that character. Kept in the app, like [SamePersonDeclines].
+ */
+internal class SamePersonConfirmed(
+    private val read: () -> Set<String>,
+    private val write: (Set<String>) -> Unit,
+) {
+    private fun entry(book: String, castSha: String, description: String, own: String) =
+        JSONArray(listOf(book, castSha, description, own)).toString()
+
+    private fun parsed(book: String, castSha: String): List<Pair<String, String>> =
+        read().mapNotNull {
+            runCatching {
+                    val a = JSONArray(it)
+                    if (a.getString(0) == book && a.getString(1) == castSha)
+                        a.getString(2) to a.getString(3)
+                    else null
+                }
+                .getOrNull()
+        }
+
+    /** Each confirmed description (candidate id) with the logical id it had before. */
+    fun confirmed(book: String, castSha: String): Map<String, String> =
+        parsed(book, castSha).toMap()
+
+    fun confirm(book: String, castSha: String, description: String, own: String) =
+        write(
+            read().filterNot { stored(it, book, castSha, description) }.toSet() +
+                entry(book, castSha, description, own)
+        )
+
+    fun forget(book: String, castSha: String, description: String) =
+        write(read().filterNot { stored(it, book, castSha, description) }.toSet())
+
+    private fun stored(raw: String, book: String, castSha: String, description: String) =
+        runCatching {
+                val a = JSONArray(raw)
+                a.getString(0) == book && a.getString(1) == castSha && a.getString(2) == description
+            }
+            .getOrDefault(false)
+}
+
+/** "Same person as Mr. Losberne?": which described person is asked about, and what yes sends. */
+internal object SamePerson {
+    /** [description] is probably [named] (candidate ids); [namedName] is how the listener knows them. */
+    data class Ask(val description: String, val named: String, val namedName: String)
+
+    /**
+     * A candidate's binding as the Conductor holds it: the character, and the id and
+     * cast_candidates under which it was accepted. A later chapter's character is accepted under a
+     * reconciled proposal (NativeComposition.acceptCharacterProposals), whose candidate id can
+     * differ from the book's own (`reconciled` there); the Conductor requires the binding's id in
+     * the proposal it is sent over (authority_windows.rs accept_cast).
+     */
+    class Bound(val logical: String, val candidateId: String, val castCandidates: JSONObject)
+
+    /** A described person confirmed onto the row it sits on: "Also speaks as [label]". */
+    data class Also(val description: String, val label: String)
+
+    /** What the People page reads: the suggestions not yet answered, and the book's bindings. */
+    class Facts(
+        val suggestions: List<Suggestion>,
+        /** By the candidate id the book and its attributions use. */
+        val bound: Map<String, Bound>,
+        val labels: Map<String, String>,
+        /** The characters the read saw that no candidate is bound to; see [orphans]. */
+        val orphans: Set<String> = emptySet(),
+    ) {
+        val bindings: Map<String, String> = bound.mapValues { it.value.logical }
+    }
+
+    /**
+     * Re-keys [raw] (by the id each binding was accepted under) by the book's own candidate ids,
+     * so a description the attributions name finds its binding. A binding accepted under another
+     * proposal than the book's is matched to the book's candidate with the same evidence, as the
+     * acceptance did; one that matches nothing keeps its own id.
+     */
+    fun resolve(
+        raw: Map<String, Bound>,
+        bookCandidates: JSONObject,
+        bookSha: String,
+        proposal: (JSONObject) -> JSONObject?,
+    ): Map<String, Bound> {
+        val own = ReaderLibrary.objects(bookCandidates.optJSONArray("candidates"))
+        val byEvidence =
+            own.associateBy { NativeComposition.canonical(it.optJSONArray("evidence")) }
+        val out = linkedMapOf<String, Bound>()
+        val pending = mutableListOf<Pair<String, Bound>>()
+        for ((id, b) in raw)
+            if (b.castCandidates.optString("sha256") == bookSha) out[id] = b
+            else pending.add(id to b)
+        for ((id, b) in pending) {
+            val reconciled =
+                runCatching {
+                        proposal(b.castCandidates)?.let { doc ->
+                            ReaderLibrary.objects(doc.optJSONArray("candidates"))
+                                .firstOrNull { it.getString("candidate_id") == b.candidateId }
+                        }
+                    }
+                    .getOrNull()
+            val owner =
+                reconciled?.let { byEvidence[NativeComposition.canonical(it.optJSONArray("evidence"))] }
+                    ?.getString("candidate_id")
+            out.putIfAbsent(owner ?: id, b)
+        }
+        return out
+    }
+
+    /**
+     * Yes, for the book's candidate ids [description] and [named]: the one `accept_cast` that binds
+     * the description's own binding to the named character's logical id.
+     */
+    fun confirm(
+        send: (kind: String, payload: JSONObject) -> Unit,
+        revision: () -> Long,
+        bound: Map<String, Bound>,
+        description: String,
+        named: String,
+    ) {
+        val d = bound[description] ?: error("This character is not accepted yet.")
+        val n = bound[named] ?: error("This character is not accepted yet.")
+        rebind(send, revision, d.castCandidates, d.candidateId, n.logical)
+    }
+
+    /**
+     * The questions to show, by the logical id of the described person's row. Only a description
+     * and a named character that are both accepted, and not yet one character, are asked about,
+     * and only when the listener has [met] the named one (a name not yet heard is not given away).
+     */
+    fun asks(
+        suggestions: List<Suggestion>,
+        bindings: Map<String, String>,
+        labels: Map<String, String>,
+        met: (logicalId: String) -> Boolean = { true },
+        wanted: (description: String) -> Boolean,
+    ): Map<String, Ask> {
+        val out = linkedMapOf<String, Ask>()
+        for (s in suggestions) {
+            val row = bindings[s.description] ?: continue
+            val named = bindings[s.named] ?: continue
+            if (row == named || !met(named) || !wanted(s.description)) continue
+            out.putIfAbsent(
+                row,
+                Ask(s.description, s.named, labels[s.named]?.takeIf { it.isNotBlank() } ?: continue),
+            )
+        }
+        return out
+    }
+
+    /**
+     * The characters the read saw that no candidate is bound to any more (the description after a
+     * confirm): they are not listed. Only what the read saw can be hidden, so a character accepted
+     * since is never taken for one. Empty when no bindings were read.
+     */
+    fun orphans(characterIds: Collection<String>, bindings: Map<String, String>): Set<String> {
+        val bound = bindings.values.toSet()
+        if (bound.isEmpty()) return emptySet()
+        return characterIds.filter { it !in bound && it != "narrator" && it != "unknown" }.toSet()
+    }
+
+    /**
+     * The confirmed descriptions still on a named character's row, by that row's logical id: a
+     * confirmed description is merged while another candidate is bound to the same character.
+     */
+    fun alsoSpeaksAs(
+        confirmed: Set<String>,
+        bindings: Map<String, String>,
+        labels: Map<String, String>,
+    ): Map<String, List<Also>> {
+        val out = linkedMapOf<String, MutableList<Also>>()
+        for (d in confirmed) {
+            val row = bindings[d] ?: continue
+            if (bindings.any { (id, logical) -> id != d && logical == row })
+                out.getOrPut(row) { mutableListOf() }
+                    .add(Also(d, labels[d]?.takeIf { it.isNotBlank() } ?: continue))
+        }
+        return out
+    }
+
+    /** Runs [block], again after an `IllegalStateException` (a lost revision race), [times] in all. */
+    fun <T> retrying(times: Int, pause: (attempt: Int) -> Unit = {}, block: () -> T): T {
+        repeat(times - 1) { attempt ->
+            try {
+                return block()
+            } catch (_: IllegalStateException) {
+                pause(attempt)
+            }
+        }
+        return block()
+    }
+
+    /**
+     * Yes: one `accept_cast` binding only [description] to [namedLogicalId], over the same
+     * [castCandidates] the description is bound under, without `confirmed_merge` (a window book
+     * refuses it). Every line of the description then follows the named character.
+     */
+    fun rebind(
+        send: (kind: String, payload: JSONObject) -> Unit,
+        revision: () -> Long,
+        castCandidates: JSONObject,
+        description: String,
+        namedLogicalId: String,
+    ) =
+        send(
+            "accept_cast",
+            JSONObject()
+                .put("proposal", castCandidates)
+                .put("base_revision", revision())
+                .put(
+                    "characters",
+                    JSONArray()
+                        .put(
+                            JSONObject()
+                                .put("candidate_id", description)
+                                .put("logical_character_id", namedLogicalId)
+                                // No aliases: they attach to the named character's own list
+                                // (authority_windows.rs accept_cast), and "the doctor" is no name of
+                                // Mr. Losberne's.
+                                .put("aliases", JSONArray())
+                        ),
+                ),
+        )
+
+    /** The ranker's lines of one chapter: its candidate, and the alternatives it offered. */
+    fun decisions(attribution: JSONObject): List<Decision> =
+        ReaderLibrary.objects(attribution.optJSONArray("decisions")).map { d ->
+            Decision(
+                candidateId =
+                    d.optString("candidate_id")
+                        .takeIf { d.optString("speaker_kind") == "candidate" && it.isNotEmpty() },
+                alternatives =
+                    ReaderLibrary.objects(d.optJSONArray("alternatives")).map {
+                        it.getString("candidate_id") to
+                            if (it.isNull("confidence")) null else it.getDouble("confidence")
+                    },
+            )
+        }
+
+    /**
+     * The suggestions over every chapter the book has attributed (the saved [book]'s chapter plans,
+     * each holding its attribution's reference), and the first label of each candidate. [read]
+     * resolves an artifact reference to its JSON.
+     */
+    fun facts(
+        book: JSONObject,
+        read: (JSONObject) -> JSONObject,
+        bound: Map<String, Bound>,
+        /** The characters the snapshot the bindings were read with holds. */
+        seen: Collection<String> = emptyList(),
+    ): Facts {
+        val candidates = read(book.getJSONObject("candidates"))
+        val list = ReaderLibrary.objects(candidates.optJSONArray("candidates"))
+        val labels =
+            list.associate {
+                it.getString("candidate_id") to (it.optJSONArray("labels")?.optString(0).orEmpty())
+            }
+        val sets = linkedMapOf<String, JSONObject>()
+        for (c in list)
+            for (e in ReaderLibrary.objects(c.optJSONArray("evidence"))) {
+                val ref = e.getJSONObject("mentions")
+                val sha = ref.getString("sha256")
+                if (sha !in sets) runCatching { read(ref) }.onSuccess { sets[sha] = it }
+            }
+        val descriptions = descriptionIds(candidates, sets)
+        val decisions =
+            ReaderLibrary.objects(book.optJSONArray("chapter_plans")).flatMap { plan ->
+                val ref = plan.optJSONObject("attribution") ?: return@flatMap emptyList()
+                decisions(read(ref))
+            }
+        return Facts(
+            suggestions(decisions, descriptions, labels.keys - descriptions),
+            bound,
+            labels,
+            orphans(seen, bound.mapValues { it.value.logical }),
+        )
     }
 }

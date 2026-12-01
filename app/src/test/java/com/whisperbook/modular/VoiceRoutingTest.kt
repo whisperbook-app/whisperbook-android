@@ -6,11 +6,13 @@ import org.junit.Test
 class VoiceRoutingTest {
     @Test
     fun freshDocumentAndVoiceDefaultsDoNotBumpIndependentCastAdapter() {
-        assertEquals("1.1.0", VoiceRouting.defaultAdapterVersion("voice"))
-        assertEquals("1.1.0", VoiceRouting.defaultAdapterVersion("voice-fr"))
+        // Voice 1.4.0: a take that ends a sentence keeps a sentence's pause after it.
+        assertEquals("1.4.0", VoiceRouting.defaultAdapterVersion("voice"))
+        assertEquals("1.4.0", VoiceRouting.defaultAdapterVersion("voice-fr"))
         assertEquals("1.0.0", VoiceRouting.defaultAdapterVersion("cast"))
-        // Document 1.3.0 is the first that gives a text file's own title (reading_book.title).
-        assertEquals("1.5.0", VoiceRouting.defaultAdapterVersion("document"))
+        // Document 1.6.0 is the first that keeps a PDF paragraph whole where a printed line
+        // ends a sentence or the next starts with a capital (the page layout decides).
+        assertEquals("1.6.0", VoiceRouting.defaultAdapterVersion("document"))
         assertEquals("1.0.0", VoiceRouting.defaultAdapterVersion("conductor"))
     }
 

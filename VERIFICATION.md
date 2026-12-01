@@ -1,4 +1,71 @@
-# Verification — 2026-11-28
+# Verification — 2026-11-29
+
+## 1.8.19 / code 133 — the player plays the pause each line's Script plans, 2026-12-01
+
+After each line's take the player now plays the silence the line's accepted Script plans (`pause_after_ms`: the Conductor gives 250 ms at the end of every passage, 0 between the language parts of one sentence). The pause is read from the Script the Conductor names for the line: a window row's `script`, or `script_refs` for the chapter of a whole book. A line whose Script cannot be read, or does not list it, plays with no pause as before; a pause above 5 s plays as 5 s. The take and its pause are one media item, so the line's id, saved place and heard ranges stay the take's own. The silence is a PCM WAV with the take's sample rate and channels (`cache/passage-pauses/`), so the audio output is not reconfigured between them.
+
+**Why:** the Conductor has always planned this pause, but its book state keeps no `pause_after_ms` and the player played takes back to back. With Voice 1.4.0 (1.8.18) a sentence that ends a take gets 400 ms after its speech; measured on the owner's phone, the 15 takes recorded on 1.8.18 all end a sentence and all have 40 ms before and 400 ms after. With this change a passage end (a paragraph's end, or a change of speaker) gets about 690 ms, while a sentence inside a passage keeps Supertonic's own pause (about 290 ms between two short sentences). The phone's Scripts give every line 250 ms (five Scripts read: 149 lines).
+
+**Native libraries (untracked):** unchanged from 1.8.18 (all 13 match its APK; the bridge Gradle builds differs).
+
+**Checked here:** `testDebugUnitTest`: **489 JVM tests, 0 failures**. The 8 new ones (`PassagePauseTest`) cover reading a line's pause from its Script, no Script or an unknown line, one read per Script, the 5 s bound, the silence WAV and its file, and both queues naming each line's Script and channels; the two queue tests failed first. `assembleDebug`, `assembleDebugAndroidTest`. On a throwaway emulator (API 37, arm64, no voice pack, deleted afterwards): the new `PassagePauseSourcesAcceptanceTest` failed with the pause switched off (a 300 ms line lasted 300 ms, not 550) and then passed 3 times out of 3: a 300 ms take with a 250 ms pause lasts 550 ms, keeps its own id, and plays for at least 520 ms before the next line. `WindowPlaybackAcceptanceTest` (4), `StoryRestartAcceptanceTest` (1) and `ListeningSessionAcceptanceTest` (2) pass, and the window playback tests played through the pause (`silence-24000-1-250.wav` was written). `PlaybackAcceptanceTest`'s 4 tests stop at their precondition, "Install the verified English neural pack before this acceptance gate", before any playback. **Not checked:** listening on the phone.
+
+## 1.8.18 / code 132 — a sentence's pause between takes (Voice 1.4.0), 2026-11-30
+
+New imports pin Voice 1.4.0. A Supertonic take whose text ends a sentence keeps 400 ms after its speech; other takes keep 40 ms. A book pinned 1.3.0 runs as 1.4.0, so its next takes get the pause too.
+
+**Why:** after 1.8.17 the owner heard "no stop at dots". Voice 1.3.0 trims each take to 40 ms at both ends and this app plays takes back to back (the plan's `pause_after_ms` never reaches the player), so a sentence ending at a take boundary had about 80 ms of pause, like a comma. Inside a take Supertonic pauses 200 to 480 ms at a period (measured on seven of the owner's Amber takes and on 20 sentence pairs on the Mac).
+
+| Library | Source | SHA-256 |
+| --- | --- | --- |
+| `libwhisperbook_voice.so` | Voice 1.4.0, `fix/sentence-end-pause` `cb0db64` (on `release/1.1` `8b5f6c0`) | `23c81087df8e4b27` |
+
+**Checked here:** `testDebugUnitTest`: 481 JVM tests, 0 failures (`VoiceRoutingTest` failed first at 1.3.0); `assembleDebug`; the APK's libraries match 1.8.16's except Document, Voice and the bridge. Voice: 84 tests pass, 7 ignored; the ignored real Supertonic EN/FR test passes on sherpa-onnx 2.0.1 with 40 ms before and 400 ms after the speech. The app's neural screen (too long above chars / 7 + 1 s) leaves room for the 0.36 s added. **Not checked:** playback on a device.
+
+## 1.8.17 / code 131 — PDF paragraphs follow the page layout (Document 1.6.0), 2026-11-30
+
+New imports pin Document 1.6.0 (`VoiceRouting.defaultAdapterVersion("document")`). For a PDF, a printed line that starts at the left text margin under a line that reaches the right margin continues that paragraph, whatever that line ends with or this one starts with; extraction records each line against its page's margins (raw book `line_layout`) and the extracted text is unchanged. Books already imported keep their pinned 1.5.0 reading.
+
+**Why:** on the owner's phone (1.8.16, the Amber omnibus PDF) the narration stopped at a period in the middle of a paragraph, and once mid-sentence ("Good enough to hold me up, though⏎I didn't know..."). Up to Document 1.5.0 a PDF line joined its paragraph only when the line above had no closing punctuation and this one began in lowercase, so each such printed line cut the paragraph into separate takes.
+
+**Native libraries (untracked):** only Document changes. Cast and Conductor are the exact files of the 1.8.16 APK on the owner's phone (no build record for them was found; `ebab048411e42f7c`, `7a6f1f96e45eead9`); Voice is unchanged.
+
+| Library | Source | SHA-256 |
+| --- | --- | --- |
+| `libwhisperbook_document.so` | Document 1.6.0, `fix/pdf-paragraph-geometry` `081e1cc` | `990c72bf598675a6` |
+
+**Checked here:** `testDebugUnitTest`: **481 JVM tests, 0 failures** (`VoiceRoutingTest` failed first with the pin at 1.5.0); `assembleDebug`; the APK's libraries match 1.8.16's except Document and the bridge Gradle builds. Document: 91 tests pass; on the owner's Amber PDF, 1.5.0 pinned reproduces the 39,561 blocks the phone had prepared, and 1.6.0 rejoins 4,560 cuts (39,552 reading blocks become 34,992; 201 chapters). **Not checked:** an import on a device or emulator with this APK.
+
+## 1.8.11 / code 125 — the native build keeps Cast's NPU and GPU paths, 2026-11-29
+
+`scripts/build-native.sh` now builds Cast with `--features htp,gpu`, against the QNN headers of `WHISPERBOOK_QNN_SDK` (default `~/qairt/2.52.0.261104`). It stops before any build if those headers are missing, and it refuses to install a Cast library that carries Cast's own "has no NPU path" or "has no GPU path" text. A shell's `QNN_SDK_ROOT` is not used, because it may name another SDK.
+
+**Why:** the first 1.8.10 install on the owner's phone stopped importing a book with "unsupported: en-speaker-ranker-v1-htp: this build of Cast has no NPU path". The Cast library had been built the way this script built it, without the features. The phone uses the NPU ranker, and no emulator test reaches that path. The Cast library rebuilt with both paths (`0b653b50fe3c0136`, from whisperbook-cast `097330f`) imported the book.
+
+**Checked:** `python3 scripts/test-build-native.py` runs the script against a stand-in `cargo`: 4 tests, all failing before the change and passing after. Its cases are the features and headers Cast gets, missing headers, and a library without its NPU or without its GPU path. `scripts/test-install-native.py` still passes. The guard, run on the real libraries, refuses the plain Cast build (`5d0488d1`) and accepts `0b653b50`. The real script was not run here: its Cargo home is the main checkout's `.toolchain`. No app code changed.
+
+## 1.8.10 / code 124 — a story restart checked over passages, 2026-11-29
+
+`StoryRestartAcceptanceTest`'s book now has two sentences of one speaker in each paragraph. It asserts that each paragraph is one line (a passage), then that a restart keeps the listener's text correction, left-out line and listening position, and remakes the audio. It passed on a throwaway emulator (API 37, arm64, no voice pack, deleted afterwards), with 1.8.9's libraries; the app's code did not change. The final review found that the restart had only been checked on one sentence per paragraph.
+
+## 1.8.9 / code 123 — passages, with the Voice line this app ships, 2026-11-29
+
+Every book is planned in passages: one speaker's consecutive sentences in a paragraph, one take (owner's "3, merged", 2026-11-28; design `rune-whisperbook/docs/plan/2026-11-28-merged-passages-design.md`). 1.8.8 (`2a914f2`) asks for `conductor.passages.v1` on every planning request (`PlanSemantics`), registers windows under plan key semantics v2, and pins Voice 1.3.0 for new books. Its Voice library was built from the wrong line (`feature/passages`, on Voice `main`), which has no voices by gender: 6 device tests failed with "cast_candidates version 2 is not advertised". 1.8.9 bundles Voice rebuilt on 1.1.5, the line 1.8.7 shipped.
+
+**Native libraries (untracked, built offline for arm64 with `scripts/build-native.sh`'s toolchain and NDK):**
+
+| Library | Source | SHA-256 |
+| --- | --- | --- |
+| `libwhisperbook_cast.so` | Cast 1.8.0, `fix/speech-tags` `097330f` | `5d0488d167bcfe36` |
+| `libwhisperbook_conductor.so` | Conductor 1.5.0, `feature/passages` `a348908` | `896504e18a48a606` |
+| `libwhisperbook_voice.so` | Voice 1.3.0, `feature/passages-1.1.5` `8b5f6c0` (on 1.1.5 `4660917`) | `f6e31d04812da52b` |
+
+**Checked here:** `testDebugUnitTest assembleDebug compileDebugAndroidTestKotlin` on 1.8.8: **457 JVM tests, 0 failures**. On a throwaway emulator (API 37, arm64, no voice pack, deleted afterwards), with 1.8.9:
+
+- Device tests: `WindowInputRegistrationAcceptanceTest`, `ScriptWindowAcceptanceTest`, `PassageWorkAcceptanceTest`, `WindowPlaybackAcceptanceTest` and `StoryRestartAcceptanceTest` pass (19 tests). `LazyPlanningAcceptanceTest`'s baseline test needs the English neural pack and was not run. `ScriptWindowAcceptanceTest` and `WindowPlaybackAcceptanceTest` now put each generated sentence in its own paragraph, so each stays one utterance as their window ordinals need.
+- A text book imported with the system voice (`selection.json` voice off): "He waited by the door. It rained all night. The lamp above the harbour went out at two." is one line, and so are "“Now. Please. Before the tide turns.”" and the last paragraph: 6 lines where one per sentence gives 11. Narration and quotes stay apart. It prepared, played to "The end of the story", and a speaker correction on the merged quote ("The storyteller") changed the whole passage (bytes 20–61) and nothing else.
+
+**Not checked:** the neural voice on a device (Supertonic trimming and passage timing were checked on the Mac: Amber chapters 2–7, 2,631 passages, no duration flag), and the owner's phone.
 
 ## 1.8.7 / code 121 — merge: the GPU pack downloads from Hugging Face, 2026-11-28
 

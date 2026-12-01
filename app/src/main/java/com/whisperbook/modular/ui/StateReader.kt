@@ -227,10 +227,18 @@ internal object StateReader {
     }
 
     /** The people the listener may see: those met so far, unless all were asked for. */
-    fun people(snapshot: JSONObject, showAll: Boolean, lineId: String? = null): List<Person> =
-        ReaderLibrary.visibleCharacters(snapshot, showAll, lineId).map { (id, character) ->
-            Person(id, ReaderLibrary.characterLabel(snapshot, id, character), text(character, "voice_id"))
-        }
+    fun people(
+        snapshot: JSONObject,
+        showAll: Boolean,
+        lineId: String? = null,
+        /** Characters the read saw with no candidate bound to them; they are not listed. */
+        orphans: Set<String> = emptySet(),
+    ): List<Person> =
+        ReaderLibrary.visibleCharacters(snapshot, showAll, lineId)
+            .filter { (id, _) -> id !in orphans }
+            .map { (id, character) ->
+                Person(id, ReaderLibrary.characterLabel(snapshot, id, character), text(character, "voice_id"))
+            }
 
     /** The book's own offline voices, by id, under the name the listener sees. */
     fun voices(book: JSONObject): Map<String, String> =

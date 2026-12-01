@@ -240,7 +240,7 @@ class NeuralIntegrationTest {
                 if (language == "fr") "piper-fr-v1" else "supertonic3-v1",
                 snapshot.getJSONObject("profile").getString("profile_id"),
             )
-            assertEquals("1.1.0", snapshot.getJSONObject("profile").getString("adapter_version"))
+            assertEquals("1.3.0", snapshot.getJSONObject("profile").getString("adapter_version"))
             val utterances = snapshot.getJSONArray("utterances")
             assertTrue(utterances.length() > 0)
             for (n in 0 until utterances.length()) {
@@ -335,7 +335,7 @@ class NeuralIntegrationTest {
                 if (language == "fr") "piper-fr-v1" else "supertonic3-v1",
                 snapshot.getJSONObject("profile").getString("profile_id"),
             )
-            assertEquals("1.1.0", snapshot.getJSONObject("profile").getString("adapter_version"))
+            assertEquals("1.3.0", snapshot.getJSONObject("profile").getString("adapter_version"))
             val utterances = snapshot.getJSONArray("utterances")
             for (n in 0 until utterances.length()) {
                 val adopted = utterances.getJSONObject(n).getJSONObject("adopted_take")

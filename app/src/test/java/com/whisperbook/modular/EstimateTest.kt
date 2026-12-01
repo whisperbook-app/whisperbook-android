@@ -176,7 +176,7 @@ class EstimateTest {
         assertEquals(RANKER, s.aboutTheSameAs)
         // Apart, the faster wins whatever its size.
         val apart = listOf(rows[0], rows[1].copy(seconds = 20.0, low = 18.0, high = 22.0))
-        assertEquals(Suggestion(RANKER, null), Estimates.suggestRanker(apart, downloads))
+        assertEquals(RankerSuggestion(RANKER, null), Estimates.suggestRanker(apart, downloads))
     }
 
     @Test
