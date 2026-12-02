@@ -7,7 +7,10 @@ export RUSTUP_HOME="$ROOT/.toolchain/rustup"
 export CARGO_HOME="$ROOT/.toolchain/cargo"
 export PATH="$CARGO_HOME/bin:$PATH"
 NDK="$SDK/ndk/27.1.12297006/toolchains/llvm/prebuilt/darwin-x86_64/bin"
-export CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wl,-z,common-page-size=16384"
+# 16 KB pages, and a GNU build ID that ties a crash to the symbol tables a release bundle carries for Play.
+export CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wl,-z,common-page-size=16384 -C link-arg=-Wl,--build-id=sha1"
+# Release libraries keep their symbol table, whatever a crate's own profile says.
+export CARGO_PROFILE_RELEASE_STRIP=debuginfo
 export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$NDK/aarch64-linux-android26-clang"
 export CC_aarch64_linux_android="$NDK/aarch64-linux-android26-clang"
 export CXX_aarch64_linux_android="$NDK/aarch64-linux-android26-clang++"

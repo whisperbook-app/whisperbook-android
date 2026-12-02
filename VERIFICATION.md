@@ -1,5 +1,21 @@
 # Verification — 2026-11-29
 
+## 1.8.22 / code 136 — R8 and native symbol tables for Play's crash reports, 2026-12-02
+
+The release build is shrunk and obfuscated by R8 (`proguard-rules.pro` keeps `NativeBridge`'s native methods and the `NativeDocumentObserver` methods `bridge.cpp` calls by name). Gradle now strips the four processors and the bridge with the NDK's `llvm-strip --strip-unneeded`. Only the pinned sherpa-onnx, onnxruntime and QAIRT libraries are still kept byte for byte, and the app checks them against their pins. The release bundle carries the R8 mapping and the symbol tables of the stripped libraries (`ndk.debugSymbolLevel = "SYMBOL_TABLE"`). `build-native.sh` links the processors with a GNU build ID and keeps their symbol tables, as rune-whisperbook's `build_apk.py` does.
+
+**Why:** Play Console warned, on the 1.8.21 bundle, that it had no deobfuscation file and no native debug symbols. Gradle extracts no symbols from a library it keeps unstripped, so the processors had to be stripped for their symbol tables to reach the bundle.
+
+**Checked here** (scratch worktrees, `build_apk.py --release` signed with a throwaway key, the pinned sherpa-onnx runtime, no QAIRT; 1.8.21 built the same way from `main` for comparison):
+- The bundle (35,212,122 bytes, against 36,450,821 for 1.8.21 built the same way) holds `proguard.map` and five `.sym` files under `BUNDLE-METADATA/com.android.tools.build.debugsymbols/arm64-v8a/` (the processors and the bridge). The dex went from 52.8 MB in four files to 4.3 MB in one. The processors shrank from 25.4 MB to 18.6 MB. The bundle's `base/` module comes to 22.1 MB compressed, against 36.4 MB.
+- Each shipped processor and its symbol table match `llvm-strip` and `llvm-objcopy --strip-debug` of the verified native bundle, byte for byte. Each has the same build ID as its symbol table.
+- `NativeBridge`'s four native methods and the observer's `onEvent` and `isCancelled` keep their names in the dex.
+- On a throwaway emulator (API 37, arm64, 16 KB pages, no model packs, deleted afterwards), the minified release (a universal APK from the bundle, signed with a throwaway key) launches. It imports `authored-en.epub` through the document processor and its progress callbacks, and shows its two chapters. Preparing stops at "needs Neural voices", as expected without the pack. The library, settings, offline models and benchmark screens open, and the quick estimate measures the system voice. Logcat for the app's three processes has no `ClassNotFoundException`, `NoSuchMethodError`, `UnsatisfiedLinkError`, JNI error or fatal exception.
+- The debug APK (stripped processors with the same bytes) passes `NativeIntegrationTest` (11 tests) on the same emulator. `testDebugUnitTest`: 489 JVM tests, 0 failures.
+- `build-native.sh` (QAIRT 2.52 headers) builds the four processors with a build ID, a symbol table and 16 KB segments, and Cast keeps its NPU and GPU paths.
+
+**Not checked:** the quick estimate's probes, which are not in this build; playback and neural voices; a bundle with the QAIRT libraries; an upload to Play Console.
+
 ## 1.8.19 / code 133 — the player plays the pause each line's Script plans, 2026-12-01
 
 After each line's take the player now plays the silence the line's accepted Script plans (`pause_after_ms`: the Conductor gives 250 ms at the end of every passage, 0 between the language parts of one sentence). The pause is read from the Script the Conductor names for the line: a window row's `script`, or `script_refs` for the chapter of a whole book. A line whose Script cannot be read, or does not list it, plays with no pause as before; a pause above 5 s plays as 5 s. The take and its pause are one media item, so the line's id, saved place and heard ranges stay the take's own. The silence is a PCM WAV with the take's sample rate and channels (`cache/passage-pauses/`), so the audio output is not reconfigured between them.

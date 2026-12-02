@@ -18,23 +18,35 @@ android {
         applicationId = "com.whisperbook.modular"
         minSdk = 26
         targetSdk = 36
-        versionCode = 135
-        versionName = "1.8.21"
+        versionCode = 136
+        versionName = "1.8.22"
         ndk { abiFilters += "arm64-v8a" }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         externalNativeBuild { cmake { cppFlags += "-std=c++17" } }
         // The owner's address for NPU model requests, from local.properties; never in the source.
         buildConfigField("String", "NPU_REQUEST_EMAIL", "\"$npuRequestEmail\"")
     }
-    buildTypes { debug { applicationIdSuffix = ".debug" }; release { isMinifyEnabled = false } }
+    buildTypes {
+        debug { applicationIdSuffix = ".debug" }
+        release {
+            // R8 shrinks and obfuscates; the bundle carries its mapping (BUNDLE-METADATA), which Play reads.
+            isMinifyEnabled = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            // The symbol tables of the libraries Gradle strips (see packaging below) go into the bundle, for
+            // Play's native crash reports.
+            ndk { debugSymbolLevel = "SYMBOL_TABLE" }
+        }
+    }
     buildFeatures { compose = true; buildConfig = true }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
     externalNativeBuild { cmake { path = file("src/main/cpp/CMakeLists.txt"); version = "3.22.1" } }
     ndkVersion = "27.1.12297006"
-    // Preserve independently released processor and runtime artifact bytes inside the APK (the
-    // QAIRT libraries are pinned by SHA-256 here and in Cast).
-    packaging { jniLibs { useLegacyPackaging = true; keepDebugSymbols += setOf("**/libwhisperbook_*.so", "**/libsherpa-onnx-c-api.so", "**/libsherpa-onnx-piper.so", "**/libonnxruntime.so", "**/libQnnHtp.so", "**/libQnnSystem.so", "**/libQnnHtpV73Stub.so", "**/libQnnHtpV73Skel.so", "**/libQnnGpu.so") } }
+    // Preserve the pinned runtime artifact bytes inside the APK (the app checks the sherpa-onnx and QAIRT
+    // libraries against SHA-256 pins here and in Cast). The processors (libwhisperbook_*.so) and the bridge
+    // are stripped with the NDK's llvm-strip --strip-unneeded; their symbol tables go into the release
+    // bundle, and rune-whisperbook's build_apk.py checks the stripped bytes against the verified bundle.
+    packaging { jniLibs { useLegacyPackaging = true; keepDebugSymbols += setOf("**/libsherpa-onnx-c-api.so", "**/libsherpa-onnx-piper.so", "**/libonnxruntime.so", "**/libQnnHtp.so", "**/libQnnSystem.so", "**/libQnnHtpV73Stub.so", "**/libQnnHtpV73Skel.so", "**/libQnnGpu.so") } }
 }
 dependencies {
     implementation(platform("androidx.compose:compose-bom:2026.06.00"))
