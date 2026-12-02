@@ -470,25 +470,21 @@
     <string name="back_one_line">Back one line</string>
     <string name="forward_one_line">Forward one line</string>
     <string name="sleep_timer_off">Sleep timer</string>
-    <plurals name="sleep_timer_on">
-        <item quantity="one">Sleep timer: reading stops in %1$s minute</item>
-        <item quantity="other">Sleep timer: reading stops in %1$s minutes</item>
-    </plurals>
     <string name="sleep_title">Stop reading after</string>
-    <string name="sleep_note">The voice fades out, and the story waits where it stopped.</string>
-    <plurals name="sleep_running">
-        <item quantity="one">Reading stops in %1$s minute.</item>
-        <item quantity="other">Reading stops in %1$s minutes.</item>
-    </plurals>
-    <plurals name="sleep_choice">
+    <string name="sleep_note">Turn the dial. The voice fades out, and the story waits where it stopped.</string>
+    <!-- A length of time on the sleep dial, said in words: "twenty minutes", "an hour". -->
+    <plurals name="sleep_span">
         <item quantity="one">%1$s minute</item>
         <item quantity="other">%1$s minutes</item>
     </plurals>
-    <string name="sleep_choice_hour">One hour</string>
+    <string name="sleep_span_hour">an hour</string>
+    <string name="sleep_timer_on">Sleep timer: reading stops in %1$s</string>
+    <string name="sleep_running">Reading stops in %1$s.</string>
+    <string name="sleep_started">Reading stops in %1$s</string>
+    <string name="sleep_let_go">Let go to stop reading in %1$s.</string>
+    <string name="sleep_dial">Sleep timer dial</string>
+    <string name="sleep_dial_off">Off</string>
+    <string name="sleep_done">Done</string>
     <string name="sleep_keep_reading">Keep reading</string>
-    <plurals name="sleep_started">
-        <item quantity="one">Reading stops in %1$s minute</item>
-        <item quantity="other">Reading stops in %1$s minutes</item>
-    </plurals>
     <string name="sleep_stopped">Reading will not stop on its own</string>
 </resources>

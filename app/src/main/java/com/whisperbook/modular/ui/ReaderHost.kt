@@ -122,6 +122,7 @@ internal fun MainActivity.ReaderHost() {
     var queued by remember { mutableIntStateOf(0) }
     var positionMs by remember { mutableLongStateOf(0) }
     var sleepMinutes by remember { mutableStateOf(SleepTimer.minutesLeft()) }
+    var sleepMs by remember { mutableStateOf(SleepTimer.remainingMs()) }
     var sleepSheet by remember { mutableStateOf(false) }
     var pace by remember { mutableFloatStateOf(1f) }
     var currentId by remember { mutableStateOf("") }
@@ -486,6 +487,7 @@ internal fun MainActivity.ReaderHost() {
             queued = player?.mediaItemCount ?: 0
             positionMs = player?.currentPosition ?: 0
             sleepMinutes = SleepTimer.minutesLeft()
+            sleepMs = SleepTimer.remainingMs()
             pace = player?.playbackParameters?.speed ?: 1f
             delay(500)
         }
@@ -607,6 +609,7 @@ internal fun MainActivity.ReaderHost() {
                     canBack = previousLine != null || (hasCurrentPlayback && LineSkip.restartsLine(positionMs)),
                     canForward = nextLine != null,
                     sleepMinutes = sleepMinutes,
+                    sleepMs = sleepMs,
                 ),
         )
     val away =
@@ -1390,24 +1393,37 @@ internal fun MainActivity.ReaderHost() {
 
     // "Who is speaking?", over the reading page.
     val picked = pickedLineId
-    if (sleepSheet && nav.current == Screen.Reading)
+    if (sleepSheet && nav.current == Screen.Reading) {
+        fun span(minutes: Int) =
+            if (minutes == SleepDial.HOUR_MINUTES) resources.getString(R.string.sleep_span_hour)
+            else resources.getQuantityString(R.plurals.sleep_span, minutes, Numbers.words(minutes))
+        fun refresh() {
+            sleepMinutes = SleepTimer.minutesLeft()
+            sleepMs = SleepTimer.remainingMs()
+        }
         SleepSheet(
-            sleepMinutes,
+            sleepMs,
             SleepActions(
-                onChoose = { minutes ->
-                    if (minutes == null) {
+                onSet = { minutes ->
+                    if (minutes == 0) {
                         SleepTimer.stop()
                         say(sleepStopped)
                     } else {
                         SleepTimer.start(minutes)
-                        say(resources.getQuantityString(R.plurals.sleep_started, minutes, Numbers.words(minutes)))
+                        say(resources.getString(R.string.sleep_started, span(minutes)))
                     }
-                    sleepMinutes = SleepTimer.minutesLeft()
+                    refresh()
+                },
+                onKeepReading = {
+                    SleepTimer.stop()
+                    say(sleepStopped)
+                    refresh()
                     sleepSheet = false
                 },
                 onDismiss = { sleepSheet = false },
             ),
         )
+    }
     if (picked != null && currentBook != null && nav.current == Screen.Reading) {
         val model =
             remember(picked, lines, snapshot.opt("characters"), showAllCharacters, orphanCharacters) {

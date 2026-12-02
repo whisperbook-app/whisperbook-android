@@ -103,11 +103,11 @@ internal object Wording {
         else pluralStringResource(R.plurals.player_heard, minutes, Numbers.sentenceWords(minutes))
     }
 
-    /** A sleep timer choice: "Ten minutes", and "One hour" for sixty. */
+    /** A time on the sleep dial in words: "twenty minutes", and "an hour" for sixty. */
     @Composable
-    fun sleepChoice(minutes: Int): String =
-        if (minutes == 60) stringResource(R.string.sleep_choice_hour)
-        else pluralStringResource(R.plurals.sleep_choice, minutes, Numbers.sentenceWords(minutes))
+    fun sleepSpan(minutes: Int): String =
+        if (minutes == SleepDial.HOUR_MINUTES) stringResource(R.string.sleep_span_hour)
+        else pluralStringResource(R.plurals.sleep_span, minutes, Numbers.words(minutes))
 
     @Composable
     fun playerVoice(voice: PlayerVoice): String =

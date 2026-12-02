@@ -78,6 +78,8 @@ internal data class PlayerModel(
     val canForward: Boolean = false,
     /** Minutes until the sleep timer stops the reading; null when it is off. */
     val sleepMinutes: Int? = null,
+    /** The same, in milliseconds, for the small dial's wedge. */
+    val sleepMs: Long? = null,
 )
 
 internal enum class PlayerButton { Pause, Play, Prepare }
@@ -252,6 +254,7 @@ internal object Reading {
         canBack: Boolean = false,
         canForward: Boolean = false,
         sleepMinutes: Int? = null,
+        sleepMs: Long? = null,
     ): PlayerModel {
         val who = line?.let { Speaker.of(it.speakerId, names) }
         return PlayerModel(
@@ -283,6 +286,7 @@ internal object Reading {
             canBack = canBack && !facts.finished,
             canForward = canForward && !facts.finished,
             sleepMinutes = sleepMinutes,
+            sleepMs = sleepMs,
         )
     }
 

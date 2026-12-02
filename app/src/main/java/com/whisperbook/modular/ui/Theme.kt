@@ -178,6 +178,8 @@ internal object Measure {
     val PlayerVoiceHeight = 56.dp
     val PlayerButton = 60.dp
     val PlayerGlyph = 22.dp
+    /** The sleep timer's dial in its sheet. */
+    val SleepDial = 272.dp
     val PaceSide = 6.dp
 
     // Sheets, cards, the short bar

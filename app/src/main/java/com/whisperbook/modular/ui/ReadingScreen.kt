@@ -536,19 +536,18 @@ private fun Player(player: PlayerModel, actions: ReadingActions) {
                 )
             }
             val sleepLabel =
-                player.sleepMinutes?.let {
-                    pluralStringResource(R.plurals.sleep_timer_on, it, Numbers.words(it))
-                } ?: stringResource(R.string.sleep_timer_off)
+                player.sleepMinutes?.let { stringResource(R.string.sleep_timer_on, Wording.sleepSpan(it)) }
+                    ?: stringResource(R.string.sleep_timer_off)
             PlayerControl(sleepLabel, actions.onSleep) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(Measure.GapHair),
-                ) {
-                    // Ink while it runs, so a glance says the reading will stop.
-                    val tint = if (player.sleepMinutes != null) colors.ink else colors.soft
-                    MoonGlyph(tint, Modifier.size(Measure.PlayerGlyph))
-                    player.sleepMinutes?.let { Text("$it", style = Type.Pace, color = tint) }
-                }
+                // While it runs, a small dial whose wedge is the time left, as on the big one.
+                if (player.sleepMs != null)
+                    SleepDialGlyph(
+                        SleepDial.fraction(player.sleepMs),
+                        ring = colors.ink,
+                        wedge = colors.accent,
+                        Modifier.size(Measure.PlayerGlyph),
+                    )
+                else MoonGlyph(colors.soft, Modifier.size(Measure.PlayerGlyph))
             }
         }
     }

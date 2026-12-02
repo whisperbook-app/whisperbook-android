@@ -12,9 +12,6 @@ internal object SleepTimer {
     /** The voice fades out over these last milliseconds rather than stopping mid-word. */
     const val FADE_MS = 8_000L
 
-    /** What the listener can choose, in minutes. */
-    val CHOICES = listOf(10, 20, 30, 45, 60)
-
     @Volatile private var deadline: Long? = null
 
     fun start(minutes: Int, now: Long = SystemClock.elapsedRealtime()) {
