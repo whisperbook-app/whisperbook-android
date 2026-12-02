@@ -487,4 +487,17 @@
     <string name="sleep_done">Done</string>
     <string name="sleep_keep_reading">Keep reading</string>
     <string name="sleep_stopped">Reading will not stop on its own</string>
+    <!-- Reading settings (UX review, 2026-12-02). -->
+    <string name="settings_reading">Reading</string>
+    <string name="reading_theme">Day or night</string>
+    <string name="theme_automatic">As the phone is</string>
+    <string name="theme_automatic_note">Light by day and black at night, with the phone’s dark mode.</string>
+    <string name="theme_day">Day</string>
+    <string name="theme_night">Night</string>
+    <string name="reading_size">Size of the text</string>
+    <string name="reading_preview">It was the evening on which the managers of the Opera were giving a last gala performance.</string>
+    <string name="size_smaller">Smaller</string>
+    <string name="size_normal">As it is</string>
+    <string name="size_larger">Larger</string>
+    <string name="size_largest">Largest</string>
 </resources>

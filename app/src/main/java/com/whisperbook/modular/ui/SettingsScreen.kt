@@ -33,6 +33,8 @@ internal data class SettingsModel(
     /** A story is open, so Settings offers its tab, "This story", beside the app's. */
     val storyOpen: Boolean,
     val offload: OffloadNote?,
+    /** How the book looks: day or night, and the size of its text. */
+    val look: ReadingLook = ReadingLook(),
 )
 
 /** The server chosen for the next import, and the stages it runs. */
@@ -48,6 +50,7 @@ internal class SettingsActions(
     val onBenchmark: () -> Unit,
     val onCompanion: () -> Unit,
     val onKeepLocal: () -> Unit,
+    val onLook: (ReadingLook) -> Unit = {},
 )
 
 @Composable
@@ -76,6 +79,7 @@ internal fun SettingsScreen(
                     Modifier.padding(start = Measure.TextStart, end = Measure.TextEnd),
                     verticalArrangement = Arrangement.spacedBy(Measure.GapSection),
                 ) {
+                    ReadingSection(model.look, actions.onLook)
                     Section(null) {
                         SettingRow(
                             stringResource(R.string.settings_models),
@@ -102,6 +106,58 @@ internal fun SettingsScreen(
                 .padding(horizontal = Measure.PlayerSide, vertical = Measure.PlayerBottom)
         ) {
             notice()
+        }
+    }
+}
+
+/**
+ * "Reading", first in Settings (UX review, 2026-12-02): day or night, and the size of the book's
+ * text, shown on a sentence of a book as it changes.
+ */
+@Composable
+private fun ReadingSection(look: ReadingLook, onLook: (ReadingLook) -> Unit) {
+    Section(stringResource(R.string.settings_reading)) {
+        Text(stringResource(R.string.reading_theme), style = Type.Secondary, color = wb.soft)
+        Column {
+            LookTheme.entries.forEach { theme ->
+                ChoiceRow(
+                    stringResource(
+                        when (theme) {
+                            LookTheme.Automatic -> R.string.theme_automatic
+                            LookTheme.Day -> R.string.theme_day
+                            LookTheme.Night -> R.string.theme_night
+                        }
+                    ),
+                    look.theme == theme,
+                    { onLook(look.copy(theme = theme)) },
+                    note = if (theme == LookTheme.Automatic) stringResource(R.string.theme_automatic_note) else null,
+                )
+            }
+            Hairline()
+        }
+        Text(
+            stringResource(R.string.reading_size),
+            style = Type.Secondary,
+            color = wb.soft,
+            modifier = Modifier.padding(top = Measure.GapItem),
+        )
+        Text(stringResource(R.string.reading_preview), style = Type.Reading.scaled(look.size.scale), color = wb.text)
+        Column {
+            TextSize.entries.forEach { size ->
+                ChoiceRow(
+                    stringResource(
+                        when (size) {
+                            TextSize.Smaller -> R.string.size_smaller
+                            TextSize.Normal -> R.string.size_normal
+                            TextSize.Larger -> R.string.size_larger
+                            TextSize.Largest -> R.string.size_largest
+                        }
+                    ),
+                    look.size == size,
+                    { onLook(look.copy(size = size)) },
+                )
+            }
+            Hairline()
         }
     }
 }

@@ -233,7 +233,7 @@ internal object Reading {
                     lines.subList(start, end).map { line ->
                         Sentence(
                             id = line.id?.takeIf { it.isNotEmpty() },
-                            text = line.text.trim(),
+                            text = tidyText(line.text),
                             leftOut = !line.included && !setAside,
                             pendingChapterId = line.chapterId.takeIf { line.pending },
                         )

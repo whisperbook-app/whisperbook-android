@@ -1119,6 +1119,7 @@ internal fun MainActivity.ReaderHost() {
         Screen.Settings ->
             SettingsScreen(
                 SettingsModel(
+                    look = ReadingLooks.current,
                     storyOpen = currentBook != null,
                     offload =
                         nextImportRoute?.let {
@@ -1136,6 +1137,7 @@ internal fun MainActivity.ReaderHost() {
                     onBenchmark = { nav.push(Screen.Benchmark) },
                     onCompanion = { companionPanel = true },
                     onKeepLocal = { nextImportRoute = null },
+                    onLook = { ReadingLooks.save(this, it) },
                 ),
                 noticeBar,
             )

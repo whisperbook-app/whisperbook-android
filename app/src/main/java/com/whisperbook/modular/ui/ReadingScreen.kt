@@ -404,7 +404,7 @@ private fun ParagraphText(
     val chooseLabel = stringResource(R.string.choose_speaker_action)
     Text(
         annotated,
-        style = if (paragraph.heading) Type.Heading else Type.Reading,
+        style = (if (paragraph.heading) Type.Heading else Type.Reading).scaled(ReadingLooks.current.size.scale),
         onTextLayout = { layout = it },
         modifier =
             Modifier.fillMaxWidth()

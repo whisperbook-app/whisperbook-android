@@ -22,6 +22,8 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.whisperbook.modular.ui.ReaderHost
+import androidx.compose.foundation.isSystemInDarkTheme
+import com.whisperbook.modular.ui.ReadingLooks
 import com.whisperbook.modular.ui.WhisperbookTheme
 import com.whisperbook.modular.ui.storyAuthor
 import com.whisperbook.modular.ui.storyTitle
@@ -268,7 +270,10 @@ class MainActivity : ComponentActivity() {
             { runCatching { controller = future.get() } },
             ContextCompat.getMainExecutor(this),
         )
-        setContent { WhisperbookTheme { ReaderHost() } }
+        ReadingLooks.load(this)
+        setContent {
+            WhisperbookTheme(night = ReadingLooks.current.night(isSystemInDarkTheme())) { ReaderHost() }
+        }
         openFromNotice(intent)
         sweepIfPending()
     }
