@@ -1113,6 +1113,7 @@ internal fun MainActivity.ReaderHost() {
                             LibraryBook(
                                 id = it.getString("id"),
                                 title = storyTitle(it.optString("name"), it.optString("title")),
+                                author = storyAuthor(it.optString("name"), it.optString("title")),
                                 archived = it.optBoolean("archived"),
                                 current = it.optString("id") == bookId,
                                 deleting = it.optString("id") == deletingId,
@@ -1248,6 +1249,7 @@ internal fun MainActivity.ReaderHost() {
                     }
                 StorySettings(
                     title = storyTitle(open.optString("name"), open.optString("title")),
+                    author = storyAuthor(open.optString("name"), open.optString("title")),
                     french = open.optString("language") == "fr",
                     legacyWarning =
                         VoiceRouting.legacyFrenchWarning(

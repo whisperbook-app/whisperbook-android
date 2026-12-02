@@ -32,6 +32,8 @@ import com.whisperbook.modular.StageRoute
 /** What belongs to the open story alone: shown inside it, reached from the reading page. */
 internal data class StorySettings(
     val title: String,
+    /** The author the file name gives apart, when it gives one (bookName). */
+    val author: String? = null,
     val french: Boolean,
     val legacyWarning: String?,
     /**
@@ -148,21 +150,25 @@ internal fun BookScreen(
                 PageHeader(
                     story.title,
                     below =
-                        when (story.place) {
-                            StoryPlace.DEVICE ->
-                                stringResource(
-                                    if (story.french) R.string.story_language_fr
-                                    else R.string.story_language_en
-                                )
-                            StoryPlace.VOICES_ON_SERVER ->
-                                stringResource(R.string.story_language_en_voices, server)
-                            StoryPlace.CHARACTERS_ON_SERVER ->
-                                stringResource(
-                                    if (story.french) R.string.story_language_fr_characters
-                                    else R.string.story_language_en_characters,
-                                    server,
-                                )
-                        },
+                        listOfNotNull(
+                                story.author,
+                                when (story.place) {
+                                    StoryPlace.DEVICE ->
+                                        stringResource(
+                                            if (story.french) R.string.story_language_fr
+                                            else R.string.story_language_en
+                                        )
+                                    StoryPlace.VOICES_ON_SERVER ->
+                                        stringResource(R.string.story_language_en_voices, server)
+                                    StoryPlace.CHARACTERS_ON_SERVER ->
+                                        stringResource(
+                                            if (story.french) R.string.story_language_fr_characters
+                                            else R.string.story_language_en_characters,
+                                            server,
+                                        )
+                                },
+                            )
+                            .joinToString(" · "),
                 )
                 Column(
                     Modifier.padding(start = Measure.TextStart, end = Measure.TextEnd),

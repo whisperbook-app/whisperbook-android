@@ -41,6 +41,8 @@ internal data class LibraryModel(
 internal data class LibraryBook(
     val id: String,
     val title: String,
+    /** The author the file name gives apart, when it gives one (bookName). */
+    val author: String? = null,
     val archived: Boolean,
     val current: Boolean,
     /** Being deleted now: no action until it is gone. */
@@ -151,7 +153,11 @@ private fun BookRow(book: LibraryBook, actions: LibraryActions) {
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Text(state, style = Type.Secondary, color = wb.soft)
+                Text(
+                    listOfNotNull(book.author, state).joinToString(" · "),
+                    style = Type.Secondary,
+                    color = wb.soft,
+                )
             }
             if (!book.deleting) {
                 val label = stringResource(R.string.delete_named, book.title)
