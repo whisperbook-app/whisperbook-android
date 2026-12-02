@@ -47,6 +47,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.ViewConfiguration
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -83,6 +84,11 @@ internal class ReadingActions(
     val onReturn: () -> Unit,
     /** Tap on a chapter's chip: listening starts at that chapter. */
     val onChapter: (ContentsRow) -> Unit = {},
+    /** Back one line, or the held line from its start once some of it was heard. */
+    val onBackLine: () -> Unit = {},
+    val onForwardLine: () -> Unit = {},
+    /** Opens the sleep timer sheet. */
+    val onSleep: () -> Unit = {},
 )
 
 /**
@@ -430,8 +436,10 @@ private fun ParagraphText(
 }
 
 /**
- * The player: one row under a hairline. Who is speaking and how much is ready on the left (tapping
- * it opens the speaker sheet for the current sentence), then the pace, then play or pause.
+ * The player, under a hairline, in two rows. First who speaks next and where the listener is: how
+ * far into the chapter, how much is ready (tapping it opens the speaker sheet for the current
+ * line). Then the controls: pace, back one line, play or pause, forward one line, and the sleep
+ * timer (UX review, 2026-12-02).
  */
 @Composable
 private fun Player(player: PlayerModel, actions: ReadingActions) {
@@ -439,48 +447,57 @@ private fun Player(player: PlayerModel, actions: ReadingActions) {
     Column(Modifier.fillMaxWidth().padding(horizontal = Measure.PlayerSide)) {
         // While narration is prepared, the hairline over the player is the line of how far it has come.
         player.progress?.let { ProgressLine(it.fraction) } ?: Hairline()
-        Row(
-            Modifier.fillMaxWidth().padding(top = Measure.PlayerTop, bottom = Measure.PlayerBottom),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(Measure.GapItem),
+        val voice = Wording.playerVoice(player.voice)
+        val counting = player.progress?.takeIf { it.unit == CountUnit.Chapter }
+        val ready =
+            if (player.voice == PlayerVoice.Finished) stringResource(R.string.player_again)
+            else if (player.ready == ReadyAudio.Preparing && counting != null)
+                stringResource(R.string.ready_player_preparing_count, counting.current, counting.total)
+            else Wording.ready(player.ready, Wording.ReadyPlace.Player)
+        val place =
+            player.heardMs?.let {
+                stringResource(
+                    R.string.player_heard_and_ready,
+                    Wording.heard(it),
+                    ready.replaceFirstChar { first -> first.lowercase() },
+                )
+            } ?: ready
+        val change = stringResource(R.string.change_who, voice)
+        Column(
+            Modifier.fillMaxWidth()
+                .padding(top = Measure.PlayerTop)
+                .heightIn(min = Measure.Touch)
+                .clip(Shapes.Link)
+                .then(
+                    if (player.lineId != null)
+                        Modifier.clickable(role = Role.Button, onClick = actions.onSpeaker)
+                            .clearAndSetSemantics { contentDescription = "$change $place" }
+                    else Modifier
+                ),
+            verticalArrangement = Arrangement.spacedBy(Measure.GapHair, Alignment.CenterVertically),
         ) {
-            val voice = Wording.playerVoice(player.voice)
-            val counting = player.progress?.takeIf { it.unit == CountUnit.Chapter }
-            val ready =
-                if (player.voice == PlayerVoice.Finished) stringResource(R.string.player_again)
-                else if (player.ready == ReadyAudio.Preparing && counting != null)
-                    stringResource(R.string.ready_player_preparing_count, counting.current, counting.total)
-                else Wording.ready(player.ready, Wording.ReadyPlace.Player)
-            val change = stringResource(R.string.change_who, voice)
-            Column(
-                Modifier.weight(1f)
-                    .heightIn(min = Measure.PlayerVoiceHeight)
-                    .clip(Shapes.Link)
-                    .then(
-                        if (player.lineId != null)
-                            Modifier.clickable(role = Role.Button, onClick = actions.onSpeaker)
-                                .clearAndSetSemantics { contentDescription = "$change $ready" }
-                        else Modifier
-                    ),
-                verticalArrangement = Arrangement.spacedBy(Measure.GapHair, Alignment.CenterVertically),
-            ) {
-                Text(voice, style = Type.RowStrong, color = colors.ink)
-                Text(ready, style = Type.Secondary, color = colors.soft)
-            }
+            Text(voice, style = Type.RowStrong, color = colors.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(place, style = Type.Secondary, color = colors.soft, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Row(
+            Modifier.fillMaxWidth().padding(top = Measure.GapSmall, bottom = Measure.PlayerBottom),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
             val pace = Numbers.pace(player.pace)
             val paceLabel =
                 if (player.pace == 1f) stringResource(R.string.reading_pace_normal)
                 else stringResource(R.string.reading_pace, pace)
-            Box(
-                Modifier.heightIn(min = Measure.Touch)
-                    .widthIn(min = Measure.Touch)
-                    .clip(Shapes.Link)
-                    .clickable(role = Role.Button, onClick = actions.onPace)
-                    .clearAndSetSemantics { contentDescription = paceLabel }
-                    .padding(horizontal = Measure.PaceSide),
-                contentAlignment = Alignment.Center,
-            ) {
+            PlayerControl(paceLabel, actions.onPace) {
                 Text(pace, style = Type.Pace, color = colors.soft)
+            }
+            val back = stringResource(R.string.back_one_line)
+            PlayerControl(back, actions.onBackLine, enabled = player.canBack) {
+                LineSkipGlyph(
+                    if (player.canBack) colors.soft else colors.hair,
+                    forward = false,
+                    Modifier.size(Measure.PlayerGlyph),
+                )
             }
             val buttonLabel =
                 stringResource(
@@ -510,6 +527,50 @@ private fun Player(player: PlayerModel, actions: ReadingActions) {
                     PlayerButton.Prepare -> HeadphonesGlyph(glyph, size)
                 }
             }
+            val forward = stringResource(R.string.forward_one_line)
+            PlayerControl(forward, actions.onForwardLine, enabled = player.canForward) {
+                LineSkipGlyph(
+                    if (player.canForward) colors.soft else colors.hair,
+                    forward = true,
+                    Modifier.size(Measure.PlayerGlyph),
+                )
+            }
+            val sleepLabel =
+                player.sleepMinutes?.let {
+                    pluralStringResource(R.plurals.sleep_timer_on, it, Numbers.words(it))
+                } ?: stringResource(R.string.sleep_timer_off)
+            PlayerControl(sleepLabel, actions.onSleep) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(Measure.GapHair),
+                ) {
+                    // Ink while it runs, so a glance says the reading will stop.
+                    val tint = if (player.sleepMinutes != null) colors.ink else colors.soft
+                    MoonGlyph(tint, Modifier.size(Measure.PlayerGlyph))
+                    player.sleepMinutes?.let { Text("$it", style = Type.Pace, color = tint) }
+                }
+            }
         }
+    }
+}
+
+/** One of the player's small controls: a 48 dp target with a label for screen readers. */
+@Composable
+private fun PlayerControl(
+    label: String,
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+    content: @Composable () -> Unit,
+) {
+    Box(
+        Modifier.heightIn(min = Measure.Touch)
+            .widthIn(min = Measure.Touch)
+            .clip(Shapes.Link)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .clearAndSetSemantics { contentDescription = label }
+            .padding(horizontal = Measure.PaceSide),
+        contentAlignment = Alignment.Center,
+    ) {
+        content()
     }
 }

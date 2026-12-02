@@ -24,6 +24,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -143,6 +144,32 @@ internal fun ChoiceRow(
                 if (note != null) Text(note, style = Type.Secondary, color = wb.soft)
             }
             if (tag != null) Text(tag, style = Type.Secondary, color = wb.soft)
+        }
+    }
+}
+
+/** What the listener can do in the sleep timer sheet: a time in minutes, or null to keep reading. */
+internal class SleepActions(val onChoose: (Int?) -> Unit, val onDismiss: () -> Unit)
+
+/**
+ * "Stop reading after": a few lengths of time and "Keep reading". The voice fades out at the end
+ * and the story waits where it stopped (SleepTimer).
+ */
+@Composable
+internal fun SleepSheet(minutesLeft: Int?, actions: SleepActions) {
+    WbSheet(actions.onDismiss) {
+        SheetHead(
+            stringResource(R.string.sleep_title),
+            minutesLeft?.let {
+                pluralStringResource(R.plurals.sleep_running, it, Numbers.words(it))
+            } ?: stringResource(R.string.sleep_note),
+        )
+        Column {
+            com.whisperbook.modular.SleepTimer.CHOICES.forEach { minutes ->
+                ChoiceRow(Wording.sleepChoice(minutes), false, { actions.onChoose(minutes) })
+            }
+            ChoiceRow(stringResource(R.string.sleep_keep_reading), minutesLeft == null, { actions.onChoose(null) })
+            Hairline()
         }
     }
 }

@@ -200,9 +200,27 @@ class PlaybackService : MediaSessionService() {
             override fun run() {
                 checkpoint()
                 syncQueue()
+                applySleep()
                 handler.postDelayed(this, 1000)
             }
         }
+
+    /**
+     * The sleep timer the reading page set: the voice fades over its last seconds, then the player
+     * pauses where it is and the volume is whole again for the next listening.
+     */
+    private fun applySleep() {
+        val player = session?.player ?: return
+        if (SleepTimer.due()) {
+            SleepTimer.stop()
+            if (player.playWhenReady) player.pause()
+            player.volume = 1f
+            return
+        }
+        // Only a playing voice fades; a paused one keeps its volume for when it plays again.
+        val target = if (player.isPlaying) SleepTimer.volume() else 1f
+        if (player.volume != target) player.volume = target
+    }
 
     private fun frames(item: MediaItem, milliseconds: Long): Long {
         val rate = item.mediaMetadata.extras?.getInt("sample_rate", 22050) ?: 22050
@@ -313,7 +331,7 @@ class PlaybackService : MediaSessionService() {
                             .setMediaMetadata(
                                 MediaMetadata.Builder()
                                     .setTitle(current.mediaMetadata.title)
-                                    .setArtist("Whisperbook")
+                                    .setArtist(current.mediaMetadata.artist ?: "Whisperbook")
                                     .setExtras(
                                         android.os.Bundle().apply {
                                             putString("book_id", bookId)

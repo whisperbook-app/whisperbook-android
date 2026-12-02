@@ -32,6 +32,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.PathOperation
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -629,6 +630,39 @@ internal fun HeadphonesGlyph(color: Color, modifier: Modifier = Modifier) {
         val radius = CornerRadius(1.6f * unit)
         drawRoundRect(color, Offset(3 * unit, 12.5f * unit), Size(4.2f * unit, 7 * unit), radius)
         drawRoundRect(color, Offset(16.8f * unit, 12.5f * unit), Size(4.2f * unit, 7 * unit), radius)
+    }
+}
+
+/**
+ * Back or forward one line: a bar and a triangle, the skip of every player, drawn in the weight of
+ * the play triangle. [forward] points it the other way.
+ */
+@Composable
+internal fun LineSkipGlyph(color: Color, forward: Boolean, modifier: Modifier = Modifier) {
+    Canvas(modifier) {
+        val unit = size.width / 24f
+        fun x(value: Float) = if (forward) size.width - value * unit else value * unit
+        val radius = CornerRadius(1.2f * unit)
+        drawRoundRect(color, Offset(if (forward) size.width - 8.5f * unit else 6f * unit, 6 * unit), Size(2.5f * unit, 12 * unit), radius)
+        val path =
+            Path().apply {
+                moveTo(x(18.5f), 6 * unit)
+                lineTo(x(18.5f), 18 * unit)
+                lineTo(x(9.5f), 12 * unit)
+                close()
+            }
+        drawPath(path, color)
+    }
+}
+
+/** A crescent moon, for the sleep timer. */
+@Composable
+internal fun MoonGlyph(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier) {
+        val unit = size.width / 24f
+        val disc = Path().apply { addOval(androidx.compose.ui.geometry.Rect(Offset(4.5f * unit, 4.5f * unit), Size(15 * unit, 15 * unit))) }
+        val bite = Path().apply { addOval(androidx.compose.ui.geometry.Rect(Offset(9.5f * unit, 2.5f * unit), Size(13 * unit, 13 * unit))) }
+        drawPath(Path.combine(PathOperation.Difference, disc, bite), color)
     }
 }
 

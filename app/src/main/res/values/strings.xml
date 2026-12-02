@@ -460,4 +460,35 @@
     <string name="benchmark_voice_used">New %1$s books use %2$s.</string>
     <string name="benchmark_language_en">English</string>
     <string name="benchmark_language_fr">French</string>
+    <!-- The player's place, line skip and sleep timer (UX review, 2026-12-02). -->
+    <plurals name="player_heard">
+        <item quantity="one">%1$s minute in</item>
+        <item quantity="other">%1$s minutes in</item>
+    </plurals>
+    <string name="player_heard_under">Less than a minute in</string>
+    <string name="player_heard_and_ready">%1$s · %2$s</string>
+    <string name="back_one_line">Back one line</string>
+    <string name="forward_one_line">Forward one line</string>
+    <string name="sleep_timer_off">Sleep timer</string>
+    <plurals name="sleep_timer_on">
+        <item quantity="one">Sleep timer: reading stops in %1$s minute</item>
+        <item quantity="other">Sleep timer: reading stops in %1$s minutes</item>
+    </plurals>
+    <string name="sleep_title">Stop reading after</string>
+    <string name="sleep_note">The voice fades out, and the story waits where it stopped.</string>
+    <plurals name="sleep_running">
+        <item quantity="one">Reading stops in %1$s minute.</item>
+        <item quantity="other">Reading stops in %1$s minutes.</item>
+    </plurals>
+    <plurals name="sleep_choice">
+        <item quantity="one">%1$s minute</item>
+        <item quantity="other">%1$s minutes</item>
+    </plurals>
+    <string name="sleep_choice_hour">One hour</string>
+    <string name="sleep_keep_reading">Keep reading</string>
+    <plurals name="sleep_started">
+        <item quantity="one">Reading stops in %1$s minute</item>
+        <item quantity="other">Reading stops in %1$s minutes</item>
+    </plurals>
+    <string name="sleep_stopped">Reading will not stop on its own</string>
 </resources>

@@ -43,6 +43,7 @@ import com.whisperbook.modular.CompanionPanel
 import com.whisperbook.modular.DeviceFacts
 import com.whisperbook.modular.GenerationPause
 import com.whisperbook.modular.ListeningSession
+import com.whisperbook.modular.SleepTimer
 import com.whisperbook.modular.MainActivity
 import com.whisperbook.modular.ModelPacks
 import com.whisperbook.modular.ModelPackFacts
@@ -120,6 +121,8 @@ internal fun MainActivity.ReaderHost() {
     var ended by remember { mutableStateOf(false) }
     var queued by remember { mutableIntStateOf(0) }
     var positionMs by remember { mutableLongStateOf(0) }
+    var sleepMinutes by remember { mutableStateOf(SleepTimer.minutesLeft()) }
+    var sleepSheet by remember { mutableStateOf(false) }
     var pace by remember { mutableFloatStateOf(1f) }
     var currentId by remember { mutableStateOf("") }
     var snapshot by remember { mutableStateOf(JSONObject()) }
@@ -482,6 +485,7 @@ internal fun MainActivity.ReaderHost() {
             ended = player?.playbackState == Player.STATE_ENDED
             queued = player?.mediaItemCount ?: 0
             positionMs = player?.currentPosition ?: 0
+            sleepMinutes = SleepTimer.minutesLeft()
             pace = player?.playbackParameters?.speed ?: 1f
             delay(500)
         }
@@ -572,6 +576,12 @@ internal fun MainActivity.ReaderHost() {
                     StateReader.hearing(currentBook, snapshot),
                 )
         }
+    // Where the listener is in the chapter, and the lines either side to skip to.
+    val lineLengths = remember(snapshot) { ChapterTime.lines(snapshot) }
+    val heardMs =
+        if (hasCurrentPlayback) ChapterTime.heardMs(lineLengths, currentId, positionMs) else null
+    val previousLine = LineSkip.previous(lines, lineId)
+    val nextLine = LineSkip.next(lines, lineId)
     val reading =
         ReadingModel(
             items = items,
@@ -593,6 +603,10 @@ internal fun MainActivity.ReaderHost() {
                     line,
                     names,
                     preparationProgress,
+                    heardMs = heardMs,
+                    canBack = previousLine != null || (hasCurrentPlayback && LineSkip.restartsLine(positionMs)),
+                    canForward = nextLine != null,
+                    sleepMinutes = sleepMinutes,
                 ),
         )
     val away =
@@ -806,6 +820,17 @@ internal fun MainActivity.ReaderHost() {
         if (!place.playing) controller?.pause()
     }
 
+    /** Moves the player to [lineId], playing on if it was playing, else paused there. */
+    fun skipTo(lineId: String) {
+        val bookNow = book ?: return
+        runCatching { composition.cancelChapterRequest(bookNow.getString("id")) }
+        val queue = loadPlaylist(lineId, observed = snapshot)
+        if (queue.length() == 0) return
+        val keepPlaying = playing || wantsToPlay
+        play(queue, 0)
+        if (!keepPlaying) controller?.pause()
+    }
+
     /**
      * Plays a finished story from its first line. A long book keeps no queue once playback holds
      * no line, and may show a later part: read its first part afresh and start there.
@@ -854,6 +879,7 @@ internal fun MainActivity.ReaderHost() {
     val lineIsLeftOut = stringResource(R.string.line_is_left_out)
     val lineIsReadAgain = stringResource(R.string.line_is_read_again)
     val listeningFromLine = stringResource(R.string.listening_from_line)
+    val sleepStopped = stringResource(R.string.sleep_stopped)
     val chapterIsLeftOut = stringResource(R.string.chapter_is_left_out)
     val chapterIsReadToo = stringResource(R.string.chapter_is_read_too)
     val startingFrom = stringResource(R.string.starting_from)
@@ -983,6 +1009,13 @@ internal fun MainActivity.ReaderHost() {
                             jumpToTop = true
                         },
                         onChapter = { row -> startFromChapter(row.id, row.title) },
+                        onBackLine = {
+                            if (hasCurrentPlayback && LineSkip.restartsLine(controller?.currentPosition ?: 0))
+                                controller?.seekTo(0)
+                            else previousLine?.let { skipTo(it) }
+                        },
+                        onForwardLine = { nextLine?.let { skipTo(it) } },
+                        onSleep = { sleepSheet = true },
                     ),
                 notice = noticeBar,
                 chapters = contentsModel.rows,
@@ -1357,6 +1390,24 @@ internal fun MainActivity.ReaderHost() {
 
     // "Who is speaking?", over the reading page.
     val picked = pickedLineId
+    if (sleepSheet && nav.current == Screen.Reading)
+        SleepSheet(
+            sleepMinutes,
+            SleepActions(
+                onChoose = { minutes ->
+                    if (minutes == null) {
+                        SleepTimer.stop()
+                        say(sleepStopped)
+                    } else {
+                        SleepTimer.start(minutes)
+                        say(resources.getQuantityString(R.plurals.sleep_started, minutes, Numbers.words(minutes)))
+                    }
+                    sleepMinutes = SleepTimer.minutesLeft()
+                    sleepSheet = false
+                },
+                onDismiss = { sleepSheet = false },
+            ),
+        )
     if (picked != null && currentBook != null && nav.current == Screen.Reading) {
         val model =
             remember(picked, lines, snapshot.opt("characters"), showAllCharacters, orphanCharacters) {
