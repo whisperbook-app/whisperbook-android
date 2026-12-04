@@ -223,6 +223,7 @@ class ModelPacks(private val context: Context) {
                     "11c76e1d9bcc8a3168e47f73e48baba0da8e1ca03b7c429e4a5777eab5d20c5a",
             )
         const val QAIRT_GPU_VERSION = "2.52.0.261104"
+        private const val MAX_IMPORT_ZIP_ENTRIES = 1024
         /**
          * The GPU ranker's runtime, the same pins as whisperbook-cast's src/ranker/gpu.rs and
          * scripts/install-qairt.py: QAIRT [QAIRT_GPU_VERSION]'s GPU backend and the System library
@@ -498,8 +499,12 @@ class ModelPacks(private val context: Context) {
             publish(part, ref)
         } else
             ZipInputStream(input).use { zip ->
+                var entries = 0
                 while (true) {
                     val entry = zip.nextEntry ?: break
+                    check(++entries <= MAX_IMPORT_ZIP_ENTRIES) {
+                        "This model pack archive contains too many entries."
+                    }
                     val ref = expected[entry.name.substringAfterLast('/')] ?: continue
                     if (entry.isDirectory) continue
                     if (valid(objectFile(ref), ref)) continue

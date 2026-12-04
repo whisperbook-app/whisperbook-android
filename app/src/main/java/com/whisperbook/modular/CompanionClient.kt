@@ -2,6 +2,7 @@ package com.whisperbook.modular
 
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteOpenHelper
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.AtomicFile
@@ -33,6 +34,7 @@ import org.json.JSONObject
  * adoption remains a separate revision-checked conductor operation.
  */
 class CompanionClient(context: Context) {
+    private val appContext = context.applicationContext ?: context
     private val root = File(context.noBackupFilesDir, "companion").apply { mkdirs() }
     private val credentials = AtomicFile(File(root, "connection.enc"))
     private val databaseFile = File(root, "remote-executions.sqlite")
@@ -889,21 +891,39 @@ class CompanionClient(context: Context) {
                 )
         }
 
+    private class ExecutionDatabaseHelper(context: Context, path: String) :
+        SQLiteOpenHelper(context, path, null, DATABASE_VERSION) {
+        override fun onConfigure(db: SQLiteDatabase) {
+            db.execSQL("PRAGMA synchronous=FULL")
+        }
+
+        override fun onCreate(db: SQLiteDatabase) {
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS jobs(scope TEXT,local_key TEXT,execution_id TEXT NOT NULL,request_digest TEXT NOT NULL,request_json TEXT NOT NULL,cursor INTEGER NOT NULL,receipt_json TEXT,PRIMARY KEY(scope,local_key))"
+            )
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS controls(scope TEXT,local_key TEXT,command_key TEXT,request_json TEXT NOT NULL,response_json TEXT,PRIMARY KEY(scope,local_key,command_key))"
+            )
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS uploads(scope TEXT,book TEXT,sha256 TEXT,PRIMARY KEY(scope,book,sha256))"
+            )
+        }
+
+        override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = onCreate(db)
+    }
+
     private fun <T> database(block: (SQLiteDatabase) -> T): T =
         synchronized(databaseLock) {
-            SQLiteDatabase.openOrCreateDatabase(databaseFile, null).use { db ->
-                db.execSQL("PRAGMA synchronous=FULL")
-                db.execSQL(
-                    "CREATE TABLE IF NOT EXISTS jobs(scope TEXT,local_key TEXT,execution_id TEXT NOT NULL,request_digest TEXT NOT NULL,request_json TEXT NOT NULL,cursor INTEGER NOT NULL,receipt_json TEXT,PRIMARY KEY(scope,local_key))"
-                )
-                db.execSQL(
-                    "CREATE TABLE IF NOT EXISTS controls(scope TEXT,local_key TEXT,command_key TEXT,request_json TEXT NOT NULL,response_json TEXT,PRIMARY KEY(scope,local_key,command_key))"
-                )
-                db.execSQL(
-                    "CREATE TABLE IF NOT EXISTS uploads(scope TEXT,book TEXT,sha256 TEXT,PRIMARY KEY(scope,book,sha256))"
-                )
-                block(db)
-            }
+            val path = databaseFile.absolutePath
+            val helper =
+                databaseHelpers[path]?.takeIf { databaseFile.exists() }
+                    ?: run {
+                        databaseHelpers.remove(path)?.close()
+                        ExecutionDatabaseHelper(appContext, path).also {
+                            databaseHelpers[path] = it
+                        }
+                    }
+            block(helper.writableDatabase)
         }
 
     private fun requireConnection(requireBook: Boolean = true): Connection {
@@ -1121,8 +1141,10 @@ class CompanionClient(context: Context) {
         /** How long a failed ask for capabilities is kept before the server is asked again. */
         internal const val FAILURE_TTL_MS = 60_000L
         private const val KEY_ALIAS = "whisperbook.modular.companion.credentials.v1"
+        private const val DATABASE_VERSION = 1
         private val credentialLock = Any()
         private val databaseLock = Any()
+        private val databaseHelpers = mutableMapOf<String, ExecutionDatabaseHelper>()
 
         private fun component(value: String) = URLEncoder.encode(value, "UTF-8").replace("+", "%20")
 
