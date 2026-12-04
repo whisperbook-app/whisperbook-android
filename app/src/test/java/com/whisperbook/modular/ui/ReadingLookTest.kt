@@ -5,13 +5,20 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** Reading settings (UX review, 2026-12-02): day or night, text size, and even word spacing. */
+/** Reading settings: day, sepia parchment, night, text size, typeface, line spacing, and clean spacing. */
 class ReadingLookTest {
     @Test
     fun aSavedLookIsReadBackAndAnythingElseIsTheDefault() {
-        assertEquals(ReadingLook(LookTheme.Night, TextSize.Larger), ReadingLook.read("Night", "Larger"))
+        assertEquals(
+            ReadingLook(LookTheme.Night, TextSize.Larger, ReadingFont.Sans, LineSpacing.Relaxed),
+            ReadingLook.read("Night", "Larger", "Sans", "Relaxed"),
+        )
+        assertEquals(
+            ReadingLook(LookTheme.Sepia, TextSize.Normal, ReadingFont.Readable, LineSpacing.Compact),
+            ReadingLook.read("Sepia", "Huge", "Readable", "Compact"),
+        )
         assertEquals(ReadingLook(), ReadingLook.read(null, null))
-        assertEquals(ReadingLook(), ReadingLook.read("Sepia", "Huge"))
+        assertEquals(ReadingLook(), ReadingLook.read("UnknownTheme", "Huge", "UnknownFont", "Huge"))
     }
 
     @Test
@@ -19,7 +26,9 @@ class ReadingLookTest {
         assertTrue(ReadingLook(LookTheme.Automatic).night(systemNight = true))
         assertFalse(ReadingLook(LookTheme.Automatic).night(systemNight = false))
         assertFalse(ReadingLook(LookTheme.Day).night(systemNight = true))
+        assertFalse(ReadingLook(LookTheme.Sepia).night(systemNight = true))
         assertTrue(ReadingLook(LookTheme.Night).night(systemNight = false))
+        assertEquals(Palette.Sepia, ReadingLook(LookTheme.Sepia).resolvedPalette(systemNight = true))
     }
 
     @Test
@@ -31,8 +40,7 @@ class ReadingLookTest {
 
     @Test
     fun runsOfSpacesInABooksTextAreShownAsOne() {
-        // Text taken from a PDF keeps the spaces of its justified lines (owner's phone, 2026-12-02).
-        assertEquals("I attempted to wriggle my toes,", tidyText("  I  attempted  to   wriggle my  toes,\n"))
+        assertEquals("I attempted to wriggle my toes,", tidyText("  I  attempted  to   wriggle my\u00a0 toes,\n"))
         val line = Line(key = "a", id = "a", chapterId = "one", blockId = "b", text = "I  attempted  to\twriggle.")
         val paragraph = Reading.items(listOf(line), emptyMap()).filterIsInstance<Paragraph>().single()
         assertEquals("I attempted to wriggle.", paragraph.sentences.single().text)

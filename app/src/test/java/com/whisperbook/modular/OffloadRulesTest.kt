@@ -119,20 +119,20 @@ class OffloadRulesTest {
     fun voice_operations_are_accepted_french_voice_refused() {
         val none = { _: String, _: List<String> -> false }
         Offload.checkProfile(
-            "voice.synthesize",
-            "supertonic3-v1",
+            "voice.render",
+            "supertonic3-v2",
             "whisperbook-voice",
             emptyList(),
             none,
         )
         Offload.checkProfile(
-            "voice.timing",
-            "supertonic3-v1",
+            "voice.preview",
+            "supertonic3-v2",
             "whisperbook-voice",
             emptyList(),
             none,
         )
-        Offload.checkProfile("cast.attribute", "gpu-v1", "whisperbook-cast", emptyList(), none)
+        Offload.checkProfile("cast.attribute", "en-speaker-ranker-v2", "whisperbook-cast", emptyList(), none)
         Offload.checkProfile(
             "document.prepare",
             "default",
@@ -143,8 +143,8 @@ class OffloadRulesTest {
         val refusal =
             try {
                 Offload.checkProfile(
-                    "voice.synthesize",
-                    "piper-fr-v1",
+                    "voice.render",
+                    "piper-fr-v2",
                     "whisperbook-voice",
                     emptyList(),
                     none,

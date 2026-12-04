@@ -87,18 +87,7 @@ internal class QuickEstimate(
         val cpu = probeMs["cpu"]
         val rows = buildList {
             add(noted(Estimates.ranker(CastRouting.RANKER, cpu, soc, table), "cpu"))
-            add(
-                if (gpuFits)
-                    noted(
-                        Estimates.ranker(CastRouting.RANKER_GPU, probeMs["gpu"], soc, table),
-                        "gpu",
-                    )
-                else Estimate(CastRouting.RANKER_GPU, source = Source.NotOnThisPhone)
-            )
-            add(Estimates.ranker(CastRouting.RANKER_NPU, null, soc, table))
-            for (voice in listOf("voice", "voice-fr")) add(
-                noted(Estimates.voice(voice, cpu, table), "cpu")
-            )
+            add(noted(Estimates.voice("voice", cpu, table), "cpu"))
             onProgress(Step.SystemVoice)
             add(systemVoice())
         }

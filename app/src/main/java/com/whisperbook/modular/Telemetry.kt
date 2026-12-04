@@ -108,7 +108,7 @@ internal object TelemetryRecord {
                 return null
         } else if (value != null) return null
         val fields = buildList {
-            add("\"telemetry_version\":1")
+            add("\"telemetry_version\":2")
             add("\"kind\":\"${if (metric) "metric" else "log"}\"")
             add("\"name\":\"${name.text}\"")
             add("\"time_unix_ms\":$timeMs")

@@ -49,12 +49,16 @@ import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.ViewConfiguration
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.buildAnnotatedString
@@ -89,6 +93,12 @@ internal class ReadingActions(
     val onForwardLine: () -> Unit = {},
     /** Opens the sleep timer sheet. */
     val onSleep: () -> Unit = {},
+    /** Single-tap on a sentence jumps playback directly to that sentence (Wave 5 UX). */
+    val onJumpLine: (String) -> Unit = onPickLine,
+    /** Opens in-book full-text search. */
+    val onSearch: () -> Unit = {},
+    /** Opens Conductor v2 bookmarks & notes sheet. */
+    val onBookmarks: () -> Unit = {},
 )
 
 /**
@@ -137,11 +147,13 @@ internal fun ReadingScreen(
             BackButton(stringResource(R.string.back_to_stories), actions.onBack)
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(Measure.GapSmall),
+                horizontalArrangement = Arrangement.spacedBy(Measure.GapTight),
             ) {
-                PlainLink(stringResource(R.string.contents), actions.onContents, side = Measure.TopLinkSide)
-                PlainLink(stringResource(R.string.people), actions.onPeople, side = Measure.TopLinkSide)
-                PlainLink(stringResource(R.string.this_story), actions.onBook, side = Measure.TopLinkSide)
+                PlainLink("Search", actions.onSearch, side = Measure.GapTight)
+                PlainLink("Marks", actions.onBookmarks, side = Measure.GapTight)
+                PlainLink(stringResource(R.string.contents), actions.onContents, side = Measure.GapTight)
+                PlainLink(stringResource(R.string.people), actions.onPeople, side = Measure.GapTight)
+                PlainLink(stringResource(R.string.this_story), actions.onBook, side = Measure.GapTight)
             }
         }
         ChapterStrip(chapters, actions.onChapter)
@@ -233,7 +245,7 @@ private fun ChapterChip(row: ContentsRow, onChapter: (ContentsRow) -> Unit) {
             .clickable(enabled = !leftOut, onClickLabel = start, role = Role.Button) { onChapter(row) }
             .clearAndSetSemantics {
                 contentDescription = description
-                if (here) stateDescription = description
+                if (here) stateDescription = "Current chapter"
             },
         contentAlignment = Alignment.Center,
     ) {
@@ -298,6 +310,7 @@ private fun Opener(
     val haptics = LocalHapticFeedback.current
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
     val pick by rememberUpdatedState(actions.onPickLine)
+    val jump by rememberUpdatedState(actions.onJumpLine)
     val chooseLabel = stringResource(R.string.choose_speaker_action)
     Column(
         Modifier.fillMaxWidth().padding(top = Measure.HeaderTop, bottom = Measure.OpenerBottom),
@@ -314,7 +327,12 @@ private fun Opener(
                     .then(if (marked) Modifier.spokenMark(layout, 0, accent) else Modifier)
                     .semantics {
                         heading()
+                        if (marked) stateDescription = "Currently speaking"
                         opener.lineId?.let { id ->
+                            onClick("Listen from chapter heading") {
+                                jump(id)
+                                true
+                            }
                             onLongClick(chooseLabel) {
                                 pick(id)
                                 true
@@ -323,12 +341,13 @@ private fun Opener(
                     }
                     .pointerInput(opener.lineId) {
                         detectTapGestures(
+                            onTap = { opener.lineId?.let { id -> jump(id) } },
                             onLongPress = {
                                 opener.lineId?.let { id ->
                                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                     pick(id)
                                 }
-                            }
+                            },
                         )
                     },
         )
@@ -380,20 +399,23 @@ private fun ParagraphText(
             spot.report(id, lineTop(markedAt) ?: 0f, nextAt?.let { lineTop(it) })
         }
     }
-    val annotated = buildAnnotatedString {
-        paragraph.sentences.forEachIndexed { index, sentence ->
-            if (index > 0) append(" ")
-            pushStyle(
-                SpanStyle(
-                    color = if (index == markedAt) spoken else unspoken,
-                    textDecoration = if (sentence.leftOut) TextDecoration.LineThrough else null,
-                )
-            )
-            append(sentence.text)
-            pop()
+    val annotated =
+        remember(paragraph, markedAt, spoken, unspoken) {
+            buildAnnotatedString {
+                paragraph.sentences.forEachIndexed { index, sentence ->
+                    if (index > 0) append(" ")
+                    pushStyle(
+                        SpanStyle(
+                            color = if (index == markedAt) spoken else unspoken,
+                            textDecoration = if (sentence.leftOut) TextDecoration.LineThrough else null,
+                        )
+                    )
+                    append(sentence.text)
+                    pop()
+                }
+            }
         }
-    }
-    fun act(sentence: Sentence) {
+    fun actHold(sentence: Sentence) {
         val id = sentence.id
         when {
             sentence.pendingChapterId != null -> current.onPendingText(sentence.pendingChapterId)
@@ -401,10 +423,20 @@ private fun ParagraphText(
             else -> current.onPlainText()
         }
     }
+    fun actTap(sentence: Sentence) {
+        val id = sentence.id
+        when {
+            sentence.pendingChapterId != null -> current.onPendingText(sentence.pendingChapterId)
+            id != null -> current.onJumpLine(id)
+            else -> current.onPlainText()
+        }
+    }
     val chooseLabel = stringResource(R.string.choose_speaker_action)
+    val look = ReadingLooks.current
+    val baseStyle = if (paragraph.heading) Type.Heading else Type.Reading
     Text(
         annotated,
-        style = (if (paragraph.heading) Type.Heading else Type.Reading).scaled(ReadingLooks.current.size.scale),
+        style = baseStyle.readingStyled(look),
         onTextLayout = { layout = it },
         modifier =
             Modifier.fillMaxWidth()
@@ -414,22 +446,43 @@ private fun ParagraphText(
                 )
                 .semantics {
                     if (paragraph.heading) heading()
+                    if (markedAt >= 0) stateDescription = "Currently speaking"
+                    val sentenceActions =
+                        paragraph.sentences.mapIndexedNotNull { idx, sentence ->
+                            val id = sentence.id ?: return@mapIndexedNotNull null
+                            val preview = sentence.text.take(36)
+                            CustomAccessibilityAction("Listen from: $preview") {
+                                current.onJumpLine(id)
+                                true
+                            }
+                        }
+                    if (sentenceActions.isNotEmpty()) customActions = sentenceActions
+                    onClick("Listen from this paragraph") {
+                        paragraph.sentences.firstOrNull()?.let { actTap(it) }
+                        true
+                    }
                     onLongClick(chooseLabel) {
-                        paragraph.sentences.firstOrNull()?.let { act(it) }
+                        paragraph.sentences.firstOrNull()?.let { actHold(it) }
                         true
                     }
                 }
                 .pointerInput(paragraph) {
                     detectTapGestures(
+                        onTap = { position ->
+                            val result = layout ?: return@detectTapGestures
+                            val offset = result.getOffsetForPosition(position)
+                            val index = starts.indexOfLast { it <= offset }.coerceAtLeast(0)
+                            paragraph.sentences.getOrNull(index)?.let { actTap(it) }
+                        },
                         onLongPress = { position ->
                             val result = layout ?: return@detectTapGestures
                             val offset = result.getOffsetForPosition(position)
                             val index = starts.indexOfLast { it <= offset }.coerceAtLeast(0)
                             paragraph.sentences.getOrNull(index)?.let {
                                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                act(it)
+                                actHold(it)
                             }
-                        }
+                        },
                     )
                 },
     )

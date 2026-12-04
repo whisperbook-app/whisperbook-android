@@ -130,8 +130,7 @@ internal class BenchmarkRunner(
                 for (m in Benchmark.ORDER) packs.select(m, false)
                 packs.select("cast", false)
                 packs.select("voice", voice == "voice")
-                packs.select("voice-fr", voice == "voice-fr")
-                val language = if (voice == "voice-fr") "fr" else "en"
+                val language = "en"
                 var sample: String? = null
                 try {
                     val text = host.context.assets.open("benchmark/voice-sample-$language.txt").use { it.readBytes() }
@@ -246,7 +245,7 @@ internal class BenchmarkRunner(
     }
 
     /** The installed voice packs, then the phone's own voice, which every phone has. */
-    fun voicesToRun(): List<String> = listOf("voice", "voice-fr").filter(packs::installed) + Estimates.SYSTEM_VOICE
+    fun voicesToRun(): List<String> = listOf("voice").filter(packs::installed) + Estimates.SYSTEM_VOICE
 
     private fun readMarker(): JSONObject? =
         if (!marker.exists()) null else runCatching { JSONObject(marker.readText()) }.getOrNull()
@@ -274,7 +273,7 @@ internal class BenchmarkRunner(
         /** The sample's name in the library while it runs; also how a stray one is found. */
         const val SAMPLE_NAME = "Benchmark sample"
         const val STOPPED = "Stopped unexpectedly"
-        val VOICES = setOf("voice", "voice-fr", Estimates.SYSTEM_VOICE)
+        val VOICES = setOf("voice", Estimates.SYSTEM_VOICE)
 
         /**
          * Prepares the open book [bookId]'s narration through [PreparationService], as an import's

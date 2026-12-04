@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -23,9 +24,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import com.whisperbook.modular.PluginDiscovery
 import com.whisperbook.modular.R
 
 /** What the listener can do on the model pages. */
@@ -37,6 +40,14 @@ internal class ModelsActions(
     val onImport: (String) -> Unit,
     /** Switches a pack on or off for new books. */
     val onSelect: (String, Boolean) -> Unit,
+    /** Cancels an active model download while preserving partial bytes for resume. */
+    val onCancelDownload: () -> Unit = {},
+    /** Uninstalls an installed model pack and frees its CAS storage. */
+    val onUninstall: (String) -> Unit = {},
+    /** Accepts an external signed plugin APK's licence (e.g. GPL-3.0 Piper / QAIRT). */
+    val onAcceptPlugin: (packageName: String, signingSha256: String) -> Unit = { _, _ -> },
+    /** Revokes acceptance of an external plugin APK. */
+    val onRevokePlugin: (packageName: String) -> Unit = {},
 )
 
 /**
@@ -45,7 +56,12 @@ internal class ModelsActions(
  * fetched in one step offers it at the end of its row.
  */
 @Composable
-internal fun ModelsScreen(model: ModelsModel, actions: ModelsActions, notice: @Composable () -> Unit) {
+internal fun ModelsScreen(
+    model: ModelsModel,
+    actions: ModelsActions,
+    notice: @Composable () -> Unit,
+    plugins: List<PluginDiscovery.DiscoveredPlugin> = emptyList(),
+) {
     Page(stringResource(R.string.back_to_settings), actions.onBack, notice) {
         PageHeader(stringResource(R.string.models_title), below = stringResource(R.string.models_intro))
         Column(
@@ -55,7 +71,69 @@ internal fun ModelsScreen(model: ModelsModel, actions: ModelsActions, notice: @C
             Group(stringResource(R.string.models_installed), model.installed, model.busy, actions)
             Group(stringResource(R.string.models_available), model.available, model.busy, actions)
             Group(stringResource(R.string.models_not_for_phone), model.notForPhone, model.busy, actions)
+            PluginsGroup(plugins, actions)
             Text(stringResource(R.string.models_order), style = Type.Secondary, color = wb.soft)
+        }
+    }
+}
+
+@Composable
+private fun PluginsGroup(
+    plugins: List<PluginDiscovery.DiscoveredPlugin>,
+    actions: ModelsActions,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(Measure.GapSmall)) {
+        Text(
+            "External processor plugins",
+            style = Type.Label,
+            color = wb.soft,
+            modifier = Modifier.semantics { heading() },
+        )
+        if (plugins.isEmpty()) {
+            Text(
+                "Core Whisperbook ships 100% permissive MIT/Apache-2.0 models. Optional hardware acceleration (Qualcomm QAIRT NPU/GPU) and GPL French Piper voices can be added by installing signed Whisperbook plugin APKs.",
+                style = Type.Secondary,
+                color = wb.soft,
+            )
+        } else {
+            plugins.forEach { plugin ->
+                Hairline()
+                Column(
+                    Modifier.fillMaxWidth().padding(vertical = Measure.GapSmall),
+                    verticalArrangement = Arrangement.spacedBy(Measure.GapTight),
+                ) {
+                    Text(plugin.label, style = Type.RowStrong, color = wb.ink)
+                    Text(
+                        "${plugin.adapterId} ${plugin.adapterVersion} · profiles: ${plugin.profileIds.joinToString(", ").ifEmpty { "none" }}",
+                        style = Type.Secondary,
+                        color = wb.soft,
+                    )
+                    plugin.licences.forEach { lic ->
+                        Text(
+                            "Licence: ${lic.name} (${lic.spdx})",
+                            style = Type.Secondary,
+                            color = wb.soft,
+                        )
+                    }
+                    when {
+                        plugin.usable ->
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text("Enabled & verified", style = Type.Secondary, color = wb.accent)
+                                PlainLink("Disable", { actions.onRevokePlugin(plugin.packageName) })
+                            }
+                        else ->
+                            QuietLink(
+                                "Accept licence & enable plugin",
+                                { actions.onAcceptPlugin(plugin.packageName, plugin.signingSha256) },
+                            )
+                    }
+                }
+            }
+            Hairline()
         }
     }
 }
@@ -212,24 +290,37 @@ internal fun ModelPackScreen(row: PackRow, busy: Boolean, actions: ModelsActions
             Setup(facts, state)
             Hairline()
             Row(
-                Modifier.fillMaxWidth().heightIn(min = Measure.Row),
+                Modifier.fillMaxWidth()
+                    .heightIn(min = Measure.Row)
+                    .toggleable(
+                        value = facts.selected,
+                        enabled = !busy && facts.fitsPhone,
+                        role = Role.Switch,
+                        onValueChange = { actions.onSelect(facts.id, it) },
+                    )
+                    .semantics(mergeDescendants = true) {},
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(Measure.GapItem),
             ) {
                 Text(facts.words.use, style = Type.Row, color = wb.ink, modifier = Modifier.weight(1f))
-                val label = facts.words.use
                 Switch(
                     checked = facts.selected,
-                    onCheckedChange = { actions.onSelect(facts.id, it) },
+                    onCheckedChange = null,
                     enabled = !busy && facts.fitsPhone,
-                    modifier = Modifier.semantics { contentDescription = label },
+                    modifier = Modifier.clearAndSetSemantics {},
                 )
             }
             if (!facts.selected) Text(facts.words.off, style = Type.Secondary, color = wb.soft)
             else if (!facts.installed) Text(facts.words.missing, style = Type.Secondary, color = wb.soft)
             Hairline()
             if (facts.fitsPhone) {
-                // While it is being fetched, the line of how far it has come stands for the button.
+                if (state is PackState.Working) {
+                    OutlineButton(
+                        "Cancel download",
+                        actions.onCancelDownload,
+                        Modifier.fillMaxWidth(),
+                    )
+                }
                 if (!facts.installed && facts.downloadable && state !is PackState.Working)
                     PrimaryButton(
                         stringResource(
@@ -245,6 +336,13 @@ internal fun ModelPackScreen(row: PackRow, busy: Boolean, actions: ModelsActions
                     Modifier.fillMaxWidth(),
                     enabled = !busy,
                 )
+                if (facts.installed) {
+                    QuietLink(
+                        "Uninstall pack (${Packs.size(facts.bytes)})",
+                        { actions.onUninstall(facts.id) },
+                        enabled = !busy,
+                    )
+                }
                 Text(facts.words.importHint, style = Type.Secondary, color = wb.soft)
             }
             Text(stringResource(R.string.pack_license, facts.license), style = Type.Secondary, color = wb.soft)

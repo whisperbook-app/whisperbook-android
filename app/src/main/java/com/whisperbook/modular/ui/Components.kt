@@ -42,10 +42,12 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.Placeable
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
@@ -88,22 +90,39 @@ internal fun BackButton(description: String, onClick: () -> Unit, modifier: Modi
     }
 }
 
-/** The top row of Contents, the people and Settings: back, with its words beside it. */
+/** The top row of Contents, the people and Settings: full-row clickable back bar for TalkBack & touch. */
 @Composable
 internal fun BackRow(label: String, onBack: () -> Unit) {
     Row(
         Modifier.fillMaxWidth()
             .heightIn(min = Measure.TopBar)
-            .padding(horizontal = Measure.TopBarStart),
+            .clickable(role = Role.Button, onClick = onBack)
+            .padding(horizontal = Measure.TopBarStart)
+            .clearAndSetSemantics { contentDescription = label },
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Measure.GapHair),
     ) {
-        BackButton(label, onBack)
+        Box(Modifier.size(Measure.Touch), contentAlignment = Alignment.Center) {
+            val color = wb.soft
+            Canvas(Modifier.size(Measure.Icon)) {
+                val unit = size.width / 24f
+                val path =
+                    Path().apply {
+                        moveTo(15 * unit, 5 * unit)
+                        lineTo(8 * unit, 12 * unit)
+                        lineTo(15 * unit, 19 * unit)
+                    }
+                drawPath(
+                    path,
+                    color,
+                    style = Stroke(1.6f * unit, cap = StrokeCap.Round, join = StrokeJoin.Round),
+                )
+            }
+        }
         Text(
             label,
             style = Type.Label,
             color = wb.soft,
-            modifier = Modifier.clearAndSetSemantics {},
         )
     }
 }
@@ -507,6 +526,7 @@ internal fun NoticeBar(notice: Notice, onDismiss: () -> Unit, modifier: Modifier
             .clip(Shapes.Card)
             .background(colors.surface)
             .border(Measure.Hairline, colors.hair, Shapes.Card)
+            .semantics { liveRegion = LiveRegionMode.Polite }
             .padding(start = Measure.NoticePadStart, end = Measure.NoticePadEnd),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Measure.GapSmall),

@@ -124,6 +124,8 @@ internal fun ChoiceRow(
     note: String? = null,
 ) {
     val chosen = stringResource(R.string.choice_selected, label)
+    val fullDescription =
+        listOfNotNull(if (selected) chosen else label, note, tag).joinToString(". ")
     Column {
         Hairline()
         Row(
@@ -131,7 +133,7 @@ internal fun ChoiceRow(
                 .heightIn(min = Measure.Row)
                 .clickable(role = Role.RadioButton, onClick = onClick)
                 .clearAndSetSemantics {
-                    contentDescription = if (selected) chosen else label
+                    contentDescription = fullDescription
                     this.selected = selected
                 }
                 .padding(vertical = Measure.GapText),

@@ -70,6 +70,7 @@ internal data class WbColors(
             )
 
         val Day = of(Palette.Day, night = false)
+        val Sepia = of(Palette.Sepia, night = false)
         val Night = of(Palette.Night, night = true)
     }
 }
@@ -255,13 +256,20 @@ private fun material(colors: WbColors): ColorScheme {
     )
 }
 
-/** The app's theme. It follows the system's day or night setting unless [night] is given. */
+/** The app's theme supporting Day, Sepia parchment, and OLED Night palettes. */
 @Composable
 internal fun WhisperbookTheme(
     night: Boolean = isSystemInDarkTheme(),
+    theme: LookTheme = if (night) LookTheme.Night else LookTheme.Day,
     content: @Composable () -> Unit,
 ) {
-    val colors = if (night) WbColors.Night else WbColors.Day
+    val colors =
+        when (theme) {
+            LookTheme.Sepia -> WbColors.Sepia
+            LookTheme.Night -> WbColors.Night
+            LookTheme.Day -> WbColors.Day
+            LookTheme.Automatic -> if (night) WbColors.Night else WbColors.Day
+        }
     CompositionLocalProvider(LocalWb provides colors) {
         MaterialTheme(colorScheme = material(colors), typography = Type.Material, content = content)
     }

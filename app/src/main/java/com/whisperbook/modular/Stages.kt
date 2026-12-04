@@ -1,21 +1,23 @@
 package com.whisperbook.modular
 
 import java.io.IOException
+import org.json.JSONArray
 import org.json.JSONObject
 
 /** What a stage call needs besides the invocation itself. */
 internal data class StageCall(
     val bookId: String?,
     val profileId: String,
-    val documentObserver: NativeDocumentObserver?,
+    val documentObserver: NativeEventObserver?,
     val onNativeStart: ((Int) -> Unit)?,
     /** The pairing the step's route names; a server call refuses a pairing that changed since. */
     val pairingId: String? = null,
 )
 
 /**
- * Runs one stage invocation, here or on a paired server. Returns the `completed` event's `result`;
- * throws [ProcessorFailure] on a `failed` event or a remote failure.
+ * Runs one stage invocation, here (in-process JNI or verified external plugin APK) or on a paired
+ * server. Returns the `completed` event's `result`; throws [ProcessorFailure] on a `failed` or
+ * `cancelled` event or a remote failure.
  */
 internal interface Stages {
     fun execute(
@@ -53,7 +55,10 @@ internal class RouteUnpaired :
         "This story was imported with a server that is no longer paired here (another server was paired since, or its certificate changed). Import the story again, or pair the original server again in Settings, Companion server, with the same device name."
     )
 
-/** This phone's own processors, as every stage ran before servers. */
+/**
+ * Local processor execution via Contracts v2.0 uniform C ABI (`InProcessJniTransport`) or an
+ * installed, trusted external plugin APK (`PluginBinderTransport`, ADR 0024).
+ */
 internal class LocalStages(private val composition: NativeComposition) : Stages {
     override fun execute(
         module: String,
@@ -63,18 +68,24 @@ internal class LocalStages(private val composition: NativeComposition) : Stages 
     ): JSONObject {
         val context = composition.context
         val store = composition.store
-        val database = composition.database
         val operation = invocation.getJSONObject("request").getString("operation_id")
         val onNativeStart = call.onNativeStart
-        val documentObserver = call.documentObserver
-        val events =
-            if (module == "conductor") {
-                val wrapper =
-                    JSONObject()
-                        .put("schema_version", 1)
-                        .put("action", "execute")
-                        .put("store_path", store.path)
-                        .put("invocation", invocation)
+        val observer = call.documentObserver
+
+        // Route non-core profiles (e.g., GPL Piper French or proprietary QAIRT HTP/GPU) to a
+        // verified external signed plugin APK over AIDL Binder IPC when installed (ADR 0024).
+        val plugin =
+            if (isExternalPluginProfile(call.profileId)) {
+                PluginDiscovery(context).findUsablePluginFor(operation, call.profileId)
+            } else null
+
+        val events: List<JSONObject> =
+            if (plugin != null) {
+                NativeTiming.measure(context, "stage_plugin", operation = operation) {
+                    onNativeStart?.invoke(granted.size)
+                    PluginDiscovery(context).execute(plugin, invocation, store, granted, observer)
+                }
+            } else if (module == "conductor") {
                 NativeTiming.measure(
                     context,
                     "conductor",
@@ -83,46 +94,62 @@ internal class LocalStages(private val composition: NativeComposition) : Stages 
                 ) {
                     NativeBridge.conductorRoundTrip {
                         onNativeStart?.invoke(granted.size)
-                        val response =
-                            JSONObject(
-                                NativeTiming.measure(
-                                    context,
-                                    "conductor_native",
-                                    action = "execute",
-                                    operation = operation,
-                                ) {
-                                    NativeBridge.call(module, database, wrapper.toString())
+                        val raw =
+                            NativeTiming.measure(
+                                context,
+                                "conductor_native",
+                                action = "execute",
+                                operation = operation,
+                            ) {
+                                if (observer != null) {
+                                    NativeBridge.callProcessorWithEvents(
+                                        "conductor",
+                                        store.path,
+                                        invocation.toString(),
+                                        observer,
+                                    )
+                                } else {
+                                    NativeBridge.callProcessor(
+                                        "conductor",
+                                        store.path,
+                                        invocation.toString(),
+                                    )
                                 }
-                            )
-                        check(response.optBoolean("ok")) {
-                            response.optJSONObject("error")?.optString("message")
-                                ?: "Planning failed"
-                        }
-                        val array = response.getJSONArray("result")
-                        (0 until array.length()).map { array.getJSONObject(it) }
+                            }
+                        parseEventArray(raw)
                     }
                 }
             } else {
-                val response =
+                val raw =
                     NativeTiming.measure(context, "stage_native", operation = operation) {
                         NativeDeadline.run(composition, module) {
                             onNativeStart?.invoke(granted.size)
-                            if (module == "document" && documentObserver != null)
-                                NativeBridge.callDocument(
+                            if (observer != null) {
+                                NativeBridge.callProcessorWithEvents(
+                                    module,
                                     store.path,
                                     invocation.toString(),
-                                    documentObserver,
+                                    observer,
                                 )
-                            else NativeBridge.call(module, store.path, invocation.toString())
+                            } else {
+                                NativeBridge.callProcessor(
+                                    module,
+                                    store.path,
+                                    invocation.toString(),
+                                )
+                            }
                         }
                     }
-                val parsed =
-                    response
-                        .lineSequence()
-                        .filter { it.isNotBlank() }
-                        .map { JSONObject(it) }
-                        .toList()
-                parsed
+                parseEventArray(raw)
+            }
+
+        events
+            .firstOrNull { it.optString("type") == "cancelled" }
+            ?.let {
+                throw java.util.concurrent.CancellationException(
+                    it.optJSONObject("error")?.optString("message")?.takeIf { m -> m.isNotEmpty() }
+                        ?: "Operation was cancelled."
+                )
             }
         events
             .firstOrNull { it.optString("type") == "failed" || it.has("error") }
@@ -141,10 +168,39 @@ internal class LocalStages(private val composition: NativeComposition) : Stages 
                 ?: error("Processor did not complete")
         return completed.getJSONObject("result")
     }
+
+    companion object {
+        private val EXTERNAL_PLUGIN_PROFILES =
+            setOf(
+                "piper-fr-v2",
+                CastRouting.NPU_PROFILE,
+                CastRouting.GPU_PROFILE,
+            )
+
+        internal fun isExternalPluginProfile(profileId: String): Boolean =
+            profileId in EXTERNAL_PLUGIN_PROFILES
+
+        /** Parses a Contracts v2.0 JSON array of `Event`s returned by the C ABI. */
+        internal fun parseEventArray(raw: String): List<JSONObject> {
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty()) return emptyList()
+            return if (trimmed.startsWith("[")) {
+                val array = JSONArray(trimmed)
+                (0 until array.length()).map { array.getJSONObject(it) }
+            } else {
+                trimmed
+                    .lineSequence()
+                    .filter { it.isNotBlank() }
+                    .map { JSONObject(it) }
+                    .toList()
+            }
+        }
+    }
 }
 
 /**
- * A paired Companion server: the request goes up, the result's artifacts come back into the store.
+ * A paired Companion v2 server: the request goes up over HTTPS + SSE/long-poll + streaming CAS,
+ * and the verified result artifacts come back into the local store (ADR 0028).
  */
 internal class RemoteStages(
     private val composition: NativeComposition,
@@ -159,32 +215,28 @@ internal class RemoteStages(
         val request = invocation.getJSONObject("request")
         val operation = request.getString("operation_id")
         val scope = call.bookId ?: error("A local book scope is required for companion work.")
-        // An unpaired phone has no server to reach.
         val summary = client.connectionSummary()
         if (summary == null)
             throw ServerUnreachable("the server", IOException("No companion is paired"))
-        // Read before the call: a credential read failing in the catch must not hide the failure.
         val server = summary.endpoint
-        // Failures of this phone's own files and store are not the server's: they propagate as they
-        // would locally.
         var localFailure: IOException? = null
         try {
-            return client.execute(
+            return client.executeStreaming(
                 "$scope:$operation:${NativeComposition.digest(NativeComposition.canonical(request).toByteArray())}",
                 request,
-                inputBytes = {
+                inputFile = { ref ->
                     try {
-                        composition.objectFile(it).readBytes()
+                        composition.objectFile(ref)
                     } catch (e: IOException) {
                         localFailure = e
                         throw e
                     }
                 },
-                storeBytes = { ref, bytes ->
+                storeStream = { ref, input ->
                     try {
                         val actual =
-                            composition.put(
-                                bytes,
+                            composition.putStream(
+                                input,
                                 ref.getString("schema_id"),
                                 ref.getString("media_type"),
                                 ref.getInt("schema_version"),
@@ -212,21 +264,12 @@ internal class RemoteStages(
 internal object RemoteErrors {
     private val UNREACHABLE_STATUS = setOf(502, 503, 504)
 
-    /** What a failure of a server call means to the listener. */
     enum class Kind {
-        /** The server is away (or a connection dropped): waited for, or run here. */
         UNREACHABLE,
-        /** The server no longer accepts this pairing: only pairing again helps. */
         PAIR_AGAIN,
-        /** The server answered and refused: its answer, with its code. */
         REFUSED,
     }
 
-    /**
-     * [status] is the HTTP status the server answered with, null when it did not answer. A 401 is a
-     * token revoked or replaced; a certificate the pinned trust refused (the pin's check, the
-     * hostname's, the validity) is a server that changed: both need a new pairing.
-     */
     fun kind(status: Int?, e: Throwable): Kind =
         when {
             status == 401 || trustFailed(e) -> Kind.PAIR_AGAIN
@@ -242,15 +285,10 @@ internal object RemoteErrors {
                     it is java.security.cert.CertificateException
             }
 
-    /** The HTTP status of a failure the server answered, else null. */
     fun statusOf(e: Throwable): Int? = (e as? CompanionClient.HttpException)?.status
 
     fun needsPairing(e: Throwable): Boolean = kind(statusOf(e), e) == Kind.PAIR_AGAIN
 
-    /**
-     * Why an import could not start on [server] ([status] and [code] of its answer, if any): a new
-     * pairing, the server's refusal named by its code, or a server that cannot be reached.
-     */
     fun startFailure(server: String, status: Int?, code: String?, e: Exception): Exception =
         when (kind(status, e)) {
             Kind.PAIR_AGAIN -> PairAgain(server, e)
@@ -272,12 +310,10 @@ internal object RemoteErrors {
         profileId: String,
         server: String,
         e: IOException,
-        /** The failure of this phone's own file or store, if [e] is it: it propagates as it is. */
         localFailure: IOException? = null,
     ): Exception =
         when {
             e === localFailure -> e
-            // A stop is not the server being away: the work ends, and the interrupt stays set.
             isInterruption(e) -> {
                 Thread.currentThread().interrupt()
                 java.util.concurrent.CancellationException("Interrupted").apply { initCause(e) }
@@ -292,7 +328,6 @@ internal object RemoteErrors {
                 )
             else ->
                 when (kind(statusOf(e), e)) {
-                    // Never waited for: the pairing is what must change.
                     Kind.PAIR_AGAIN -> PairAgain(ServerName.of(server), e)
                     Kind.REFUSED -> {
                         val http = e as CompanionClient.HttpException
@@ -306,9 +341,6 @@ internal object RemoteErrors {
                             e.message ?: "Companion HTTP ${http.status}",
                         )
                     }
-                    // Any other transport failure is a connection that dropped (a stopped server
-                    // ends a request with "unexpected end of stream", an EOFException): the server
-                    // is waited for.
                     Kind.UNREACHABLE -> ServerUnreachable(server, e)
                 }
         }

@@ -44,10 +44,9 @@ class VoiceGendersTest {
 
     @Test
     fun aJsonArtifactIsReferencedUnderTheVersionItStates() {
-        // 1.5.31 wrote the version-2 library under a version-1 reference, and Voice refused it.
         assertEquals(2, NativeComposition.statedVersion(2))
         assertEquals(1, NativeComposition.statedVersion(1))
-        assertEquals(1, NativeComposition.statedVersion(null))
+        assertEquals(2, NativeComposition.statedVersion(null))
         assertThrows(IllegalArgumentException::class.java) { NativeComposition.statedVersion("2") }
         assertThrows(IllegalArgumentException::class.java) { NativeComposition.statedVersion(0) }
     }

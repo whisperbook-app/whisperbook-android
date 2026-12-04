@@ -52,6 +52,22 @@ internal data class Palette(
                 workTrack = 0xFFCFDDE1,
                 workTint = 0xFFF0F5F4,
             )
+        val Sepia =
+            Palette(
+                bg = 0xFFF5ECD7,
+                surface = 0xFFFAF4E6,
+                ink = 0xFF281F16,
+                text = 0xFF4D3F30,
+                soft = 0xFF5F4F3E,
+                hair = 0xFFDDD1B8,
+                leader = 0xFFB8AA90,
+                accent = 0xFF8C5318,
+                buttonBg = 0xFF33261A,
+                buttonInk = 0xFFFAF4E6,
+                work = 0xFF245D70,
+                workTrack = 0xFFCED8D6,
+                workTint = 0xFFEFECE0,
+            )
         val Night =
             Palette(
                 bg = 0xFF000000,

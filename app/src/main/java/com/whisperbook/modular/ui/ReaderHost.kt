@@ -11,7 +11,9 @@ import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -49,10 +51,12 @@ import com.whisperbook.modular.ModelPacks
 import com.whisperbook.modular.ModelPackFacts
 import com.whisperbook.modular.NpuRequest
 import com.whisperbook.modular.PackResult
+import com.whisperbook.modular.PipelineGovernor
 import com.whisperbook.modular.CastRouting
 import com.whisperbook.modular.QuickEstimate
 import com.whisperbook.modular.R
 import com.whisperbook.modular.ReaderLibrary
+import com.whisperbook.modular.ReaderToolsViewModel
 import com.whisperbook.modular.SamePerson
 import com.whisperbook.modular.RemoteImport
 import com.whisperbook.modular.SessionPlanner
@@ -113,6 +117,17 @@ private fun MainActivity.shelfFact(summary: JSONObject): ShelfFact {
 internal fun MainActivity.ReaderHost() {
     val nav = rememberNav()
     val readerList = rememberLazyListState()
+    val toolsVm: ReaderToolsViewModel = viewModel()
+    val plugins by appGraph.plugins.collectAsState()
+    val skipSilence by appGraph.skipSilence.collectAsState()
+    val onboardingDone by appGraph.onboardingDone.collectAsState()
+    val bookmarks by toolsVm.bookmarks.collectAsState()
+    val searchResults by toolsVm.searchResults.collectAsState()
+    val exportState by toolsVm.exportState.collectAsState()
+    val previewingVoiceId by toolsVm.previewingVoiceId.collectAsState()
+    var bookmarksSheet by remember { mutableStateOf(false) }
+    var searchSheet by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
     var status by remember { mutableStateOf(JSONObject()) }
     var documentImport by remember { mutableStateOf(JSONObject()) }
     var playlist by remember { mutableStateOf(JSONArray()) }
@@ -206,7 +221,7 @@ internal fun MainActivity.ReaderHost() {
                 benchmarkBest = last?.let { Benchmark.recommend(it.results) }?.takeIf { it != inUse }
                 val estimate = QuickEstimate(composition).last()
                 val downloads =
-                    (Benchmark.ORDER + listOf("voice", "voice-fr")).associateWith { modelPacks.total(it) }
+                    (Benchmark.ORDER + listOf("voice")).associateWith { modelPacks.total(it) }
                 benchmarkEstimate = estimate
                 benchmarkSizes = downloads.mapValues { Packs.size(it.value) }
                 benchmarkSuggestions =
@@ -218,6 +233,12 @@ internal fun MainActivity.ReaderHost() {
     }
     var openPack by rememberSaveable { mutableStateOf<String?>(null) }
     var companionPanel by remember { mutableStateOf(false) }
+    LaunchedEffect(pendingPairUri) {
+        if (pendingPairUri != null) companionPanel = true
+    }
+    LaunchedEffect(nav.current) {
+        if (nav.current == Screen.Models) appGraph.refreshPlugins()
+    }
     // The chosen server's name, read once per choice and off the main thread (it opens the pairing).
     val chosenServer by
         produceState<String?>(null, nextImportRoute) {
@@ -782,8 +803,66 @@ internal fun MainActivity.ReaderHost() {
         else null
     val shownNotice =
         notice
-            ?: problem?.let { Notice(it, problem = true, id = it.hashCode().toLong()) }
+            ?: problem?.let { raw ->
+                val hint = ErrorHints.classify(raw)
+                val onFix: (() -> Unit)? =
+                    when (hint.action) {
+                        ErrorHints.FixAction.OPEN_MODELS -> {
+                            {
+                                message = null
+                                nav.open(Screen.Models)
+                            }
+                        }
+                        ErrorHints.FixAction.OPEN_COMPANION -> {
+                            {
+                                message = null
+                                companionPanel = true
+                            }
+                        }
+                        ErrorHints.FixAction.COMPACT_STORAGE -> {
+                            {
+                                message = null
+                                currentBook?.optString("id")?.let { id ->
+                                    toolsVm.compactBook(id) { say(it) }
+                                }
+                            }
+                        }
+                        ErrorHints.FixAction.RETRY -> {
+                            {
+                                message = null
+                                prepare()
+                            }
+                        }
+                        null -> null
+                    }
+                Notice(
+                    hint.message,
+                    action = hint.actionLabel,
+                    onAction = onFix,
+                    problem = true,
+                    id = raw.hashCode().toLong(),
+                )
+            }
             ?: preparationNotice
+    LaunchedEffect(exportState.readyFile) {
+        val readyFile = exportState.readyFile ?: return@LaunchedEffect
+        val baseTitle =
+            storyTitle(currentBook?.optString("name").orEmpty(), currentBook?.optString("title"))
+                .replace(Regex("[^A-Za-z0-9._ -]+"), "")
+                .trim()
+                .ifEmpty { "whisperbook" }
+        val ext = exportState.readyFormat
+        saveExportedFile(readyFile, "$baseTitle.$ext") { msg ->
+            toolsVm.clearExport()
+            say(msg)
+        }
+    }
+    LaunchedEffect(exportState.error) {
+        exportState.error?.let { err ->
+            message = err
+            toolsVm.clearExport()
+        }
+    }
     val noticeBar: @Composable () -> Unit = {
         shownNotice?.let { shown ->
             NoticeBar(
@@ -1019,6 +1098,25 @@ internal fun MainActivity.ReaderHost() {
                         },
                         onForwardLine = { nextLine?.let { skipTo(it) } },
                         onSleep = { sleepSheet = true },
+                        onJumpLine = { targetId ->
+                            val before = place()
+                            val queue = loadPlaylist(targetId, observed = snapshot)
+                            if (queue.length() > 0) {
+                                play(queue, 0)
+                                say(listeningFromLine, before?.let { { restore(it) } })
+                            } else {
+                                pickedLineId = targetId
+                            }
+                        },
+                        onSearch = {
+                            searchQuery = ""
+                            toolsVm.searchBook(currentBook, snapshot, "")
+                            searchSheet = true
+                        },
+                        onBookmarks = {
+                            currentBook?.optString("id")?.let { toolsVm.loadBookmarks(it) }
+                            bookmarksSheet = true
+                        },
                     ),
                 notice = noticeBar,
                 chapters = contentsModel.rows,
@@ -1121,6 +1219,7 @@ internal fun MainActivity.ReaderHost() {
                 SettingsModel(
                     look = ReadingLooks.current,
                     storyOpen = currentBook != null,
+                    skipSilence = skipSilence,
                     offload =
                         nextImportRoute?.let {
                             OffloadNote(
@@ -1138,6 +1237,7 @@ internal fun MainActivity.ReaderHost() {
                     onCompanion = { companionPanel = true },
                     onKeepLocal = { nextImportRoute = null },
                     onLook = { ReadingLooks.save(this, it) },
+                    onSkipSilence = { setSkipSilence(it) },
                 ),
                 noticeBar,
             )
@@ -1239,9 +1339,8 @@ internal fun MainActivity.ReaderHost() {
                         benchmarkNote =
                             getString(
                                 R.string.benchmark_voice_used,
-                                getString(if (module == "voice-fr") R.string.benchmark_language_fr else R.string.benchmark_language_en),
-                                if (neural)
-                                    getString(if (module == "voice-fr") R.string.benchmark_voice_fr else R.string.benchmark_voice_en)
+                                getString(R.string.benchmark_language_en),
+                                if (neural) getString(R.string.benchmark_voice_en)
                                 else getString(R.string.benchmark_voice_system),
                             )
                     },
@@ -1263,9 +1362,24 @@ internal fun MainActivity.ReaderHost() {
                         modelPacks.select(id, on)
                         packsChanged++
                     },
+                    onCancelDownload = { cancelModelSetup() },
+                    onUninstall = { module ->
+                        uninstallModelPack(module) {
+                            packsChanged++
+                            say("Removed offline model pack.")
+                        }
+                    },
+                    onAcceptPlugin = { pkg, sha ->
+                        appGraph.acceptPlugin(pkg, sha)
+                        say("Plugin enabled.")
+                    },
+                    onRevokePlugin = { pkg ->
+                        appGraph.revokePlugin(pkg)
+                        say("Plugin disabled.")
+                    },
                 )
             val row = models.row(openPack)
-            if (nav.current == Screen.Models) ModelsScreen(models, actions, noticeBar)
+            if (nav.current == Screen.Models) ModelsScreen(models, actions, noticeBar, plugins)
             else if (row != null) ModelPackScreen(row, models.busy, actions, noticeBar)
             // Until the packs' facts are read (after the app was restored on this page).
             else Box(Modifier.fillMaxSize().background(wb.bg))
@@ -1347,6 +1461,8 @@ internal fun MainActivity.ReaderHost() {
                     allPeopleShown = showAllCharacters,
                     server = storyServer,
                     place = StoryPlace.of(storyRoute),
+                    exportStatus = exportState.status,
+                    exportBusy = exportState.busy,
                 ).let { story ->
                     BookScreen(
                         story,
@@ -1385,6 +1501,19 @@ internal fun MainActivity.ReaderHost() {
                             onPartNext = {
                                 nextPart?.let { windowCursor = it }
                                 nav.open(Screen.Reading)
+                            },
+                            onExportAudiobook = {
+                                toolsVm.exportAudiobook(open.getString("id"))
+                            },
+                            onCompactStorage = {
+                                toolsVm.compactBook(open.getString("id")) { msg ->
+                                    libraryChanges++
+                                    say(msg)
+                                }
+                            },
+                            onScheduleOvernight = {
+                                PipelineGovernor.scheduleOvernightPreparation(this, open.getString("id"))
+                                say("Scheduled background preparation while charging.")
                             },
                         ),
                         noticeBar,
@@ -1579,7 +1708,21 @@ internal fun MainActivity.ReaderHost() {
                         lineVoiceFor = null
                     },
                     onDismiss = { lineVoiceFor = null },
+                    onPreview = { voice ->
+                        val sampleText =
+                            json.optString("text").take(140).ifBlank {
+                                "Hello, this is how I will read your story."
+                            }
+                        toolsVm.auditionVoice(
+                            currentBook,
+                            voice.id,
+                            sampleText,
+                            onReady = { playPreviewFile(it) },
+                            onError = { say(it) },
+                        )
+                    },
                 ),
+                previewingVoiceId = previewingVoiceId,
             )
     }
 
@@ -1600,7 +1743,66 @@ internal fun MainActivity.ReaderHost() {
                     voiceFor = null
                 },
                 onDismiss = { voiceFor = null },
+                onPreview = { voice ->
+                    toolsVm.auditionVoice(
+                        currentBook,
+                        voice.id,
+                        if (currentBook.optString("language") == "fr")
+                            "Bonjour, voici comment je vais lire votre histoire."
+                        else "Hello, this is how I will read your story.",
+                        onReady = { playPreviewFile(it) },
+                        onError = { say(it) },
+                    )
+                },
             ),
+            previewingVoiceId = previewingVoiceId,
+        )
+    }
+
+    if (bookmarksSheet && currentBook != null) {
+        BookmarksSheet(
+            bookmarks = bookmarks,
+            currentQuote = line?.text,
+            onAdd = { note ->
+                val quote = line?.text ?: return@BookmarksSheet
+                toolsVm.addBookmark(currentBook, quote, note) { err ->
+                    if (err != null) message = err else say("Saved bookmark.")
+                }
+            },
+            onDelete = { bookmarkId ->
+                toolsVm.removeBookmark(currentBook.getString("id"), bookmarkId)
+                say("Removed bookmark.")
+            },
+            onDismiss = { bookmarksSheet = false },
+        )
+    }
+
+    if (searchSheet && currentBook != null) {
+        SearchSheet(
+            query = searchQuery,
+            onQueryChange = { q ->
+                searchQuery = q
+                toolsVm.searchBook(currentBook, snapshot, q)
+            },
+            results = searchResults,
+            onSelect = { match ->
+                searchSheet = false
+                if (match.lineId != null) {
+                    val queue = loadPlaylist(match.lineId, observed = snapshot)
+                    if (queue.length() > 0) play(queue, 0)
+                    else startFromChapter(match.chapterId, match.chapterTitle)
+                } else {
+                    startFromChapter(match.chapterId, match.chapterTitle)
+                }
+            },
+            onDismiss = { searchSheet = false },
+        )
+    }
+
+    if (!onboardingDone && nav.current == Screen.Home) {
+        OnboardingSheet(
+            onOpenModels = { nav.open(Screen.Models) },
+            onDone = { appGraph.markOnboardingDone() },
         )
     }
 
@@ -1828,7 +2030,11 @@ internal fun MainActivity.ReaderHost() {
             licenceAccepted = { pairing ->
                 runCatching { VoiceLicenceAcceptances(this).isAccepted(pairing, VoiceLicence.sha256(this)) }.getOrDefault(false)
             },
-            onDismiss = { companionPanel = false },
+            initialPairUri = pendingPairUri,
+            onDismiss = {
+                pendingPairUri = null
+                companionPanel = false
+            },
         )
 }
 

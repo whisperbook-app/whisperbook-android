@@ -1,19 +1,13 @@
 package com.whisperbook.modular
 
 /**
- * How the Conductor plans this app's books: one utterance per passage, one speaker's consecutive
- * sentences in a paragraph (Conductor 1.5.0, `conductor.passages.v1`). Every planning request asks
- * for it, so every book is spoken in passages; windows are keyed by the passage plan's semantics.
+ * Contracts v2.0 Conductor planning semantics: passage planning and windowed scripts are built-in
+ * baseline behaviors in `whisperbook-conductor` 2.0.0 (`conductor-v2` takes empty `required_features`).
  */
 internal object PlanSemantics {
-    const val PASSAGES = "conductor.passages.v1"
+    const val PASSAGES = "conductor.passages.v2"
     const val PLAN_WINDOW = "whisperbook.conductor.plan_window.v2"
 
-    /** The required features of a request for [operation]. */
-    fun requiredFeatures(operation: String): List<String> =
-        when (operation) {
-            "conductor.plan_window" -> listOf(WindowReader.FEATURE, PASSAGES)
-            "conductor.plan" -> listOf(PASSAGES)
-            else -> emptyList()
-        }
+    /** Contracts v2.0 Conductor operations require no opt-in feature flags. */
+    fun requiredFeatures(operation: String): List<String> = emptyList()
 }

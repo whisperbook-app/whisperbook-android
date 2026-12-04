@@ -16,7 +16,8 @@ internal object PassageWork {
      * item's own calls, which later items cannot change.
      */
     fun applySettings(settings: JSONObject, work: JSONObject): JSONObject {
-        val wanted = work.getJSONObject("execution_profile").getJSONObject("settings")
+        val profile = work.getJSONObject("execution_profile")
+        val wanted = profile.optJSONObject("semantic_settings") ?: profile.optJSONObject("settings") ?: JSONObject()
         if (wanted.has("seed")) settings.put("seed", wanted.get("seed"))
         if (wanted.has("variant_id")) settings.put("variant_id", wanted.getString("variant_id"))
         else settings.remove("variant_id")

@@ -2,9 +2,13 @@ package com.whisperbook.modular
 
 import android.app.*
 import android.content.Intent
+import android.net.Uri
+import android.os.IBinder
 import android.os.Process
 import androidx.core.content.ContextCompat
 import java.io.File
+import java.io.FileOutputStream
+import java.io.InputStream
 import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -82,15 +86,73 @@ suspend fun NativeComposition.importOnWorker(
     route: StageRoute? = null,
     restartOf: String? = null,
 ): JSONObject =
-    importRequests.withLock { importOnWorkerLocked(name, bytes, mediaType, language, route, restartOf) }
+    importRequests.withLock {
+        importStreamOnWorkerLocked(
+            name = name,
+            expectedBytes = bytes.size.toLong(),
+            writeSource = { dest -> NativeComposition.atomic(dest, bytes) },
+            mediaType = mediaType,
+            language = language,
+            route = route,
+            restartOf = restartOf,
+        )
+    }
 
 /**
- * Runs the quick estimate's probe [requests] (Cast's `wb_cast_probe`) one after the other in the
- * `:import` process ([ProbeService]) and returns one answer per request, in order. A request the
- * worker did not answer, because it died or ran past [timeoutMs], answers
- * `{"ok":false,"error":{"code":"crashed"|"timeout"}}`. Imports and probes take the same lock, so
- * they never share the process; refuses when the process is already running.
+ * Streams a book directly from a SAF/share [Uri] into the staged import file without holding the
+ * entire EPUB/PDF in heap memory (eliminates the v1 20 MB heap cap).
  */
+suspend fun NativeComposition.importUriOnWorker(
+    name: String,
+    uri: Uri,
+    expectedBytes: Long,
+    mediaType: String,
+    language: String,
+    route: StageRoute? = null,
+    restartOf: String? = null,
+): JSONObject =
+    importRequests.withLock {
+        importStreamOnWorkerLocked(
+            name = name,
+            expectedBytes = expectedBytes.coerceAtLeast(1L),
+            writeSource = { dest ->
+                val input: InputStream =
+                    context.contentResolver.openInputStream(uri)
+                        ?: error("Could not read the selected file.")
+                dest.parentFile?.mkdirs()
+                val tmp = File(dest.parentFile, ".source.${UUID.randomUUID()}.tmp")
+                try {
+                    input.use { src ->
+                        FileOutputStream(tmp).use { out ->
+                            val buf = ByteArray(256 * 1024)
+                            var total = 0L
+                            while (true) {
+                                val n = src.read(buf)
+                                if (n < 0) break
+                                total += n
+                                check(total <= MAX_STREAMED_BOOK_BYTES) {
+                                    "Books larger than 250 MB are not supported."
+                                }
+                                out.write(buf, 0, n)
+                            }
+                            out.flush()
+                            out.fd.sync()
+                        }
+                    }
+                    check(tmp.renameTo(dest)) { "Could not stage book source file." }
+                } finally {
+                    tmp.delete()
+                }
+            },
+            mediaType = mediaType,
+            language = language,
+            route = route,
+            restartOf = restartOf,
+        )
+    }
+
+private const val MAX_STREAMED_BOOK_BYTES = 250L * 1024 * 1024
+
 internal suspend fun NativeComposition.probeOnWorker(
     requests: List<JSONObject>,
     timeoutMs: Long = 120_000,
@@ -120,11 +182,9 @@ internal suspend fun NativeComposition.probeOnWorker(
         while (true) {
             if (read()?.optBoolean("done") == true) break
             val up = alive()
-            // The worker writes answers.json first, so a worker that died before a poll saw it still counts.
             seen = seen || up || answers.exists()
             val elapsed = System.currentTimeMillis() - started
             if (seen && !up) {
-                // The process may have written its last answer just before it ended.
                 ending = if (read()?.optBoolean("done") == true) null else "crashed"
                 break
             }
@@ -164,32 +224,37 @@ suspend fun NativeComposition.retryDocumentImport(attemptId: String): JSONObject
     val request = JSONObject(File(directory, "request.json").readText())
     require(request.optString("mode") != "chapter")
     val route = request.optJSONObject("route")?.let { StageRoute.parse(it) }
-    return importOnWorker(
-        request.getString("name"),
-        File(directory, "source").readBytes(),
-        request.getString("media_type"),
-        request.getString("language"),
-        route,
-        request.optString("restart_of").takeIf { it.isNotEmpty() },
-    )
+    val sourceFile = File(directory, "source")
+    return importRequests.withLock {
+        importStreamOnWorkerLocked(
+            name = request.getString("name"),
+            expectedBytes = sourceFile.length().coerceAtLeast(1L),
+            writeSource = { dest -> sourceFile.copyTo(dest, overwrite = true) },
+            mediaType = request.getString("media_type"),
+            language = request.getString("language"),
+            route = route,
+            restartOf = request.optString("restart_of").takeIf { it.isNotEmpty() },
+        )
+    }
 }
 
-private suspend fun NativeComposition.importOnWorkerLocked(
+private suspend fun NativeComposition.importStreamOnWorkerLocked(
     name: String,
-    bytes: ByteArray,
+    expectedBytes: Long,
+    writeSource: (File) -> Unit,
     mediaType: String,
     language: String,
     route: StageRoute?,
     restartOf: String? = null,
 ): JSONObject {
-    requireStorage(bytes.size.toLong() * 2)
+    requireStorage(expectedBytes * 2)
     ChapterPipeline.cancelImport(this)
     context.stopService(Intent(context, PreparationService::class.java))
     ChapterPipeline.awaitExit(context, "import")
     ChapterPipeline.awaitExit(context, "preparation")
     val id = UUID.randomUUID().toString()
     val directory = File(home, "imports/$id").apply { mkdirs() }
-    NativeComposition.atomic(File(directory, "source"), bytes)
+    writeSource(File(directory, "source"))
     NativeComposition.atomic(
         File(directory, "request.json"),
         JSONObject()
@@ -222,14 +287,19 @@ private suspend fun NativeComposition.importOnWorkerLocked(
                     runCatching { JSONObject(File(directory, "status.json").readText()) }
                         .getOrDefault(JSONObject())
                 if (status.optString("state") == "error") {
-                    if (status.has("error_code")) throw ProcessorFailure(status.getString("failed_module"),
-                        status.getString("failed_operation"), status.getString("profile_id"), status.getString("error_code"), status.getString("error_detail"))
+                    if (status.has("error_code"))
+                        throw ProcessorFailure(
+                            status.getString("failed_module"),
+                            status.getString("failed_operation"),
+                            status.getString("profile_id"),
+                            status.getString("error_code"),
+                            status.getString("error_detail"),
+                        )
                     error(status.optString("message"))
                 }
                 if (status.optString("state") == "cancelled") error(status.optString("message"))
                 if (status.optString("state") == "ready") {
                     context.stopService(Intent(context, ImportService::class.java))
-                    // Release Cast's mmap and repacked weights before a Voice worker can start.
                     withTimeout(5000) {
                         while (
                             context
@@ -258,7 +328,7 @@ private suspend fun NativeComposition.importOnWorkerLocked(
                         "Book preparation was interrupted. Import again to resume from verified local artifacts."
                     }
                 }
-                delay(250)
+                delay(200)
             }
             @Suppress("UNREACHABLE_CODE") error("Import stopped")
         }
@@ -267,7 +337,6 @@ private suspend fun NativeComposition.importOnWorkerLocked(
             val stopOwnWorker =
                 if (!succeeded) terminateImportAttempt(id) else importAttemptActive(id)
             if (stopOwnWorker) context.stopService(Intent(context, ImportService::class.java))
-            // stopService is asynchronous. A retry must not enter the worker that is dying.
             withTimeoutOrNull(5000) {
                 while (
                     context
@@ -280,9 +349,6 @@ private suspend fun NativeComposition.importOnWorkerLocked(
                         }
                 ) delay(25)
             }
-            // Ended without a book (cancel, kill, timeout, failure): what the attempt owed a server
-            // can be sent now. A saved book's entry went when its record was saved. An import with
-            // no route owes nothing and takes no lock for it (check 1).
             if (!succeeded && RemoteImport.owesServer(route)) runCatching { deletion.endAttempt(id) }
         }
     }
@@ -292,21 +358,35 @@ class ImportService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var notice: WorkNotification? = null
     private var directory: File? = null
-    private var completed = false
-    /** Held while an import attempt works, so that it goes on with the screen off. */
+    private var activeAttemptId: String? = null
+    @Volatile private var completed = false
     private val keepAwake by lazy { KeepAwake.of(this, "whisperbook:import") }
+    private val statusChannel by lazy {
+        WorkerStatusChannel("import") { _ ->
+            activeAttemptId?.let { id -> runCatching { NativeComposition(this).terminateImportAttempt(id) } }
+            scope.cancel()
+            stopSelf()
+        }
+    }
 
-    override fun onBind(intent: Intent?) = null
+    override fun onBind(intent: Intent?): IBinder = statusChannel.binder
 
-    override fun onCreate() {
-        super.onCreate()
-        // Cast's NPU path: the DSP loads libQnnHtpV73Skel.so through this path, which must be set
-        // before QNN first opens a session in this process.
-        android.system.Os.setenv(
-            "ADSP_LIBRARY_PATH",
-            CastRouting.adspLibraryPath(applicationInfo.nativeLibraryDir),
-            true,
-        )
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        // Android 15/16 dataSync FGS time limit compliance (ADR 0027): checkpoint and exit cleanly.
+        report("error", "Import paused due to Android background limit. Tap Retry to resume from saved artifacts.")
+        completed = true
+        scope.cancel()
+        runCatching { NativeBridge.releaseModels("cast") }
+        keepAwake.release()
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf(startId)
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= TRIM_MEMORY_RUNNING_LOW) {
+            runCatching { NativeBridge.releaseModels("cast") }
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -319,13 +399,13 @@ class ImportService : Service() {
             stopSelf(startId)
             return START_NOT_STICKY
         }
+        activeAttemptId = id
         directory = File(host.home, "imports/$id")
         getSystemService(NotificationManager::class.java)
             .createNotificationChannel(
                 NotificationChannel("import", "Book import", NotificationManager.IMPORTANCE_LOW)
             )
         val notice = WorkNotification(this, 12, "import", android.R.drawable.stat_notify_sync, "Understanding your book")
-        // A chapter step is part of a story's preparation: its notice can pause that story.
         runCatching { JSONObject(File(directory, "request.json").readText()) }
             .getOrNull()
             ?.takeIf { it.optString("mode") == "chapter" }
@@ -337,9 +417,9 @@ class ImportService : Service() {
         notice.started(first)
         this.notice = notice
         keepAwake.hold()
-        // Each step the import writes is said in the notice too, with its count when it has one.
         host.onImportStatus = { status ->
             keepAwake.renew()
+            statusChannel.publish(status)
             val message = status.optString("message")
             val done = status.optLong("count_done")
             val total = status.optLong("count_total")
@@ -351,7 +431,6 @@ class ImportService : Service() {
                 }
             )
         }
-        // A step that needs a server which cannot be reached waits and tries again until this stops.
         val chapterRequest =
             runCatching { JSONObject(File(directory, "request.json").readText()) }
                 .getOrNull()
@@ -359,7 +438,6 @@ class ImportService : Service() {
         val active = { scope.isActive && !completed }
         host.serverWait =
             if (chapterRequest != null)
-                // The chapter step's status is the preparation's: the screens read that one.
                 ChapterPipeline.chapterWait(
                     host,
                     chapterRequest.getString("book_id"),
@@ -388,8 +466,8 @@ class ImportService : Service() {
                 host.markImportStarted(id)
                 report("preparing", "Preparing source text and character proposals")
                 val request = JSONObject(File(directory, "request.json").readText())
-                // A preparation worker that stays waits for this chapter in its own process.
-                val preparationStays = request.optBoolean("preparation_stays")
+                val governor = PipelineGovernor.of(this@ImportService)
+                val preparationStays = request.optBoolean("preparation_stays") && governor.allowParallelLocal()
                 if (!preparationStays) ChapterPipeline.awaitExit(this@ImportService, "preparation")
                 if (request.optString("mode") == "chapter") {
                     val bookId = request.getString("book_id")
@@ -404,7 +482,6 @@ class ImportService : Service() {
                         place?.let { WorkProgress.chapter(it.first, it.second, understanding) }
                             ?: WorkProgress.step(understanding)
                     )
-                    // The reader counts in the same chapters as the notice.
                     ChapterPipeline.report(
                         host,
                         bookId,
@@ -422,9 +499,9 @@ class ImportService : Service() {
                     StoryRestart(host)
                         .restart(restartOf, StageRoute.parse(request.optJSONObject("route")), id)
                 else
-                    host.importDocument(
+                    host.importDocumentFile(
                         request.getString("name"),
-                        File(directory, "source").readBytes(),
+                        File(directory, "source"),
                         request.getString("media_type"),
                         request.getString("language"),
                         importAttempt = id,
@@ -434,7 +511,8 @@ class ImportService : Service() {
                 val request =
                     runCatching { JSONObject(File(directory, "request.json").readText()) }
                         .getOrNull()
-                val message = if (e is ProcessorFailure) e.userMessage(request?.optString("mode") == "chapter")
+                val message =
+                    if (e is ProcessorFailure) e.userMessage(request?.optString("mode") == "chapter")
                     else e.message ?: "Book preparation stopped."
                 request
                     ?.optString("book_id")
@@ -451,7 +529,7 @@ class ImportService : Service() {
                 report("error", message, e as? ProcessorFailure)
             } finally {
                 completed = true
-                // Failed/cancelled attempts retain their staged bytes for an explicit local retry.
+                runCatching { NativeBridge.releaseModels("cast") }
                 val ready =
                     runCatching {
                             JSONObject(File(directory, "status.json").readText()).optString("state") ==
@@ -471,21 +549,23 @@ class ImportService : Service() {
     private fun report(state: String, message: String, failure: ProcessorFailure? = null, server: String? = null) {
         directory?.let {
             if (!NativeComposition(this).importAttemptActive(it.name)) return
-            NativeComposition.atomic(
-                File(it, "status.json"),
+            val payload =
                 JSONObject().put("state", state).put("message", message).put("server", server).apply {
                     failure?.let {
                         put("error_code", it.code).put("error_detail", it.detail)
-                            .put("failed_module", it.module).put("failed_operation", it.operation).put("profile_id", it.profileId)
+                            .put("failed_module", it.module).put("failed_operation", it.operation)
+                            .put("profile_id", it.profileId)
                     }
-                }.toString().toByteArray(),
-            )
+                }
+            NativeComposition.atomic(File(it, "status.json"), payload.toString().toByteArray())
+            statusChannel.publish(payload)
         }
     }
 
     override fun onDestroy() {
         scope.cancel()
         keepAwake.release()
+        statusChannel.kill()
         if (!completed)
             report(
                 "error",

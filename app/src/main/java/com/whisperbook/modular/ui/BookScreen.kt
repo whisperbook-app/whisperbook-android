@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -22,6 +23,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -59,6 +62,9 @@ internal data class StorySettings(
     val server: ServerLine? = null,
     /** Where the page says this story's work happens. */
     val place: StoryPlace = StoryPlace.DEVICE,
+    /** Status of an active or completed M4B / WAV audiobook export. */
+    val exportStatus: String? = null,
+    val exportBusy: Boolean = false,
 )
 
 /** The paired server a routed story's stages run on, by its host. */
@@ -121,6 +127,12 @@ internal class BookActions(
     val onRestartHere: (() -> Unit)? = null,
     /** Pauses the story's preparation at once (GenerationPause); Resume is [onPrepare]. */
     val onPause: () -> Unit = {},
+    /** Exports ready chapters as a single M4B / Opus / WAV audiobook (`voice.export`). */
+    val onExportAudiobook: () -> Unit = {},
+    /** Runs Conductor v2 `compact_book` to prune superseded audio takes and free disk space. */
+    val onCompactStorage: () -> Unit = {},
+    /** Schedules WorkManager overnight charging preparation (ADR 0027). */
+    val onScheduleOvernight: () -> Unit = {},
 )
 
 /** The story's own page: its narration, chapters, changes, cleanup, people and parts. */
@@ -186,6 +198,20 @@ internal fun BookScreen(
                             color = wb.soft,
                         )
                     Narration(story, actions)
+                    Topic(
+                        "Export & storage",
+                        "Export prepared chapters as a single audiobook, schedule charging-only preparation, or reclaim unused audio takes.",
+                    )
+                    story.exportStatus?.let { Text(it, style = Type.Secondary, color = wb.ink) }
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(Measure.GapCard)) {
+                        QuietLink(
+                            if (story.exportBusy) "Exporting…" else "Export audiobook",
+                            actions.onExportAudiobook,
+                            enabled = !story.exportBusy,
+                        )
+                        QuietLink("Prepare while charging", actions.onScheduleOvernight)
+                        QuietLink("Compact storage", actions.onCompactStorage)
+                    }
                     Chapters(story, actions)
                     Changes(story, actions)
 
@@ -293,7 +319,14 @@ private fun Chapters(story: StorySettings, actions: BookActions) {
     )
     story.chapters.forEach { chapter ->
         Row(
-            Modifier.fillMaxWidth().heightIn(min = Measure.Touch),
+            Modifier.fillMaxWidth()
+                .heightIn(min = Measure.Touch)
+                .toggleable(
+                    value = chapter.included,
+                    role = Role.Switch,
+                    onValueChange = { actions.onChapter(chapter, it) },
+                )
+                .semantics(mergeDescendants = true) {},
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Measure.GapItem),
         ) {
@@ -303,11 +336,10 @@ private fun Chapters(story: StorySettings, actions: BookActions) {
                 color = if (chapter.included) wb.ink else wb.soft,
                 modifier = Modifier.weight(1f),
             )
-            val label = chapter.title
             Switch(
                 checked = chapter.included,
-                onCheckedChange = { actions.onChapter(chapter, it) },
-                modifier = Modifier.semantics { contentDescription = label },
+                onCheckedChange = null,
+                modifier = Modifier.clearAndSetSemantics {},
             )
         }
     }

@@ -46,7 +46,7 @@ class TelemetryTest {
                 value = 279.0,
             )
         assertEquals(
-            """{"telemetry_version":1,"kind":"metric","name":"stage.duration","time_unix_ms":1795600000000,""" +
+            """{"telemetry_version":2,"kind":"metric","name":"stage.duration","time_unix_ms":1795600000000,""" +
                 """"value":279,"unit":"ms","attributes":{"host":"phone","component":"cast","process":"preparation",""" +
                 """"operation_id":"cast.attribute","app_version":"1.6.34","thermal_status":1,"screen_on":true}}""",
             record,

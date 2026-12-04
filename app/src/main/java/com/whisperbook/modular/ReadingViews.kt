@@ -80,7 +80,7 @@ internal object ReadingViews {
             }
         }
         reader.endObject()
-        if (verifyEnvelope) require(schema == "whisperbook.reading_book" && version == 1) { "Reading artifact envelope differs from reference" }
+        if (verifyEnvelope) require(schema == "whisperbook.reading_book" && version == 2) { "Reading artifact envelope differs from reference" }
         return result
     }
 

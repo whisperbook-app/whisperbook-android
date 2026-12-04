@@ -5,14 +5,10 @@ import org.junit.Test
 
 class PlanSemanticsTest {
     @Test
-    fun everyPlanningRequestAsksForPassages() {
-        assertEquals("conductor.passages.v1", PlanSemantics.PASSAGES)
-        assertEquals(
-            listOf(WindowReader.FEATURE, PlanSemantics.PASSAGES),
-            PlanSemantics.requiredFeatures("conductor.plan_window"),
-        )
-        assertEquals(listOf(PlanSemantics.PASSAGES), PlanSemantics.requiredFeatures("conductor.plan"))
-        assertEquals(emptyList<String>(), PlanSemantics.requiredFeatures("voice.prepare"))
+    fun conductorV2RequiresNoLegacyFeatureFlags() {
+        assertEquals(emptyList<String>(), PlanSemantics.requiredFeatures("conductor.plan_window"))
+        assertEquals(emptyList<String>(), PlanSemantics.requiredFeatures("conductor.plan"))
+        assertEquals(emptyList<String>(), PlanSemantics.requiredFeatures("voice.render"))
     }
 
     @Test
