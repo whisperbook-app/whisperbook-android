@@ -1394,7 +1394,13 @@ class NativeComposition(val context: Context) {
                             remove("settings")
                             put("semantic_settings", merged)
                             if (local && module in setOf("voice", "cast")) {
-                                put("runtime_hints", PipelineGovernor.of(context).runtimeHints())
+                                val accel =
+                                    when (optString("profile_id")) {
+                                        CastRouting.NPU_PROFILE -> "npu"
+                                        CastRouting.GPU_PROFILE -> "gpu"
+                                        else -> "cpu"
+                                    }
+                                put("runtime_hints", PipelineGovernor.of(context).runtimeHints(accelerator = accel))
                             }
                         }
                     else if (local) profile(module, settings) else baselineProfile(module, settings)
@@ -2033,8 +2039,22 @@ class NativeComposition(val context: Context) {
             ModelPacks(context).profile(module, settings)
         else baselineProfile(module, settings)
 
-    /** The Cast profile for a new book in [language]: see [CastRouting.module]. */
+    /**
+     * The Cast profile for a new book in [language]: prefers a ready, accepted external hardware
+     * plugin APK (ADR 0024: Hexagon v73 HTP on SM8735, then Adreno GPU on Qualcomm SoCs) before
+     * falling back to Core's pure-permissive CPU packs ([CastRouting.module]).
+     */
     fun castProfile(language: String): JSONObject {
+        if (language == "en") {
+            val preferred =
+                buildList {
+                    if (CastRouting.npuDevice(CastRouting.deviceSoc())) add(CastRouting.NPU_PROFILE)
+                    if (CastRouting.gpuDevice(CastRouting.deviceSocManufacturer())) add(CastRouting.GPU_PROFILE)
+                }
+            runCatching { PluginDiscovery(context).findReadyProfile("cast.attribute", preferred) }
+                .getOrNull()
+                ?.let { return it }
+        }
         val packs = ModelPacks(context)
         val module =
             CastRouting.module(
@@ -2725,12 +2745,21 @@ class NativeComposition(val context: Context) {
                 it.getString("chapter_id") == chapterId
             }
         val profile = book.getJSONObject("cast_profile")
-        val pack = CastRouting.moduleForProfile(profile.getString("profile_id"))
+        val profileId = profile.getString("profile_id")
+        val pack = CastRouting.moduleForProfile(profileId)
         val route = StageRoute.parse(book.optJSONObject("route"))
-        // A remote-Cast book's pack is on the server; if the server cannot be reached, invoke
-        // waits.
-        check(pack == null || Stage.CAST in route.remote || ModelPacks(context).installed(pack)) {
-            "Install this book’s pinned character-understanding pack in Models before continuing."
+        val pluginReady =
+            pack != null &&
+                pack !in ModelPacks.MODULES &&
+                PluginDiscovery(context).findUsablePluginFor("cast.attribute", profileId) != null
+        // A remote-Cast book's pack is on the server; an external plugin holds its own weights.
+        check(
+            pack == null ||
+                Stage.CAST in route.remote ||
+                pluginReady ||
+                (pack in ModelPacks.MODULES && ModelPacks(context).installed(pack))
+        ) {
+            "Install this book’s pinned character-understanding pack in Models or its external plugin before continuing."
         }
         val grants = ReaderLibrary.objects(book.getJSONArray("grants")).toMutableList()
         val sliceRef =

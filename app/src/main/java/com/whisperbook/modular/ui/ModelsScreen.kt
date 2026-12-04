@@ -48,6 +48,8 @@ internal class ModelsActions(
     val onAcceptPlugin: (packageName: String, signingSha256: String) -> Unit = { _, _ -> },
     /** Revokes acceptance of an external plugin APK. */
     val onRevokePlugin: (packageName: String) -> Unit = {},
+    /** Opens an external plugin APK's own model downloader/importer screen. */
+    val onManagePluginModels: (packageName: String) -> Unit = {},
 )
 
 /**
@@ -103,8 +105,11 @@ private fun PluginsGroup(
                     verticalArrangement = Arrangement.spacedBy(Measure.GapTight),
                 ) {
                     Text(plugin.label, style = Type.RowStrong, color = wb.ink)
+                    val readyNote =
+                        if (plugin.readyProfileIds.isEmpty()) "no model weights installed yet"
+                        else "ready: ${plugin.readyProfileIds.joinToString(", ")}"
                     Text(
-                        "${plugin.adapterId} ${plugin.adapterVersion} · profiles: ${plugin.profileIds.joinToString(", ").ifEmpty { "none" }}",
+                        "${plugin.adapterId} ${plugin.adapterVersion} · profiles: ${plugin.profileIds.joinToString(", ").ifEmpty { "none" }} · $readyNote",
                         style = Type.Secondary,
                         color = wb.soft,
                     )
@@ -115,21 +120,31 @@ private fun PluginsGroup(
                             color = wb.soft,
                         )
                     }
-                    when {
-                        plugin.usable ->
-                            Row(
-                                Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text("Enabled & verified", style = Type.Secondary, color = wb.accent)
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        when {
+                            plugin.usable ->
+                                Text(
+                                    if (plugin.readyProfileIds.isNotEmpty()) "Enabled & ready"
+                                    else "Enabled (download models in plugin)",
+                                    style = Type.Secondary,
+                                    color = wb.accent,
+                                )
+                            else ->
+                                QuietLink(
+                                    "Accept licence & enable plugin",
+                                    { actions.onAcceptPlugin(plugin.packageName, plugin.signingSha256) },
+                                )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(Measure.GapItem)) {
+                            PlainLink("Manage models", { actions.onManagePluginModels(plugin.packageName) })
+                            if (plugin.usable) {
                                 PlainLink("Disable", { actions.onRevokePlugin(plugin.packageName) })
                             }
-                        else ->
-                            QuietLink(
-                                "Accept licence & enable plugin",
-                                { actions.onAcceptPlugin(plugin.packageName, plugin.signingSha256) },
-                            )
+                        }
                     }
                 }
             }

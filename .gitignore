@@ -4,6 +4,8 @@
 local.properties
 .toolchain
 app/src/main/jniLibs/**/*.so
+plugin-qairt/src/main/jniLibs/**/*.so
+plugin-qairt/src/main/assets/licences/
 captures/
 *.iml
 **/.cxx/

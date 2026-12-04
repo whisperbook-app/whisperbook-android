@@ -311,8 +311,18 @@ class Wave5OnDeviceSmokeTest {
         val decision = PipelineGovernor.of(context).evaluate()
         assertTrue(decision.recommendedThreads in 1..8)
         assertTrue(decision.lookaheadSeconds > 0.0)
-        // Plugin discovery must complete cleanly on Android API 36/37 with zero plugins installed.
-        val plugins = PluginDiscovery(context).discover()
+        val discovery = PluginDiscovery(context)
+        val plugins = discovery.discover()
         assertNotNull(plugins)
+        val qairt = plugins.firstOrNull { it.packageName == "com.whisperbook.plugin.qairt" }
+        if (qairt != null) {
+            assertTrue("QAIRT plugin must be signature-trusted", qairt.signatureTrusted)
+            assertEquals("2.0.0", qairt.wireVersion)
+            assertEquals("whisperbook-cast", qairt.adapterId)
+            assertEquals("2.0.0", qairt.adapterVersion)
+            assertTrue("htp profile advertised", "en-speaker-ranker-v2-htp" in qairt.profileIds)
+            assertTrue("gpu profile advertised", "en-speaker-ranker-v2-gpu" in qairt.profileIds)
+            assertTrue("Qualcomm licence gate enforced", qairt.licences.any { it.acceptanceRequired })
+        }
     }
 }

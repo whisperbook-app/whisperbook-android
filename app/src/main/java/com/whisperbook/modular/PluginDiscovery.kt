@@ -11,7 +11,9 @@ import android.os.ParcelFileDescriptor
 import com.whisperbook.ipc.IProcessorCallback
 import com.whisperbook.ipc.IWhisperbookProcessor
 import java.io.File
+import java.io.FileOutputStream
 import java.security.MessageDigest
+import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
@@ -23,8 +25,8 @@ import org.json.JSONObject
  * over `IWhisperbookProcessor` AIDL Binder IPC (ADR 0024).
  *
  * Examples:
- * - `com.whisperbook.plugin.piper` (GPL-3.0 Piper French VITS voice plugin)
  * - `com.whisperbook.plugin.qairt` (Proprietary Qualcomm QAIRT HTP/GPU Cast ranker plugin)
+ * - `com.whisperbook.plugin.piper.fr` (GPL-3.0 Piper French VITS voice plugin)
  */
 internal class PluginDiscovery(private val context: Context) {
     data class PluginLicence(
@@ -50,6 +52,10 @@ internal class PluginDiscovery(private val context: Context) {
         val profileIds: List<String>,
         val licences: List<PluginLicence>,
         val accepted: Boolean,
+        /** Profiles whose resident model weights and runtime pins are verified ready inside the plugin. */
+        val readyProfileIds: List<String> = emptyList(),
+        /** Full Contracts v2.0 execution profile descriptors keyed by `profile_id`. */
+        val profileEntries: Map<String, JSONObject> = emptyMap(),
     ) {
         val component: ComponentName
             get() = ComponentName(packageName, serviceName)
@@ -128,6 +134,39 @@ internal class PluginDiscovery(private val context: Context) {
             it.usable && operationId in it.operations && profileId in it.profileIds
         }
 
+    /**
+     * Returns the highest-priority ready Contracts v2.0 `execution_profile` JSON offered by an
+     * enabled, trusted plugin whose model weights are installed locally in that plugin.
+     */
+    fun findReadyProfile(operationId: String, preferredProfileIds: List<String>): JSONObject? {
+        if (preferredProfileIds.isEmpty()) return null
+        val plugins = discover().filter { it.usable && operationId in it.operations }
+        for (pid in preferredProfileIds) {
+            val match = plugins.firstOrNull { pid in it.readyProfileIds && it.profileEntries.containsKey(pid) }
+            if (match != null) {
+                val entry = match.profileEntries.getValue(pid)
+                return JSONObject()
+                    .put("profile_id", entry.getString("profile_id"))
+                    .put("adapter_id", entry.getString("adapter_id"))
+                    .put("adapter_version", entry.getString("adapter_version"))
+                    .put("model_assets", entry.optJSONArray("model_assets") ?: JSONArray())
+                    .put(
+                        "semantic_settings",
+                        entry.optJSONObject("semantic_settings") ?: JSONObject(),
+                    )
+                    .apply {
+                        entry.optJSONObject("default_runtime_hints")?.let { put("runtime_hints", it) }
+                    }
+            }
+        }
+        return null
+    }
+
+    fun manageModelsIntent(packageName: String): Intent =
+        Intent(ACTION_MANAGE_PLUGIN_MODELS)
+            .setPackage(packageName)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+
     private fun queryDescribe(component: ComponentName): JSONObject? {
         val latch = CountDownLatch(1)
         val result = AtomicReference<JSONObject?>(null)
@@ -160,8 +199,8 @@ internal class PluginDiscovery(private val context: Context) {
 
     /**
      * Executes a Contracts v2.0 invocation against a verified external plugin APK over Binder IPC,
-     * streaming events via [IProcessorCallback] and passing read-only [ParcelFileDescriptor] handles
-     * for granted CAS artifacts.
+     * passing read-only [ParcelFileDescriptor] handles for local CAS inputs and receiving verified
+     * output artifacts back via [IProcessorCallback.onOutputArtifact] before terminal events.
      */
     fun execute(
         plugin: DiscoveredPlugin,
@@ -201,15 +240,60 @@ internal class PluginDiscovery(private val context: Context) {
             for (ref in granted) {
                 val sha = ref.getString("sha256")
                 val file = File(store, "objects/$sha")
+                // Model assets live inside the plugin's own CAS; only core-held artifacts are handed over.
                 if (file.isFile) {
                     fds += ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
                     shas += sha
                 }
             }
             val events = java.util.Collections.synchronizedList(mutableListOf<JSONObject>())
+            val artifactError = AtomicReference<Throwable?>(null)
             val doneLatch = CountDownLatch(1)
             val callback =
                 object : IProcessorCallback.Stub() {
+                    override fun onOutputArtifact(artifactRefJson: String?, fd: ParcelFileDescriptor?) {
+                        if (fd == null || artifactRefJson.isNullOrBlank()) return
+                        try {
+                            fd.use { pfd ->
+                                val ref = JSONObject(artifactRefJson)
+                                val expectedSha = ref.getString("sha256")
+                                val expectedLen = ref.getLong("byte_length")
+                                require(expectedSha.matches(Regex("[a-f0-9]{64}"))) {
+                                    "Plugin returned invalid artifact digest."
+                                }
+                                val objectsDir = File(store, "objects").apply { mkdirs() }
+                                val dest = File(objectsDir, expectedSha)
+                                if (dest.isFile && dest.length() == expectedLen) return
+                                val tmp = File(objectsDir, ".plugin-${UUID.randomUUID()}.tmp")
+                                val md = MessageDigest.getInstance("SHA-256")
+                                var copied = 0L
+                                ParcelFileDescriptor.AutoCloseInputStream(pfd).use { input ->
+                                    FileOutputStream(tmp).use { output ->
+                                        val buf = ByteArray(16 * 1024)
+                                        while (true) {
+                                            val n = input.read(buf)
+                                            if (n < 0) break
+                                            md.update(buf, 0, n)
+                                            output.write(buf, 0, n)
+                                            copied += n
+                                        }
+                                    }
+                                }
+                                val actualSha = md.digest().joinToString("") { "%02x".format(it) }
+                                if (copied != expectedLen || actualSha != expectedSha) {
+                                    tmp.delete()
+                                    error("Plugin output artifact integrity mismatch ($expectedSha).")
+                                }
+                                if (!tmp.renameTo(dest)) {
+                                    tmp.copyTo(dest, overwrite = true)
+                                    tmp.delete()
+                                }
+                            }
+                        } catch (t: Throwable) {
+                            artifactError.compareAndSet(null, t)
+                        }
+                    }
+
                     override fun onEvent(eventJson: String?) {
                         if (eventJson.isNullOrBlank()) return
                         val ev = runCatching { JSONObject(eventJson) }.getOrNull() ?: return
@@ -229,6 +313,7 @@ internal class PluginDiscovery(private val context: Context) {
                     break
                 }
             }
+            artifactError.get()?.let { throw IllegalStateException(it.message, it) }
             return events.toList()
         } finally {
             fds.forEach { runCatching { it.close() } }
@@ -238,6 +323,7 @@ internal class PluginDiscovery(private val context: Context) {
 
     companion object {
         const val ACTION_PROCESSOR_PLUGIN = "com.whisperbook.action.PROCESSOR_PLUGIN"
+        const val ACTION_MANAGE_PLUGIN_MODELS = "com.whisperbook.action.MANAGE_PLUGIN_MODELS"
         const val EXPECTED_WIRE_VERSION = "2.0.0"
 
         internal fun parsePlugin(
@@ -254,8 +340,16 @@ internal class PluginDiscovery(private val context: Context) {
             val adapterVersion = capabilities?.optString("adapter_version").orEmpty()
             val ops = mutableListOf<String>()
             val profiles = linkedSetOf<String>()
+            val profileEntries = linkedMapOf<String, JSONObject>()
             val licences = mutableListOf<PluginLicence>()
             val seenLicenceIds = mutableSetOf<String>()
+            val readyProfiles = mutableListOf<String>()
+
+            capabilities?.optJSONArray("plugin_installed_profiles")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    arr.optString(i).takeIf { it.isNotEmpty() }?.let { readyProfiles += it }
+                }
+            }
 
             val opsArr = capabilities?.optJSONArray("operations") ?: JSONArray()
             for (i in 0 until opsArr.length()) {
@@ -266,17 +360,24 @@ internal class PluginDiscovery(private val context: Context) {
                 for (j in 0 until profArr.length()) {
                     val prof = profArr.optJSONObject(j) ?: continue
                     val pid = prof.optString("profile_id")
-                    if (pid.isNotEmpty()) profiles += pid
+                    if (pid.isNotEmpty()) {
+                        profiles += pid
+                        profileEntries.putIfAbsent(pid, prof)
+                    }
                     val licArr = prof.optJSONArray("licences") ?: JSONArray()
                     for (k in 0 until licArr.length()) {
                         val lic = licArr.optJSONObject(k) ?: continue
-                        val lid = lic.optString("id")
+                        val name = lic.optString("name")
+                        val lid = lic.optString("id").ifEmpty { name }
                         if (lid.isNotEmpty() && seenLicenceIds.add(lid)) {
+                            val spdx =
+                                if (lic.isNull("spdx")) "Proprietary"
+                                else lic.optString("spdx").ifEmpty { "Proprietary" }
                             licences +=
                                 PluginLicence(
                                     id = lid,
-                                    name = lic.optString("name", lid),
-                                    spdx = lic.optString("spdx", "UNKNOWN"),
+                                    name = name.ifEmpty { lid },
+                                    spdx = spdx,
                                     commercialUse = lic.optString("commercial_use", "unknown"),
                                     acceptanceRequired = lic.optBoolean("acceptance_required", false),
                                     url = lic.optString("url").takeIf { it.isNotEmpty() },
@@ -299,6 +400,8 @@ internal class PluginDiscovery(private val context: Context) {
                 profileIds = profiles.toList(),
                 licences = licences,
                 accepted = accepted,
+                readyProfileIds = readyProfiles,
+                profileEntries = profileEntries,
             )
         }
 

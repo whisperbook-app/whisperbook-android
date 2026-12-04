@@ -1,0 +1,38 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+
+    <application
+        android:name=".QairtPluginApplication"
+        android:label="Whisperbook QAIRT NPU/GPU Plugin"
+        android:allowBackup="false"
+        android:usesCleartextTraffic="false"
+        android:supportsRtl="true">
+        <!-- Vendor DSP & OpenCL libraries required by Qualcomm QAIRT HTP and Adreno GPU (ADR 0024). -->
+        <uses-native-library android:name="libcdsprpc.so" android:required="false" />
+        <uses-native-library android:name="libOpenCL.so" android:required="false" />
+
+        <activity
+            android:name=".QairtPluginActivity"
+            android:exported="true"
+            android:theme="@android:style/Theme.Material.NoActionBar">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="com.whisperbook.action.MANAGE_PLUGIN_MODELS" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+
+        <service
+            android:name=".QairtProcessorService"
+            android:exported="true"
+            android:label="Whisperbook QAIRT NPU/GPU Plugin">
+            <intent-filter>
+                <action android:name="com.whisperbook.action.PROCESSOR_PLUGIN" />
+            </intent-filter>
+        </service>
+    </application>
+</manifest>

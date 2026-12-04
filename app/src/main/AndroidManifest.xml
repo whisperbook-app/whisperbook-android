@@ -11,6 +11,7 @@
         <intent><action android:name="android.intent.action.TTS_SERVICE" /></intent>
         <!-- Optional signed Whisperbook processor plugin APKs (ADR 0024). -->
         <intent><action android:name="com.whisperbook.action.PROCESSOR_PLUGIN" /></intent>
+        <intent><action android:name="com.whisperbook.action.MANAGE_PLUGIN_MODELS" /></intent>
     </queries>
     <application
         android:name=".WhisperbookApplication"

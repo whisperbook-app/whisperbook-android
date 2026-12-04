@@ -16,4 +16,5 @@ interface IWhisperbookProcessor {
         IProcessorCallback callback
     );
     void cancel(String executionId);
+    void releaseModels();
 }

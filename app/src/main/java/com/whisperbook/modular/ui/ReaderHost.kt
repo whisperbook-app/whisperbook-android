@@ -1377,6 +1377,13 @@ internal fun MainActivity.ReaderHost() {
                         appGraph.revokePlugin(pkg)
                         say("Plugin disabled.")
                     },
+                    onManagePluginModels = { pkg ->
+                        runCatching {
+                            startActivity(appGraph.pluginDiscovery.manageModelsIntent(pkg))
+                        }.onFailure {
+                            say("Could not open plugin model manager.")
+                        }
+                    },
                 )
             val row = models.row(openPack)
             if (nav.current == Screen.Models) ModelsScreen(models, actions, noticeBar, plugins)
