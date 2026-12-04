@@ -86,7 +86,8 @@ class ReaderToolsViewModel(application: Application) : AndroidViewModel(applicat
 
     fun addBookmark(
         book: JSONObject,
-        quote: String,
+        snapshot: JSONObject,
+        passage: JSONObject,
         note: String?,
         onDone: (String?) -> Unit,
     ) {
@@ -94,14 +95,7 @@ class ReaderToolsViewModel(application: Application) : AndroidViewModel(applicat
             val result =
                 runCatching {
                     val bookId = book.getString("id")
-                    val source = book.getJSONObject("source")
-                    val anchor =
-                        JSONObject()
-                            .put("source_snapshot", source)
-                            .put("range", JSONObject().put("start", 0).put("end", quote.length.coerceAtLeast(1)))
-                            .put("quote", quote.take(200))
-                            .put("prefix", "")
-                            .put("suffix", "")
+                    val anchor = ReaderLibrary.anchor(graph.composition, book, snapshot, passage)
                     graph.composition.addBookmark(bookId, anchor, note)
                     loadBookmarks(bookId)
                 }

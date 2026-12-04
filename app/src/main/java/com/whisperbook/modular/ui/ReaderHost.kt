@@ -1760,12 +1760,13 @@ internal fun MainActivity.ReaderHost() {
     }
 
     if (bookmarksSheet && currentBook != null) {
+        val currentPassage = passage(line?.id)
         BookmarksSheet(
             bookmarks = bookmarks,
-            currentQuote = line?.text,
+            currentQuote = if (currentPassage != null) line?.text else null,
             onAdd = { note ->
-                val quote = line?.text ?: return@BookmarksSheet
-                toolsVm.addBookmark(currentBook, quote, note) { err ->
+                val target = currentPassage ?: return@BookmarksSheet
+                toolsVm.addBookmark(currentBook, snapshot, target, note) { err ->
                     if (err != null) message = err else say("Saved bookmark.")
                 }
             },

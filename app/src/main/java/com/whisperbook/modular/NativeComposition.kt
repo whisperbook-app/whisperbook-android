@@ -1002,6 +1002,56 @@ class NativeComposition(val context: Context) {
             jsonVersion(value),
         )
 
+    /**
+     * Projects one chapter from [readingData] into a normative Contracts v2.0
+     * `whisperbook.chapter_slice` artifact matching `whisperbook-conductor/src/analysis.rs`
+     * byte-for-byte (ADR 0023 O(chapter) memory).
+     */
+    internal fun chapterSlice(readingData: JSONObject, chapterId: String): JSONObject {
+        val chapters = readingData.getJSONArray("chapters")
+        var target: JSONObject? = null
+        for (i in 0 until chapters.length()) {
+            val c = chapters.getJSONObject(i)
+            if (c.getString("chapter_id") == chapterId) {
+                target = c
+                break
+            }
+        }
+        val chapter = target ?: error("Chapter not found in reading_book: $chapterId")
+        val blockIds = chapter.getJSONArray("block_ids")
+        val wanted = HashSet<String>(blockIds.length())
+        for (i in 0 until blockIds.length()) wanted.add(blockIds.getString(i))
+        val byId = HashMap<String, JSONObject>(wanted.size)
+        val allBlocks = readingData.getJSONArray("blocks")
+        for (i in 0 until allBlocks.length()) {
+            val b = allBlocks.getJSONObject(i)
+            val id = b.getString("block_id")
+            if (id in wanted) byId[id] = b
+        }
+        val projected = JSONArray()
+        val sliceKeys =
+            listOf("block_id", "text", "role", "language", "language_ranges", "style_ranges")
+        for (i in 0 until blockIds.length()) {
+            val id = blockIds.getString(i)
+            val src = byId[id] ?: error("Chapter $chapterId names absent block $id")
+            val item = JSONObject()
+            for (k in sliceKeys) {
+                if (src.has(k) && !src.isNull(k)) item.put(k, src.get(k))
+            }
+            projected.put(item)
+        }
+        return putJson(
+            JSONObject()
+                .put("schema_id", "whisperbook.chapter_slice")
+                .put("schema_version", 2)
+                .put("chapter_id", chapterId)
+                .put("title", chapter.getString("title"))
+                .put("language", readingData.getString("language"))
+                .put("extent", "chapter")
+                .put("blocks", projected)
+        )
+    }
+
     /** Freeze one stage before a parallel region; execution performs no grant/catalog discovery. */
     internal fun preparedInvocation(
         module: String,
@@ -2266,16 +2316,20 @@ class NativeComposition(val context: Context) {
                     SessionPlanner.policy(this),
                 )
             else null
+        val chapterSlices = mutableListOf<JSONObject>()
         val segments = mutableListOf<JSONObject>()
         val mentionSets = mutableListOf<JSONObject>()
         for (i in 0 until chapters.length()) {
             val chapter = chapters.getJSONObject(i).getString("chapter_id")
             val place = (i + 1) to chapters.length()
+            val sliceRef = chapterSlice(readingData, chapter)
+            all.add(sliceRef)
+            chapterSlices.add(sliceRef)
             val segmentation =
                 run(
                     "cast",
                     "cast.segment",
-                    JSONObject().put("reading_book", reading).put("chapter_id", chapter),
+                    JSONObject().put("chapter_slice", sliceRef).put("chapter_id", chapter),
                     place,
                 )
             segments.add(segmentation)
@@ -2283,7 +2337,7 @@ class NativeComposition(val context: Context) {
                 run(
                     "cast",
                     "cast.mentions",
-                    JSONObject().put("reading_book", reading).put("segmentation", segmentation),
+                    JSONObject().put("chapter_slice", sliceRef).put("segmentation", segmentation),
                     place,
                 )
             )
@@ -2295,6 +2349,7 @@ class NativeComposition(val context: Context) {
                 segments.mapIndexed { index, ref ->
                     JSONObject()
                         .put("chapter_id", chapters.getJSONObject(index).getString("chapter_id"))
+                        .put("chapter_slice", chapterSlices[index])
                         .put("segmentation", ref)
                 }
             )
@@ -2318,19 +2373,21 @@ class NativeComposition(val context: Context) {
         val chapterPlans =
             JSONArray(
                 attributed.mapIndexed { place, index ->
+                    val sliceRef = chapterSlices[index]
                     val segmentation = segments[index]
                     val attribution =
                         run(
                             "cast",
                             "cast.attribute",
                             JSONObject()
-                                .put("reading_book", reading)
+                                .put("chapter_slice", sliceRef)
                                 .put("segmentation", segmentation)
                                 .put("cast_candidates", candidates),
                             if (attributed.size > 1) (place + 1) to attributed.size else null,
                         )
                     JSONObject()
                         .put("chapter_id", chapterIds[index])
+                        .put("chapter_slice", sliceRef)
                         .put("segmentation", segmentation)
                         .put("attribution", attribution)
                 }
@@ -2676,12 +2733,17 @@ class NativeComposition(val context: Context) {
             "Install this book’s pinned character-understanding pack in Models before continuing."
         }
         val grants = ReaderLibrary.objects(book.getJSONArray("grants")).toMutableList()
+        val sliceRef =
+            chapter.optJSONObject("chapter_slice")
+                ?: chapterSlice(artifact(book.getJSONObject("reading_ref")), chapterId).also {
+                    grants.add(it)
+                }
         val output =
             invoke(
                 "cast",
                 "cast.attribute",
                 JSONObject()
-                    .put("reading_book", book.getJSONObject("reading_ref"))
+                    .put("chapter_slice", sliceRef)
                     .put("segmentation", chapter.getJSONObject("segmentation"))
                     .put("cast_candidates", book.getJSONObject("candidates")),
                 grants,
