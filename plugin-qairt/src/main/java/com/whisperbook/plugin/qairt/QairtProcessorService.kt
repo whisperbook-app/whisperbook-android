@@ -28,6 +28,8 @@ class QairtProcessorService : Service() {
     private val modelStore by lazy { QairtModelStore(this) }
     private val executor = Executors.newSingleThreadExecutor()
     private val activeCancellations = ConcurrentHashMap<String, AtomicBoolean>()
+    private val stagedTransientFiles =
+        ConcurrentHashMap<String, java.util.concurrent.CopyOnWriteArrayList<File>>()
 
     private val binder =
         object : IWhisperbookProcessor.Stub() {
@@ -75,6 +77,7 @@ class QairtProcessorService : Service() {
                 executor.execute {
                     val residentShas = modelStore.allResidentModelShas()
                     val transientFiles = mutableListOf<File>()
+                    stagedTransientFiles.remove(execId)?.let { transientFiles.addAll(it) }
                     val emittedShas = mutableSetOf<String>()
                     try {
                         modelStore.configureRuntimes()
@@ -169,12 +172,41 @@ class QairtProcessorService : Service() {
             override fun releaseModels() {
                 runCatching { QairtNativeBridge.unloadModel() }
             }
+
+            override fun stageInputArtifact(
+                executionId: String?,
+                sha256: String?,
+                fd: ParcelFileDescriptor?,
+            ) {
+                if (executionId.isNullOrBlank() || sha256.isNullOrBlank() || fd == null) return
+                fd.use { pfd ->
+                    if (!sha256.matches(Regex("[a-f0-9]{64}"))) return
+                    val residentShas = modelStore.allResidentModelShas()
+                    val dest = modelStore.objectFile(sha256)
+                    if (sha256 in residentShas && dest.isFile) return
+                    if (!dest.isFile) {
+                        ParcelFileDescriptor.AutoCloseInputStream(pfd).use { inp ->
+                            FileOutputStream(dest).use { out -> inp.copyTo(out) }
+                        }
+                        stagedTransientFiles
+                            .computeIfAbsent(executionId) {
+                                java.util.concurrent.CopyOnWriteArrayList()
+                            }
+                            .add(dest)
+                    }
+                }
+            }
         }
 
     override fun onBind(intent: Intent?): IBinder = binder
 
     override fun onDestroy() {
         runCatching { QairtNativeBridge.unloadModel() }
+        val residentShas = runCatching { modelStore.allResidentModelShas() }.getOrDefault(emptySet())
+        stagedTransientFiles.values.forEach { list ->
+            list.forEach { f -> if (f.name !in residentShas) runCatching { f.delete() } }
+        }
+        stagedTransientFiles.clear()
         executor.shutdownNow()
         super.onDestroy()
     }

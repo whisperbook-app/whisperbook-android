@@ -13,4 +13,5 @@ interface IWhisperbookProcessor {
     );
     void cancel(String executionId);
     void releaseModels();
+    void stageInputArtifact(String executionId, String sha256, in ParcelFileDescriptor fd);
 }

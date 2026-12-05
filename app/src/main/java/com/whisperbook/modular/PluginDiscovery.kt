@@ -64,7 +64,10 @@ internal class PluginDiscovery(private val context: Context) {
             get() = licences.any { it.acceptanceRequired } && !accepted
 
         val usable: Boolean
-            get() = signatureTrusted && wireVersion == EXPECTED_WIRE_VERSION && !needsLicenceAcceptance
+            get() =
+                signatureTrusted &&
+                    DereferencedGrants.isCompatibleWireVersion(wireVersion) &&
+                    !needsLicenceAcceptance
     }
 
     private val prefsFile: File
@@ -236,12 +239,26 @@ internal class PluginDiscovery(private val context: Context) {
                 "Timed out connecting to plugin ${plugin.label}."
             }
             val proxy = binderRef.get() ?: error("Plugin ${plugin.label} disconnected before execution.")
-            val shas = mutableListOf<String>()
+            val execId = invocation.optString("execution_id")
+            val coreFiles = mutableListOf<Pair<String, File>>()
             for (ref in granted) {
                 val sha = ref.getString("sha256")
                 val file = File(store, "objects/$sha")
                 // Model assets live inside the plugin's own CAS; only core-held artifacts are handed over.
                 if (file.isFile) {
+                    coreFiles += sha to file
+                }
+            }
+            val shas = mutableListOf<String>()
+            val useStagedInputs = coreFiles.size > MAX_INLINE_BINDER_FDS
+            if (useStagedInputs) {
+                for ((sha, file) in coreFiles) {
+                    ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
+                        proxy.stageInputArtifact(execId, sha, pfd)
+                    }
+                }
+            } else {
+                for ((sha, file) in coreFiles) {
                     fds += ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
                     shas += sha
                 }
@@ -306,7 +323,6 @@ internal class PluginDiscovery(private val context: Context) {
                     }
                 }
             proxy.execute(invocation.toString(), fds.toTypedArray(), shas.toTypedArray(), callback)
-            val execId = invocation.optString("execution_id")
             while (!doneLatch.await(150, TimeUnit.MILLISECONDS)) {
                 if (observer?.isCancelled() == true) {
                     runCatching { proxy.cancel(execId) }
@@ -324,7 +340,8 @@ internal class PluginDiscovery(private val context: Context) {
     companion object {
         const val ACTION_PROCESSOR_PLUGIN = "com.whisperbook.action.PROCESSOR_PLUGIN"
         const val ACTION_MANAGE_PLUGIN_MODELS = "com.whisperbook.action.MANAGE_PLUGIN_MODELS"
-        const val EXPECTED_WIRE_VERSION = "2.0.0"
+        const val EXPECTED_WIRE_VERSION = "2.1.0"
+        private const val MAX_INLINE_BINDER_FDS = 32
 
         internal fun parsePlugin(
             packageName: String,

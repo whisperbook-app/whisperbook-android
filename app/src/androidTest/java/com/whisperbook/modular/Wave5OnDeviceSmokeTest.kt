@@ -21,11 +21,11 @@ class Wave5OnDeviceSmokeTest {
     private val context = ApplicationProvider.getApplicationContext<Context>()
 
     @Test
-    fun allFourV2NativeLibrariesDescribeVersion200() {
+    fun allFourV2NativeLibrariesDescribeVersion210() {
         for (module in listOf("document", "cast", "voice", "conductor")) {
             val desc = JSONObject(NativeBridge.describe(module))
-            assertEquals("$module wire_version", "2.0.0", desc.getString("wire_version"))
-            assertEquals("$module adapter_version", "2.0.0", desc.getString("adapter_version"))
+            assertEquals("$module wire_version", "2.1.0", desc.getString("wire_version"))
+            assertEquals("$module adapter_version", "2.1.0", desc.getString("adapter_version"))
             assertTrue("$module operations non-empty", desc.getJSONArray("operations").length() > 0)
         }
         // Release hooks must succeed cleanly without crash even when idle.
@@ -76,7 +76,7 @@ class Wave5OnDeviceSmokeTest {
                 JSONObject()
                     .put("profile_id", id)
                     .put("adapter_id", adapter)
-                    .put("adapter_version", "2.0.0")
+                    .put("adapter_version", "2.1.0")
                     .put("model_assets", JSONArray())
                     .put("semantic_settings", JSONObject())
 
@@ -317,9 +317,15 @@ class Wave5OnDeviceSmokeTest {
         val qairt = plugins.firstOrNull { it.packageName == "com.whisperbook.plugin.qairt" }
         if (qairt != null) {
             assertTrue("QAIRT plugin must be signature-trusted", qairt.signatureTrusted)
-            assertEquals("2.0.0", qairt.wireVersion)
+            assertTrue(
+                "QAIRT wire_version must be SemVer 2.x.y",
+                DereferencedGrants.isCompatibleWireVersion(qairt.wireVersion),
+            )
             assertEquals("whisperbook-cast", qairt.adapterId)
-            assertEquals("2.0.0", qairt.adapterVersion)
+            assertTrue(
+                "QAIRT adapter_version must be 2.x.y",
+                DereferencedGrants.isCompatibleWireVersion(qairt.adapterVersion),
+            )
             assertTrue("htp profile advertised", "en-speaker-ranker-v2-htp" in qairt.profileIds)
             assertTrue("gpu profile advertised", "en-speaker-ranker-v2-gpu" in qairt.profileIds)
             assertTrue("Qualcomm licence gate enforced", qairt.licences.any { it.acceptanceRequired })

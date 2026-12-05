@@ -11,7 +11,7 @@ internal object VoiceRouting {
     const val SUPERTONIC_PROFILE = "supertonic3-v2"
     const val PIPER_PLUGIN_PROFILE = "piper-fr-v2"
     const val SYSTEM_TTS_PROFILE = "android-system-tts-v2"
-    const val ADAPTER_VERSION = "2.0.0"
+    const val ADAPTER_VERSION = "2.1.0"
 
     fun defaultAdapterVersion(module: String): String = ADAPTER_VERSION
 

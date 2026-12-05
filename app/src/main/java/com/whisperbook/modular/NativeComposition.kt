@@ -910,6 +910,17 @@ class NativeComposition(val context: Context) {
             grantDiscovery.discover(ArtifactReferences.scan(payload.toString().reader()), unheld)
         }
 
+    internal fun operationGrants(
+        operation: String,
+        payload: JSONObject,
+        unheld: (JSONObject) -> Boolean = { false },
+    ): List<JSONObject> =
+        NativeTiming.measure(context, "grants", operation = operation) {
+            DereferencedGrants.resolve(operation, payload, ::artifact) {
+                grantDiscovery.discover(ArtifactReferences.scan(payload.toString().reader()), unheld)
+            }
+        }
+
     fun objectFile(ref: JSONObject): File {
         val sha = ref.getString("sha256")
         require(sha.matches(Regex("[a-f0-9]{64}")))
@@ -1792,7 +1803,7 @@ class NativeComposition(val context: Context) {
         if (conductorFeatures == null) {
             val capabilities = conductorCapabilities()
             val v2Builtins =
-                if (capabilities.optString("wire_version") == "2.0.0")
+                if (DereferencedGrants.isCompatibleWireVersion(capabilities.optString("wire_version")))
                     setOf(
                         "conductor.snapshot.v2",
                         "conductor.chapter_selection.v1",
@@ -1947,7 +1958,7 @@ class NativeComposition(val context: Context) {
                 .put("timings", JSONArray(timings))
                 .put("format", effectiveFormat)
                 .put("metadata", JSONObject().put("title", title).put("author", "Whisperbook"))
-        val grants = closure(scripts + takes + timings)
+        val grants = operationGrants("voice.export", payload)
         val packs = ModelPacks(context)
         val voiceProfile =
             if (packs.installed("voice")) packs.profile("voice", JSONObject())
@@ -2250,12 +2261,13 @@ class NativeComposition(val context: Context) {
         ): JSONObject {
             requireActiveImport()
             importAttempt?.let { reportDocumentImport(it, operation, chapter = chapter) }
+            val stepGrants = DereferencedGrants.resolve(operation, payload, ::artifact) { all }
             val outputs =
                 invoke(
                     module,
                     operation,
                     payload,
-                    all,
+                    stepGrants,
                     route = route,
                     localScope = bookId,
                     pinnedProfile = if (module == "cast") castProfile else null,
@@ -2767,15 +2779,18 @@ class NativeComposition(val context: Context) {
                 ?: chapterSlice(artifact(book.getJSONObject("reading_ref")), chapterId).also {
                     grants.add(it)
                 }
+        val attrPayload =
+            JSONObject()
+                .put("chapter_slice", sliceRef)
+                .put("segmentation", chapter.getJSONObject("segmentation"))
+                .put("cast_candidates", book.getJSONObject("candidates"))
+        val attrGrants = operationGrants("cast.attribute", attrPayload)
         val output =
             invoke(
                 "cast",
                 "cast.attribute",
-                JSONObject()
-                    .put("chapter_slice", sliceRef)
-                    .put("segmentation", chapter.getJSONObject("segmentation"))
-                    .put("cast_candidates", book.getJSONObject("candidates")),
-                grants,
+                attrPayload,
+                attrGrants,
                 pinnedProfile = profile,
                 route = route,
                 localScope = bookId,

@@ -614,8 +614,15 @@ class PreparationService : Service() {
             // grants.dereferenced.v1 is an advertised capability, never a required feature.
             val features = PlanSemantics.requiredFeatures(operation)
             if (windowPath) operationStatus("Checking saved inputs", "host.grants.$operation")
-            val inputs = if (directWindowGrants) listOf("reading_book", "segmentation", "attribution", "voice_assignment").map { payload.getJSONObject(it) }
-                else if (windowPath) composition.operationGrants(payload, unheld) else all
+            val inputs =
+                if (directWindowGrants) {
+                    listOf("reading_book", "segmentation", "attribution", "voice_assignment")
+                        .map { payload.getJSONObject(it) }
+                } else if (windowPath) {
+                    composition.operationGrants(operation, payload, unheld)
+                } else {
+                    DereferencedGrants.resolve(operation, payload, composition::artifact) { all }
+                }
             val output =
                 composition.invoke(
                     module,
@@ -634,7 +641,7 @@ class PreparationService : Service() {
             return output
         }
         fun prepareVoice(operation: String, payload: JSONObject, voiceSettings: JSONObject = settings): () -> List<JSONObject> =
-            composition.preparedInvocation("voice", operation, payload, composition.operationGrants(payload, unheld), voiceSettings, executionProfile, bookRoute, book.getString("id"))
+            composition.preparedInvocation("voice", operation, payload, composition.operationGrants(operation, payload, unheld), voiceSettings, executionProfile, bookRoute, book.getString("id"))
         if (windowPath) {
             book.put("voices", JSONArray(voices.map {
                 JSONObject().put("name", it.name).put("language", it.language).put("label", it.label)

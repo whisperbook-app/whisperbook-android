@@ -6,8 +6,8 @@ import org.junit.Test
 class VoiceReadingPolicyTest {
     @Test
     fun v2VoiceAlwaysUsesBuiltInEnfrReadingV2() {
-        assertEquals("enfr-reading-v2", VoiceReadingPolicy.textNormalization(null, "supertonic3-v2", "2.0.0"))
-        assertEquals("enfr-reading-v2", VoiceReadingPolicy.textNormalization("anything", "android-system-tts-v2", "2.0.0"))
+        assertEquals("enfr-reading-v2", VoiceReadingPolicy.textNormalization(null, "supertonic3-v2", "2.1.0"))
+        assertEquals("enfr-reading-v2", VoiceReadingPolicy.textNormalization("anything", "android-system-tts-v2", "2.1.0"))
     }
 
     @Test

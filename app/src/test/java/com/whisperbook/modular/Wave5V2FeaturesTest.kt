@@ -126,9 +126,9 @@ class Wave5V2FeaturesTest {
     fun pluginDiscoveryParsesCapabilitiesAndEnforcesLicenceAcceptance() {
         val caps =
             JSONObject()
-                .put("wire_version", "2.0.0")
+                .put("wire_version", "2.1.0")
                 .put("adapter_id", "whisperbook-cast-qairt")
-                .put("adapter_version", "2.0.0")
+                .put("adapter_version", "2.1.0")
                 .put(
                     "operations",
                     JSONArray().put(
@@ -171,8 +171,115 @@ class Wave5V2FeaturesTest {
         val accepted = unaccepted.copy(accepted = true)
         assertTrue(accepted.usable)
 
+        // SemVer major-2 compatibility: 2.0.x plugins remain usable on v2.1 Core!
+        val v20Plugin = unaccepted.copy(wireVersion = "2.0.0", accepted = true)
+        assertTrue(v20Plugin.usable)
+
         val wrongWire = unaccepted.copy(wireVersion = "1.0.0", accepted = true)
         assertFalse(wrongWire.usable)
+        val v3Wire = unaccepted.copy(wireVersion = "3.0.0", accepted = true)
+        assertFalse(v3Wire.usable)
+    }
+
+    @Test
+    fun dereferencedGrantsAvoidMentionClosuresAndRawBooks() {
+        fun mkRef(schema: String, hexDigit: String) =
+            JSONObject()
+                .put("schema_id", schema)
+                .put("schema_version", 2)
+                .put("sha256", hexDigit.repeat(64))
+                .put("byte_length", 128)
+                .put("media_type", "application/json")
+
+        assertTrue(DereferencedGrants.isCompatibleWireVersion("2.0.0"))
+        assertTrue(DereferencedGrants.isCompatibleWireVersion("2.1.0"))
+        assertTrue(DereferencedGrants.isCompatibleWireVersion("2.14.3-rc1"))
+        assertFalse(DereferencedGrants.isCompatibleWireVersion("1.9.0"))
+        assertFalse(DereferencedGrants.isCompatibleWireVersion("3.0.0"))
+
+        val castRef = mkRef("whisperbook.cast_candidates", "a")
+        val libRef = mkRef("whisperbook.voice_library", "b")
+        val mention1 = mkRef("whisperbook.mention_set", "c")
+        val slice1 = mkRef("whisperbook.chapter_slice", "d")
+        val seg1 = mkRef("whisperbook.segmentation", "e")
+        val rbRef = mkRef("whisperbook.reading_book", "1")
+        val vaRef = mkRef("whisperbook.voice_assignment", "2")
+        val scriptRef = mkRef("whisperbook.script", "3")
+        val pronRef = mkRef("whisperbook.pronunciation_intents", "4")
+        val rrRef = mkRef("whisperbook.render_request", "5")
+        val takeRef = mkRef("whisperbook.take", "6")
+        val audioRef = mkRef("whisperbook.audio_bytes", "7").put("media_type", "audio/ogg")
+
+        val docs =
+            mapOf(
+                castRef.getString("sha256") to JSONObject().put("mention_sets", JSONArray().put(mention1)),
+                scriptRef.getString("sha256") to
+                    JSONObject()
+                        .put("reading_book", rbRef)
+                        .put("voice_assignment", vaRef)
+                        .put("pronunciations", pronRef),
+                vaRef.getString("sha256") to JSONObject().put("voice_library", libRef),
+                takeRef.getString("sha256") to
+                    JSONObject().put("audio", audioRef).put("render_request", rrRef),
+                rrRef.getString("sha256") to JSONObject().put("script", scriptRef),
+            )
+        val loader: (JSONObject) -> JSONObject = { ref -> docs.getValue(ref.getString("sha256")) }
+        val neverFallback: () -> List<JSONObject> = { error("should not fall back to closure") }
+
+        // voice.suggest: ONLY [cast_candidates, voice_library], NEVER mention_sets!
+        val suggestGrants =
+            DereferencedGrants.resolve(
+                "voice.suggest",
+                JSONObject().put("cast_candidates", castRef).put("voice_library", libRef),
+                { error("voice.suggest must not dereference cast_candidates") },
+                neverFallback,
+            )
+        assertEquals(setOf("a".repeat(64), "b".repeat(64)), suggestGrants.map { it.getString("sha256") }.toSet())
+
+        // cast.attribute: direct + cast_candidates.mention_sets
+        val attrGrants =
+            DereferencedGrants.resolve(
+                "cast.attribute",
+                JSONObject()
+                    .put("chapter_slice", slice1)
+                    .put("segmentation", seg1)
+                    .put("cast_candidates", castRef),
+                loader,
+                neverFallback,
+            )
+        assertEquals(
+            setOf("d".repeat(64), "e".repeat(64), "a".repeat(64), "c".repeat(64)),
+            attrGrants.map { it.getString("sha256") }.toSet(),
+        )
+
+        // voice.render: script + reading_book + voice_assignment + voice_library + pronunciations
+        val renderGrants =
+            DereferencedGrants.resolve(
+                "voice.render",
+                JSONObject().put("script", scriptRef).put("utterance_id", "u-0"),
+                loader,
+                neverFallback,
+            )
+        assertEquals(
+            setOf("3".repeat(64), "1".repeat(64), "2".repeat(64), "b".repeat(64), "4".repeat(64)),
+            renderGrants.map { it.getString("sha256") }.toSet(),
+        )
+
+        // voice.export: plural scripts + takes + render_request + audio + prepare_set
+        val exportGrants =
+            DereferencedGrants.resolve(
+                "voice.export",
+                JSONObject()
+                    .put("scripts", JSONArray().put(scriptRef))
+                    .put("takes", JSONArray().put(takeRef))
+                    .put("format", "m4b"),
+                loader,
+                neverFallback,
+            )
+        val exportShas = exportGrants.map { it.getString("sha256") }.toSet()
+        for (expected in listOf(scriptRef, rbRef, vaRef, libRef, pronRef, takeRef, rrRef, audioRef)) {
+            assertTrue("missing ${expected.getString("schema_id")}", expected.getString("sha256") in exportShas)
+        }
     }
 
     private fun buildSyntheticOggOpus(durationSeconds: Double, preSkip: Int = 312): ByteArray {
