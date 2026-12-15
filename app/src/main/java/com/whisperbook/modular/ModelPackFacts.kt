@@ -8,53 +8,51 @@ import com.whisperbook.modular.ui.PackWords
 import com.whisperbook.modular.ui.Packs
 
 /**
- * The pinned catalog's packs as the facts the model pages show ([PackFacts]). The titles and words
- * are the ones the earlier Offline models sheet used; only where they are shown changed.
+ * The pinned catalog's packs as the facts the model pages show ([PackFacts]).
+ * Driven directly from [ModelPacks.allPacks] (ADR 0030) so any newly added manifest under
+ * `assets/models/` renders without hardcoded per-model branches.
  */
 internal object ModelPackFacts {
     fun read(context: Context, packs: ModelPacks, npuDevice: Boolean, gpuDevice: Boolean): List<PackFacts> {
         val status = packs.status()
         val working = status.optString("state") in listOf("downloading", "importing")
         val running = working && packs.setupRunning()
-        return ModelPacks.MODULES.map { module ->
-            val catalog = packs.catalog(module)
-            val ranker = module in RANKERS
-            val bytes = packs.total(module)
+        val statusTarget = status.optString("module")
+        return packs.allPacks().map { pack ->
+            val ranker = pack.module in RANKERS
+            val bytes = pack.totalBytes
             val fits =
-                !((module == CastRouting.RANKER_NPU && !npuDevice) ||
-                    (module == CastRouting.RANKER_GPU && !gpuDevice))
+                !((pack.module == CastRouting.RANKER_NPU && !npuDevice) ||
+                    (pack.module == CastRouting.RANKER_GPU && !gpuDevice))
+            val matchesStatus = statusTarget == pack.packId || statusTarget == pack.module
             PackFacts(
-                id = module,
+                id = pack.packId,
                 title =
-                    when (module) {
-                        CastRouting.QWEN -> "Character understanding · Experimental"
-                        "voice" -> "Supertonic 3 neural voices"
-                        else -> catalog.getString("title")
+                    when {
+                        pack.module == CastRouting.QWEN -> "Character understanding · Experimental"
+                        pack.engineId == "supertonic3" -> "Supertonic 3 neural voices"
+                        else -> pack.title
                     },
                 kind =
                     when {
-                        module.startsWith("voice") -> PackKind.Voice
+                        pack.isVoice -> PackKind.Voice
                         ranker -> PackKind.Speakers
                         else -> PackKind.Characters
                     },
                 description =
-                    if (module == "voice")
+                    if (pack.engineId == "supertonic3")
                         "Supertonic 3 · English and French · 10 expressive neural voices"
-                    else catalog.getString("description"),
-                languages =
-                    when (module) {
-                        "voice", CastRouting.QWEN -> listOf("en", "fr")
-                        else -> listOf("en")
-                    },
+                    else pack.description,
+                languages = pack.languages,
                 bytes = bytes,
-                license = catalog.getString("license"),
-                files = catalog.getJSONArray("files").length(),
-                installed = packs.installed(module),
-                selected = packs.selected(module),
-                downloadable = packs.downloadable(module),
+                license = pack.license,
+                files = pack.files.size,
+                installed = packs.installed(pack.packId),
+                selected = packs.selected(pack.packId),
+                downloadable = pack.downloadable,
                 fitsPhone = fits,
                 setup =
-                    if (status.optString("module") != module) null
+                    if (!matchesStatus) null
                     else
                         PackSetup(
                             state = status.optString("state"),
@@ -62,7 +60,7 @@ internal object ModelPackFacts {
                             bytes = status.optLong("bytes"),
                             running = running,
                         ),
-                words = words(context, module, ranker, fits, catalog.getJSONArray("files").length(), bytes),
+                words = words(context, pack, ranker, fits, pack.files.size, bytes),
             )
         }
     }
@@ -71,13 +69,14 @@ internal object ModelPackFacts {
 
     private fun words(
         context: Context,
-        module: String,
+        pack: PackManifest,
         ranker: Boolean,
         fits: Boolean,
         files: Int,
         bytes: Long,
     ): PackWords {
-        val voice = module.startsWith("voice")
+        val voice = pack.isVoice
+        val module = pack.module
         return PackWords(
             note =
                 when {
@@ -88,13 +87,14 @@ internal object ModelPackFacts {
                     module == CastRouting.RANKER_GPU -> context.getString(R.string.pack_note_gpu)
                     module == CastRouting.RANKER_NPU -> context.getString(R.string.pack_note_npu)
                     ranker -> context.getString(R.string.pack_note_ranker)
+                    pack.requiresAcceptance -> "Requires accepting ${pack.license} terms before use."
                     else -> null
                 },
             use =
                 context.getString(
                     when {
-                        module == "voice" -> R.string.pack_use_voice_en
-                        module == "voice-fr" -> R.string.pack_use_voice_fr
+                        voice && pack.languages == listOf("fr") -> R.string.pack_use_voice_fr
+                        voice -> R.string.pack_use_voice_en
                         ranker -> R.string.pack_use_ranker
                         else -> R.string.pack_use_cast
                     }
@@ -110,8 +110,8 @@ internal object ModelPackFacts {
             missing = context.getString(if (voice) R.string.pack_missing_voice else R.string.pack_missing_cast),
             importHint =
                 when {
-                    module == "voice" -> context.getString(R.string.pack_import_voice_en)
-                    module == "voice-fr" -> context.getString(R.string.pack_import_voice_fr)
+                    voice && pack.languages == listOf("fr") -> context.getString(R.string.pack_import_voice_fr)
+                    voice -> context.getString(R.string.pack_import_voice_en)
                     ranker -> context.resources.getQuantityString(R.plurals.pack_import_ranker, files, files, Packs.size(bytes))
                     else -> context.getString(R.string.pack_import_cast)
                 },

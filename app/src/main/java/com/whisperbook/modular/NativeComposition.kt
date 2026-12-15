@@ -472,13 +472,7 @@ class NativeComposition(val context: Context) {
                     .filter { it.isFile }
                     .toList()
 
-            override fun modelDigests(): Set<String> {
-                val packs = ModelPacks(context)
-                return ModelPacks.MODULES.flatMap { module ->
-                        packs.refs(module).map { it.getString("sha256") }
-                    }
-                    .toSet()
-            }
+            override fun modelDigests(): Set<String> = ModelPacks(context).allDigests()
         }
 
     /**
@@ -893,8 +887,11 @@ class NativeComposition(val context: Context) {
                     book.optJSONObject("cast_profile")?.optJSONArray("model_assets")
                 )
             )
-        if (Stage.VOICE in remote)
-            pin(catalogPacks.refs(VoiceRouting.moduleForLanguage(book.getString("language"))))
+        if (Stage.VOICE in remote) {
+            val lang = book.getString("language")
+            val activePack = catalogPacks.activeVoicePack(lang) ?: catalogPacks.packOrNull("voice")
+            if (activePack != null) pin(activePack.refs)
+        }
         if (pinned.isEmpty()) return { false }
         return { ref ->
             ref.optString("sha256") to ref.optLong("byte_length", -1) in pinned &&
@@ -1157,13 +1154,18 @@ class NativeComposition(val context: Context) {
                 language,
                 paired.second,
                 castLocal = castModule != null && packs.installed(castModule),
-                voiceLocal = packs.installed(VoiceRouting.moduleForLanguage(language)),
+                voiceLocal =
+                    packs.activeVoicePack(language)?.let { packs.installed(it.packId) }
+                        ?: packs.installed(VoiceRouting.moduleForLanguage(language)),
                 castHeld =
                     RemoteImport.castModule(language) {
                         facts.holds(packs.pinnedProfile(it, JSONObject()))
                     } != null,
                 voiceHeld =
-                    language == "en" && facts.holds(packs.pinnedProfile("voice", JSONObject())),
+                    language == "en" &&
+                        packs.modelCatalog.voicePacks(language).any { pack ->
+                            facts.holds(packs.pinnedProfile(pack.packId, JSONObject()))
+                        },
             )
         } catch (e: java.util.concurrent.CancellationException) {
             throw e
@@ -2427,13 +2429,14 @@ class NativeComposition(val context: Context) {
         requireActiveImport()
         val existing = runCatching { observeForUi(bookId) }.getOrNull()
         VoiceReadingPolicy.profileToOpen(existing) {
-                if (
-                    RemoteProfiles.catalogOnly(route, Stage.VOICE) ||
-                        ModelPacks(context).selected(VoiceRouting.moduleForLanguage(language))
-                )
-                    ModelPacks(context)
-                        .pinnedProfile(VoiceRouting.moduleForLanguage(language), JSONObject())
-                else baselineProfile("voice", JSONObject())
+                val packs = ModelPacks(context)
+                val activeVoice = packs.activeVoicePack(language)
+                when {
+                    activeVoice != null -> packs.pinnedProfile(activeVoice.packId, JSONObject())
+                    RemoteProfiles.catalogOnly(route, Stage.VOICE) ->
+                        packs.pinnedProfile(VoiceRouting.moduleForLanguage(language), JSONObject())
+                    else -> baselineProfile("voice", JSONObject())
+                }
             }
             ?.let { profile ->
                 command(

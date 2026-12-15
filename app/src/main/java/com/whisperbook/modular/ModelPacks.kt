@@ -19,110 +19,95 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * Host-side model pack pinning, installation, uninstall, and status for the pure permissive Core
- * APK (ADR 0024). Inference stays in each native processor or optional external plugin APK.
+ * Host-side multi-pack model library pinning, installation, uninstall, and status for the pure
+ * permissive Core APK (ADR 0024 + ADR 0030).
+ *
+ * Dynamically discovers every pack manifest under `assets/models/`, keyed canonically by
+ * `pack_id` while accepting legacy module aliases (`"voice"`, `"cast"`, `"cast-ranker"`) for
+ * seamless v2.0/v2.1 migration.
  */
 class ModelPacks(private val context: Context) {
     private val host = NativeComposition(context)
     private val home = File(host.home, "models").apply { mkdirs() }
     val statusFile = File(home, "setup.json")
 
-    fun catalog(module: String): JSONObject {
-        require(module in MODULES) { "Unknown core model pack: $module" }
-        return JSONObject(
-            context.assets.open("models/$module.json").bufferedReader().use { it.readText() }
-        )
+    internal val modelCatalog: ModelCatalog by lazy {
+        val names =
+            context.assets
+                .list("models")
+                .orEmpty()
+                .filter { it.endsWith(".json") }
+                .sorted()
+        val raw =
+            names.map { name ->
+                context.assets.open("models/$name").bufferedReader().use { it.readText() }
+            }
+        ModelCatalog.fromJsonStrings(raw)
     }
 
-    fun refs(module: String): List<JSONObject> {
-        val files = catalog(module).getJSONArray("files")
-        return (0 until files.length()).map { files.getJSONObject(it).getJSONObject("artifact") }
+    private val selectionStore by lazy { PackSelectionStore(modelCatalog, File(home, "selection.json")) }
+    private val installStore by lazy {
+        PackInstallStore(modelCatalog, home, host.store) { json ->
+            NativeComposition.digest(NativeComposition.canonical(json).toByteArray())
+        }
     }
+
+    internal fun allPacks(): List<PackManifest> = modelCatalog.packs
+
+    internal fun packOrNull(idOrAlias: String): PackManifest? = modelCatalog.find(idOrAlias)
+
+    fun hasPack(idOrAlias: String): Boolean = modelCatalog.find(idOrAlias) != null
+
+    internal fun activeVoicePack(language: String): PackManifest? = selectionStore.activeVoicePack(language)
+
+    fun selectVoiceForLanguage(language: String, packIdOrNull: String?) {
+        selectionStore.selectVoiceForLanguage(language, packIdOrNull, NativeComposition::atomic)
+    }
+
+    internal fun packForProfile(profileId: String): PackManifest? = modelCatalog.findByProfileId(profileId)
+
+    fun allDigests(): Set<String> = modelCatalog.allDigests()
+
+    fun catalog(module: String): JSONObject = JSONObject(modelCatalog.require(module).raw.toString())
+
+    fun refs(module: String): List<JSONObject> = modelCatalog.require(module).refs
 
     /** Whether the pair names a model file of any bundled catalog (see `assets/models/`). */
     fun catalogAsset(sha256: String, byteLength: Long): Boolean =
-        MODULES.any { module ->
-            refs(module).any {
-                it.getString("sha256") == sha256 && it.getLong("byte_length") == byteLength
-            }
-        }
+        modelCatalog.containsAsset(sha256, byteLength)
 
-    fun total(module: String) = refs(module).sumOf { it.getLong("byte_length") }
+    fun total(module: String): Long = modelCatalog.require(module).totalBytes
 
-    fun selected(module: String): Boolean {
-        if (module !in MODULES) return false
-        return runCatching {
-                val value = JSONObject(File(home, "selection.json").readText())
-                value.optBoolean(module, module == "voice")
-            }
-            .getOrDefault(module == "voice")
-    }
+    fun selected(module: String): Boolean = selectionStore.isSelected(module)
 
     fun select(module: String, neural: Boolean) {
-        if (module !in MODULES) return
-        val file = File(home, "selection.json")
-        val value = runCatching { JSONObject(file.readText()) }.getOrDefault(JSONObject())
-        NativeComposition.atomic(file, value.put(module, neural).toString().toByteArray())
+        selectionStore.select(module, neural, NativeComposition::atomic)
     }
 
-    fun installed(module: String): Boolean {
-        if (module !in MODULES) return false
-        val pack = catalog(module)
-        val marker = File(home, "$module.installed")
-        return marker.exists() &&
-            marker.readText() ==
-                NativeComposition.digest(NativeComposition.canonical(pack).toByteArray()) &&
-            refs(module).all {
-                File(host.store, "objects/${it.getString("sha256")}").length() ==
-                    it.getLong("byte_length")
-            }
-    }
+    fun installed(module: String): Boolean = installStore.isInstalled(module)
 
     /** Uninstalls a downloaded model pack and frees its CAS blobs if no other pack references them. */
     fun uninstall(module: String): Long {
-        if (module !in MODULES) return 0L
-        File(home, "$module.installed").delete()
-        val otherShas =
-            MODULES.filter { it != module && installed(it) }
-                .flatMap { refs(it) }
-                .map { it.getString("sha256") }
-                .toSet()
-        var freed = 0L
-        refs(module).forEach { ref ->
-            val sha = ref.getString("sha256")
-            File(home, "$sha.part").delete()
-            File(home, "$sha.import").delete()
-            if (sha !in otherShas) {
-                val obj = objectFile(ref)
-                if (obj.isFile) {
-                    val len = obj.length()
-                    if (obj.delete()) freed += len
-                }
-            }
-        }
-        report(module, "removed", "Model pack removed", 0L)
+        val pack = modelCatalog.find(module) ?: return 0L
+        val freed = installStore.uninstall(pack.packId)
+        report(pack.packId, "removed", "Model pack removed", 0L)
         return freed
     }
 
     fun profile(module: String, settings: JSONObject): JSONObject {
-        check(installed(module)) {
-            "This story needs ${catalog(module).getString("title")} first. You will find it in Settings, under Offline models."
+        val pack = modelCatalog.require(module)
+        check(installed(pack.packId)) {
+            "This story needs ${pack.title} first. You will find it in Settings, under Offline models."
         }
-        if (module == "voice") configureVoiceRuntime()
-        return pinnedProfile(module, settings)
+        if (pack.isVoice) configureVoiceRuntime(pack)
+        return pinnedProfile(pack.packId, settings)
     }
 
     /** Whether any local Cast pack is switched on for new imports. */
-    fun localCastSelected() = CastRouting.MODULES.any { selected(it) }
+    fun localCastSelected() = modelCatalog.packs.any { !it.isVoice && selected(it.packId) }
 
     /** Whether every file of the pack has a download source; until then it is imported. */
-    fun downloadable(module: String): Boolean {
-        if (module !in MODULES) return false
-        val files = catalog(module).getJSONArray("files")
-        return (0 until files.length()).all {
-            files.getJSONObject(it).optString("url").isNotEmpty()
-        }
-    }
+    fun downloadable(module: String): Boolean = modelCatalog.find(module)?.downloadable ?: false
 
     /**
      * Builds a Contracts v2.0 `ExecutionProfile` with strict separation between
@@ -130,19 +115,20 @@ class ModelPacks(private val context: Context) {
      * `accelerator` governed by [PipelineGovernor]).
      */
     fun pinnedProfile(module: String, settings: JSONObject): JSONObject {
-        val pack = catalog(module)
+        val manifest = modelCatalog.require(module)
+        val pack = manifest.raw
         val merged =
             JSONObject(
                 (pack.optJSONObject("semantic_settings") ?: pack.optJSONObject("settings") ?: JSONObject())
                     .toString()
             )
-        if (module == "voice") {
+        if (manifest.isVoice) {
             merged.put(
                 "text_normalization",
                 NativeComposition.voiceTextNormalization(
                     host.store.path,
-                    pack.getString("profile_id"),
-                    VoiceRouting.defaultAdapterVersion(module),
+                    manifest.profileId,
+                    VoiceRouting.defaultAdapterVersion(manifest.module),
                 ),
             )
         }
@@ -157,36 +143,44 @@ class ModelPacks(private val context: Context) {
         val accelerator = baseHints?.optString("accelerator")?.takeIf { it.isNotEmpty() } ?: "cpu"
         val hints = PipelineGovernor.of(context).runtimeHints(accelerator = accelerator, baseThreads = baseThreads)
         return JSONObject()
-            .put("profile_id", pack.getString("profile_id"))
+            .put("profile_id", manifest.profileId)
             .put(
                 "adapter_id",
                 when {
-                    module == "voice" -> "whisperbook-voice"
-                    module in CastRouting.MODULES -> "whisperbook-cast"
-                    else -> "whisperbook-$module"
+                    manifest.isVoice -> "whisperbook-voice"
+                    manifest.module in CastRouting.MODULES -> "whisperbook-cast"
+                    else -> "whisperbook-${manifest.module}"
                 },
             )
-            .put("adapter_version", VoiceRouting.defaultAdapterVersion(module))
-            .put("model_assets", JSONArray(refs(module)))
+            .put("adapter_version", VoiceRouting.defaultAdapterVersion(manifest.module))
+            .put("model_assets", JSONArray(manifest.refs))
             .put("semantic_settings", merged)
             .put("runtime_hints", hints)
     }
 
-    private fun configureVoiceRuntime() {
-        val library = "libsherpa-onnx-c-api.so"
-        val pins =
-            mapOf(
-                library to "0eadae93c4d595a26584d7eebde7b397b9a36d01eee3ebc7262e0d34df2fce10",
-                "libonnxruntime.so" to
-                    "33847ad43bffe204699fd4a27f7f3603452a8cdaf2f9a44983a0bc31ffcf2da1",
-            )
-        writeRuntime(
-            catalog("voice").getString("profile_id"),
-            "2.0.1",
-            library,
-            pins,
-            "The neural speech runtime is missing or incompatible. Reinstall this app.",
-        )
+    private fun configureVoiceRuntime(pack: PackManifest) {
+        when (pack.runtime) {
+            "sherpa-onnx" -> {
+                val library = "libsherpa-onnx-c-api.so"
+                val pins =
+                    mapOf(
+                        library to "0eadae93c4d595a26584d7eebde7b397b9a36d01eee3ebc7262e0d34df2fce10",
+                        "libonnxruntime.so" to
+                            "33847ad43bffe204699fd4a27f7f3603452a8cdaf2f9a44983a0bc31ffcf2da1",
+                    )
+                writeRuntime(
+                    pack.profileId,
+                    pack.runtimeVersion.ifEmpty { "2.0.1" },
+                    library,
+                    pins,
+                    "The neural speech runtime is missing or incompatible. Reinstall this app.",
+                )
+            }
+            // Built-in pure-Rust runtimes (e.g. `ptts` Phonon) link directly into
+            // `libwhisperbook_voice.so` and need no external `.so` runtime manifest.
+            "ptts", "builtin", "" -> Unit
+            else -> Unit
+        }
     }
 
     private fun writeRuntime(
@@ -238,13 +232,16 @@ class ModelPacks(private val context: Context) {
         done: Long = 0,
         onStatus: ((JSONObject) -> Unit)? = null,
     ) {
+        val resolved = modelCatalog.find(module)
+        val canonicalId = resolved?.packId ?: module
         val payload =
             JSONObject()
-                .put("module", module)
+                .put("module", canonicalId)
+                .put("legacy_module", resolved?.module ?: module)
                 .put("state", state)
                 .put("message", message)
                 .put("bytes", done)
-                .put("total", if (module in MODULES) total(module) else 0L)
+                .put("total", resolved?.totalBytes ?: 0L)
                 .put("updated_at", System.currentTimeMillis())
         NativeComposition.atomic(statusFile, payload.toString().toByteArray())
         onStatus?.invoke(payload)
@@ -266,18 +263,15 @@ class ModelPacks(private val context: Context) {
     }
 
     fun verifyAndActivate(module: String, onStatus: ((JSONObject) -> Unit)? = null) {
-        refs(module).forEach {
+        val pack = modelCatalog.require(module)
+        pack.refs.forEach {
             check(valid(objectFile(it), it)) {
                 "The model pack is incomplete. Import every file or resume the download."
             }
         }
-        if (module == "voice") configureVoiceRuntime()
-        NativeComposition.atomic(
-            File(home, "$module.installed"),
-            NativeComposition.digest(NativeComposition.canonical(catalog(module)).toByteArray())
-                .toByteArray(),
-        )
-        report(module, "ready", "Installed and verified · ready offline", total(module), onStatus)
+        if (pack.isVoice) configureVoiceRuntime(pack)
+        installStore.markInstalled(pack.packId, NativeComposition::atomic)
+        report(pack.packId, "ready", "Installed and verified · ready offline", pack.totalBytes, onStatus)
     }
 
     private fun copyBounded(
@@ -310,7 +304,11 @@ class ModelPacks(private val context: Context) {
         isCancelled: () -> Boolean = { false },
         onStatus: ((JSONObject) -> Unit)? = null,
     ) {
-        val files = catalog(module).getJSONArray("files")
+        val pack = modelCatalog.require(module)
+        check(pack.downloadable) {
+            "This pack is not published for direct download. Import it from local files instead."
+        }
+        val files = pack.raw.getJSONArray("files")
         var completed = 0L
         var lastUpdate = 0L
         for (i in 0 until files.length()) {
@@ -442,7 +440,7 @@ class ModelPacks(private val context: Context) {
             context.contentResolver.openInputStream(uri)
                 ?: error("This model pack could not be opened.")
         if (
-            module == "cast" &&
+            expected.size == 1 &&
                 context.contentResolver.getType(uri) !in
                     listOf("application/zip", "application/x-zip-compressed")
         ) {
@@ -535,8 +533,9 @@ class ModelSetupService : Service() {
             scope.coroutineContext.cancelChildren()
             return START_NOT_STICKY
         }
-        val module = intent?.getStringExtra("module") ?: return START_NOT_STICKY
-        if (module !in ModelPacks.MODULES) return START_NOT_STICKY
+        val rawModule = intent?.getStringExtra("module") ?: return START_NOT_STICKY
+        val pack = ModelPacks(this).packOrNull(rawModule) ?: return START_NOT_STICKY
+        val module = pack.packId
         val uri = intent.getStringExtra("uri")
         if (queue.none { it.module == module } && activeModule != module) {
             queue.add(Request(module, uri))
@@ -623,7 +622,7 @@ class ModelSetupService : Service() {
         if (running.get()) {
             val packs = ModelPacks(this)
             val module = activeModule ?: packs.status().optString("module")
-            if (module in ModelPacks.MODULES)
+            if (packs.hasPack(module))
                 packs.report(
                     module,
                     "error",
