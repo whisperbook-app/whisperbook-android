@@ -392,7 +392,7 @@ class MainActivity : ComponentActivity() {
             storyOpened++
             return
         }
-        val leavingWasPreparing = leaving != null && preparing(leaving.getString("id"))
+        val pausedBook = leaving?.takeIf { preparing(it.getString("id")) }
         stopService(Intent(this, PreparationService::class.java))
         ChapterPipeline.cancelImport(composition)
         controller?.stop()
@@ -406,15 +406,15 @@ class MainActivity : ComponentActivity() {
                 val resume =
                     runCatching { JSONObject(paused.readText()).getString("book_id") == id }
                         .getOrDefault(false)
-                if (leavingWasPreparing && leaving != null) {
+                if (pausedBook != null) {
                     NativeComposition.atomic(
                         paused,
-                        JSONObject().put("book_id", leaving.getString("id")).toString().toByteArray(),
+                        JSONObject().put("book_id", pausedBook.getString("id")).toString().toByteArray(),
                     )
                     pausedNote =
                         getString(
                             R.string.paused_preparation,
-                            storyTitle(leaving.optString("name"), leaving.optString("title")),
+                            storyTitle(pausedBook.optString("name"), pausedBook.optString("title")),
                         )
                 } else if (resume) paused.delete()
                 // The story that was left while it got ready carries on where it stopped.

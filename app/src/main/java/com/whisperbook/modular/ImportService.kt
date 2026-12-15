@@ -384,7 +384,14 @@ class ImportService : Service() {
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        if (level >= TRIM_MEMORY_RUNNING_LOW) {
+        val shouldTrim =
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                level >= TRIM_MEMORY_UI_HIDDEN
+            } else {
+                @Suppress("DEPRECATION")
+                level >= TRIM_MEMORY_RUNNING_LOW
+            }
+        if (shouldTrim) {
             runCatching { NativeBridge.releaseModels("cast") }
         }
     }

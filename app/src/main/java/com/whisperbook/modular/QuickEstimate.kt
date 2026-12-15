@@ -205,6 +205,7 @@ internal class QuickEstimate(
                 continuation.invokeOnCancellation { engine.stop() }
                 val params =
                     Bundle().apply {
+                        @Suppress("DEPRECATION")
                         putString(TextToSpeech.Engine.KEY_FEATURE_NETWORK_SYNTHESIS, "false")
                     }
                 if (engine.synthesizeToFile(text, params, file, id) != TextToSpeech.SUCCESS)
