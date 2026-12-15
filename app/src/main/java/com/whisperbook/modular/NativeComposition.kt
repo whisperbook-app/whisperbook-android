@@ -2,42 +2,13 @@ package com.whisperbook.modular
 
 import android.content.Context
 import java.io.File
+import java.io.FileOutputStream
+import java.io.InputStream
 import java.security.MessageDigest
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicLong
 import org.json.JSONArray
 import org.json.JSONObject
-
-object NativeBridge {
-    init {
-        System.loadLibrary("whisperbook_bridge")
-    }
-
-    external fun call(module: String, path: String, request: String): String
-
-    /** A processor's warm-up for a coming call (Cast's `wb_cast_warm`); writes nothing. */
-    external fun warm(module: String, path: String, request: String): String
-
-    /** Times one of the quick estimate's probes (Cast's `wb_cast_probe`); reads no store, writes nothing. */
-    external fun probe(request: String): String
-
-    private val conductorRoundTripLock = Any()
-
-    fun <T> conductorRoundTrip(action: () -> T): T =
-        synchronized(conductorRoundTripLock) { action() }
-
-    external fun callDocument(
-        path: String,
-        request: String,
-        observer: NativeDocumentObserver,
-    ): String
-}
-
-interface NativeDocumentObserver {
-    fun onEvent(event: String)
-
-    fun isCancelled(): Boolean
-}
 
 /**
  * Composition and local artifact resolution only. Processor semantics remain behind their C ABI.
@@ -682,12 +653,7 @@ class NativeComposition(val context: Context) {
                         pinnedProfile = baselineProfile("cast", JSONObject()),
                         route = StageRoute.parse(book.optJSONObject("route")),
                         localScope = bookId,
-                        // The same version as the book's candidates: with genders only if they have
-                        // them.
-                        requiredFeatures =
-                            if (originalRef.optInt("schema_version") == 2)
-                                listOf(VoiceGenders.FEATURE)
-                            else emptyList(),
+                        requiredFeatures = emptyList(),
                     )
                     .first { it.getString("schema_id") == "whisperbook.cast_candidates" }
             grants.addAll(closure(proposal))
@@ -866,10 +832,7 @@ class NativeComposition(val context: Context) {
                     pinnedProfile = baselineProfile("cast", JSONObject()),
                     route = StageRoute.parse(book.optJSONObject("route")),
                     localScope = bookId,
-                    requiredFeatures =
-                        if (originalRef.optInt("schema_version") == 2)
-                            listOf(VoiceGenders.FEATURE)
-                        else emptyList(),
+                    requiredFeatures = emptyList(),
                 )
                 .first { it.getString("schema_id") == "whisperbook.cast_candidates" }
         grants.addAll(closure(proposal))
@@ -947,6 +910,17 @@ class NativeComposition(val context: Context) {
             grantDiscovery.discover(ArtifactReferences.scan(payload.toString().reader()), unheld)
         }
 
+    internal fun operationGrants(
+        operation: String,
+        payload: JSONObject,
+        unheld: (JSONObject) -> Boolean = { false },
+    ): List<JSONObject> =
+        NativeTiming.measure(context, "grants", operation = operation) {
+            DereferencedGrants.resolve(operation, payload, ::artifact) {
+                grantDiscovery.discover(ArtifactReferences.scan(payload.toString().reader()), unheld)
+            }
+        }
+
     fun objectFile(ref: JSONObject): File {
         val sha = ref.getString("sha256")
         require(sha.matches(Regex("[a-f0-9]{64}")))
@@ -973,7 +947,7 @@ class NativeComposition(val context: Context) {
     ): List<JSONObject> =
         NativeTiming.measure(context, "closure") { grantDiscovery.discover(roots, unheld) }
 
-    fun put(bytes: ByteArray, schema: String, media: String, version: Int = 1): JSONObject {
+    fun put(bytes: ByteArray, schema: String, media: String, version: Int = 2): JSONObject {
         val sha = digest(bytes)
         val file = File(store, "objects/$sha")
         if (!file.exists()) atomic(file, bytes)
@@ -990,6 +964,46 @@ class NativeComposition(val context: Context) {
             .put("byte_length", bytes.size)
     }
 
+    /** Streams an artifact directly into CAS while hashing incrementally (zero full-file heap copy). */
+    fun putStream(input: InputStream, schema: String, media: String, version: Int = 2): JSONObject {
+        val objectsDir = File(store, "objects").apply { mkdirs() }
+        val temp = File(objectsDir, ".stream.${UUID.randomUUID()}.tmp")
+        val md = MessageDigest.getInstance("SHA-256")
+        var total = 0L
+        try {
+            input.use { src ->
+                FileOutputStream(temp).use { out ->
+                    val buf = ByteArray(64 * 1024)
+                    while (true) {
+                        val n = src.read(buf)
+                        if (n < 0) break
+                        md.update(buf, 0, n)
+                        out.write(buf, 0, n)
+                        total += n
+                    }
+                    out.flush()
+                    out.fd.sync()
+                }
+            }
+            val sha = md.digest().joinToString("") { "%02x".format(it) }
+            val dest = File(objectsDir, sha)
+            if (!dest.exists()) {
+                check(temp.renameTo(dest)) { "Could not commit streamed CAS object." }
+            } else {
+                temp.delete()
+                dest.setLastModified(System.currentTimeMillis())
+            }
+            return JSONObject()
+                .put("schema_id", schema)
+                .put("schema_version", version)
+                .put("sha256", sha)
+                .put("media_type", media)
+                .put("byte_length", total)
+        } finally {
+            if (temp.exists()) temp.delete()
+        }
+    }
+
     /** Writes a JSON artifact under the version it states, which its reference must name too. */
     fun putJson(value: JSONObject): JSONObject =
         put(
@@ -998,6 +1012,56 @@ class NativeComposition(val context: Context) {
             "application/json",
             jsonVersion(value),
         )
+
+    /**
+     * Projects one chapter from [readingData] into a normative Contracts v2.0
+     * `whisperbook.chapter_slice` artifact matching `whisperbook-conductor/src/analysis.rs`
+     * byte-for-byte (ADR 0023 O(chapter) memory).
+     */
+    internal fun chapterSlice(readingData: JSONObject, chapterId: String): JSONObject {
+        val chapters = readingData.getJSONArray("chapters")
+        var target: JSONObject? = null
+        for (i in 0 until chapters.length()) {
+            val c = chapters.getJSONObject(i)
+            if (c.getString("chapter_id") == chapterId) {
+                target = c
+                break
+            }
+        }
+        val chapter = target ?: error("Chapter not found in reading_book: $chapterId")
+        val blockIds = chapter.getJSONArray("block_ids")
+        val wanted = HashSet<String>(blockIds.length())
+        for (i in 0 until blockIds.length()) wanted.add(blockIds.getString(i))
+        val byId = HashMap<String, JSONObject>(wanted.size)
+        val allBlocks = readingData.getJSONArray("blocks")
+        for (i in 0 until allBlocks.length()) {
+            val b = allBlocks.getJSONObject(i)
+            val id = b.getString("block_id")
+            if (id in wanted) byId[id] = b
+        }
+        val projected = JSONArray()
+        val sliceKeys =
+            listOf("block_id", "text", "role", "language", "language_ranges", "style_ranges")
+        for (i in 0 until blockIds.length()) {
+            val id = blockIds.getString(i)
+            val src = byId[id] ?: error("Chapter $chapterId names absent block $id")
+            val item = JSONObject()
+            for (k in sliceKeys) {
+                if (src.has(k) && !src.isNull(k)) item.put(k, src.get(k))
+            }
+            projected.put(item)
+        }
+        return putJson(
+            JSONObject()
+                .put("schema_id", "whisperbook.chapter_slice")
+                .put("schema_version", 2)
+                .put("chapter_id", chapterId)
+                .put("title", chapter.getString("title"))
+                .put("language", readingData.getString("language"))
+                .put("extent", "chapter")
+                .put("blocks", projected)
+        )
+    }
 
     /** Freeze one stage before a parallel region; execution performs no grant/catalog discovery. */
     internal fun preparedInvocation(
@@ -1328,19 +1392,29 @@ class NativeComposition(val context: Context) {
                 val executionProfile =
                     if (pinnedProfile != null)
                         JSONObject(pinnedProfile.toString()).apply {
-                            val merged = JSONObject(getJSONObject("settings").toString())
-                            settings.keys().forEach { merged.put(it, settings.get(it)) }
-                            put("settings", merged)
+                            val existingSem =
+                                optJSONObject("semantic_settings")
+                                    ?: optJSONObject("settings")
+                                    ?: JSONObject()
+                            val merged = JSONObject(existingSem.toString())
+                            settings.keys().forEach { key ->
+                                if (key != "num_threads" && key != "accelerator") {
+                                    merged.put(key, settings.get(key))
+                                }
+                            }
+                            remove("settings")
+                            put("semantic_settings", merged)
+                            if (local && module in setOf("voice", "cast")) {
+                                val accel =
+                                    when (optString("profile_id")) {
+                                        CastRouting.NPU_PROFILE -> "npu"
+                                        CastRouting.GPU_PROFILE -> "gpu"
+                                        else -> "cpu"
+                                    }
+                                put("runtime_hints", PipelineGovernor.of(context).runtimeHints(accelerator = accel))
+                            }
                         }
                     else if (local) profile(module, settings) else baselineProfile(module, settings)
-                // The library folder can move when the app is updated: name it again before the
-                // first
-                // NPU or GPU call of this process.
-                if (local)
-                    executionProfile.optString("profile_id").let {
-                        if (it == CastRouting.NPU_PROFILE || it == CastRouting.GPU_PROFILE)
-                            ModelPacks(context).ensureCastRuntime(it)
-                    }
                 val granted =
                     (inputs +
                             (executionProfile.getJSONArray("model_assets").let { array ->
@@ -1355,7 +1429,7 @@ class NativeComposition(val context: Context) {
                             "request",
                             JSONObject()
                                 .put("operation_id", operation)
-                                .put("operation_version", 1)
+                                .put("operation_version", 2)
                                 .put("payload", payload)
                                 .put("input_artifacts", JSONArray(granted))
                                 .put("required_features", JSONArray(requiredFeatures))
@@ -1408,7 +1482,7 @@ class NativeComposition(val context: Context) {
             }
             val waiter = serverWait
             val result = if (waiter != null) waiter.run(::routed) else routed()
-            if (module == "voice" && operation == "voice.synthesize") {
+            if (module == "voice" && operation in setOf("voice.synthesize", "voice.render")) {
                 val observations = result.optJSONArray("quality_observations")
                 val flagged =
                     ReaderLibrary.objects(observations).firstOrNull {
@@ -1512,7 +1586,7 @@ class NativeComposition(val context: Context) {
         knownHead?.let {
             require(
                 it.optString("view_type") == "conductor.book_head" &&
-                    it.optInt("schema_version") == 3 &&
+                    it.optInt("schema_version") == 2 &&
                     it.getString("book_id") == bookId
             )
         }
@@ -1565,14 +1639,14 @@ class NativeComposition(val context: Context) {
                 JSONObject()
                     .put("action", "head")
                     .put("book_id", bookId)
-                    .put("snapshot_versions", JSONArray().put(3))
+                    .put("snapshot_versions", JSONArray().put(2))
                     .put("max_bytes", WindowReader.MAX_BYTES),
                 bounded = true,
             )
             .also {
                 check(
                     it.optString("view_type") == "conductor.book_head" &&
-                        it.optInt("schema_version") == 3
+                        it.optInt("schema_version") == 2
                 )
                 check(it.has("planning_locator")) {
                     "This bounded reader requires an updated library."
@@ -1728,17 +1802,190 @@ class NativeComposition(val context: Context) {
     internal fun supportsFeature(feature: String): Boolean {
         if (conductorFeatures == null) {
             val capabilities = conductorCapabilities()
-            val operations = capabilities.getJSONArray("operations")
+            val v2Builtins =
+                if (DereferencedGrants.isCompatibleWireVersion(capabilities.optString("wire_version")))
+                    setOf(
+                        "conductor.snapshot.v2",
+                        "conductor.chapter_selection.v1",
+                        "conductor.undo_correction.v1",
+                        "conductor.script_windows.v1",
+                        "conductor.utterance_anchor.v1",
+                        "conductor.forget_book.v1",
+                        "conductor.unheld_model_assets.v1",
+                        "conductor.passages.v1",
+                        "grants.dereferenced.v1",
+                    )
+                else emptySet()
+            val operations = capabilities.optJSONArray("operations") ?: JSONArray()
             conductorFeatures =
-                (0 until operations.length())
-                    .flatMap { i ->
-                        val values =
-                            operations.getJSONObject(i).optJSONArray("features") ?: JSONArray()
-                        (0 until values.length()).map { values.getString(it) }
-                    }
-                    .toSet()
+                v2Builtins +
+                    (0 until operations.length())
+                        .flatMap { i ->
+                            val values =
+                                operations.getJSONObject(i).optJSONArray("features") ?: JSONArray()
+                            (0 until values.length()).map { values.getString(it) }
+                        }
+                        .toSet()
         }
         return feature in conductorFeatures.orEmpty()
+    }
+
+    /** Live-book CAS compaction (`compact_book` in Conductor v2) followed by orphan CAS sweep. */
+    fun compactBook(bookId: String, retainUndoTakes: Long = 1L): JSONObject {
+        val report =
+            conductor(
+                JSONObject()
+                    .put("action", "compact_book")
+                    .put("book_id", bookId)
+                    .put("retain_undo_takes", retainUndoTakes)
+            )
+        runCatching { deletion.sweep() }
+        return report
+    }
+
+    /** Persists a bookmark with an optional note in Conductor v2 (`add_bookmark`). */
+    fun addBookmark(bookId: String, anchor: JSONObject, note: String? = null): JSONObject {
+        val bookmark =
+            JSONObject()
+                .put("bookmark_id", UUID.randomUUID().toString())
+                .put("anchor", anchor)
+                .put("created_at", java.time.Instant.now().toString())
+                .apply { if (!note.isNullOrBlank()) put("note", note.trim()) }
+        return command(bookId, "add_bookmark", JSONObject().put("bookmark", bookmark))
+    }
+
+    /** Removes a bookmark by id in Conductor v2 (`remove_bookmark`). */
+    fun removeBookmark(bookId: String, bookmarkId: String): JSONObject =
+        command(bookId, "remove_bookmark", JSONObject().put("bookmark_id", bookmarkId))
+
+    /**
+     * Generates a short ephemeral voice audition audio file via `voice.preview` (Contracts v2.0).
+     */
+    fun previewVoice(
+        book: JSONObject,
+        voiceId: String,
+        sampleText: String,
+        language: String,
+        speed: Double = 1.0,
+    ): File {
+        val libraryRef = book.optJSONObject("voice_library")
+            ?: error("Prepare a passage first so the voice library is available.")
+        val packs = ModelPacks(context)
+        val voiceProfile =
+            if (packs.installed("voice")) packs.profile("voice", JSONObject())
+            else baselineProfile("voice", JSONObject())
+        val payload =
+            JSONObject()
+                .put("voice_library", libraryRef)
+                .put("voice_id", voiceId)
+                .put("text", sampleText.take(240))
+                .put("language", language)
+                .put("speed", speed)
+        val outputs =
+            invoke(
+                module = "voice",
+                operation = "voice.preview",
+                payload = payload,
+                inputs = listOf(libraryRef),
+                pinnedProfile = voiceProfile,
+                route = StageRoute.parse(book.optJSONObject("route")),
+                localScope = book.getString("id"),
+            )
+        val audioRef =
+            outputs.firstOrNull { it.getString("schema_id") == "whisperbook.audio_bytes" }
+                ?: error("Voice preview did not produce audio.")
+        return objectFile(audioRef)
+    }
+
+    /**
+     * Exports all ready chapters of [bookId] into a single M4B / Opus / WAV audiobook via
+     * `voice.export` (Contracts v2.0) and returns the CAS audio file.
+     */
+    fun exportAudiobook(
+        bookId: String,
+        format: String = "m4b",
+        onProgress: (String) -> Unit = {},
+    ): File {
+        require(format in setOf("m4b", "opus", "wav")) { "Unsupported export format: $format" }
+        onProgress("Collecting chapters and audio takes…")
+        val book = savedBook(bookId)
+        val snapshot = observeForUi(bookId).getJSONObject("snapshot")
+        val scriptRefsObj = snapshot.optJSONObject("script_refs") ?: JSONObject()
+        val chapterOrder =
+            ReaderLibrary.objects(book.getJSONObject("reading").getJSONArray("chapters"))
+                .map { it.getString("chapter_id") }
+        val scripts = mutableListOf<JSONObject>()
+        val takes = mutableListOf<JSONObject>()
+        val timings = mutableListOf<JSONObject>()
+        val utterances = ReaderLibrary.objects(snapshot.optJSONArray("utterances"))
+        val byScriptUtterance = utterances.associateBy { it.optString("script_utterance_id") }
+
+        for (cid in chapterOrder) {
+            val sref = scriptRefsObj.optJSONObject(cid) ?: continue
+            val scriptDoc = artifact(sref)
+            val scriptUts = ReaderLibrary.objects(scriptDoc.optJSONArray("utterances"))
+            val chapterTakes = mutableListOf<JSONObject>()
+            val chapterTimings = mutableListOf<JSONObject>()
+            var complete = true
+            for (u in scriptUts) {
+                val logical = byScriptUtterance[u.getString("utterance_id")]
+                val takeRef = logical?.optJSONObject("adopted_take")
+                val timingRef = logical?.optJSONObject("adopted_timing")
+                if (takeRef == null || timingRef == null) {
+                    complete = false
+                    break
+                }
+                chapterTakes += takeRef
+                chapterTimings += timingRef
+            }
+            if (complete && scriptUts.isNotEmpty()) {
+                scripts += sref
+                takes += chapterTakes
+                timings += chapterTimings
+            }
+        }
+        check(scripts.isNotEmpty()) {
+            "No complete prepared chapters are ready to export yet. Wait for at least one chapter to finish preparing."
+        }
+        onProgress("Muxing ${scripts.size} chapter(s) as ${format.uppercase()}…")
+        val effectiveFormat =
+            if (format == "m4b" && !voiceSupportsOpus()) "wav" else format
+        val title = book.optString("title").ifBlank { book.optString("name", "Whisperbook") }
+        val payload =
+            JSONObject()
+                .put("scripts", JSONArray(scripts))
+                .put("takes", JSONArray(takes))
+                .put("timings", JSONArray(timings))
+                .put("format", effectiveFormat)
+                .put("metadata", JSONObject().put("title", title).put("author", "Whisperbook"))
+        val grants = operationGrants("voice.export", payload)
+        val packs = ModelPacks(context)
+        val voiceProfile =
+            if (packs.installed("voice")) packs.profile("voice", JSONObject())
+            else baselineProfile("voice", JSONObject())
+        val outputs =
+            invoke(
+                module = "voice",
+                operation = "voice.export",
+                payload = payload,
+                inputs = grants,
+                pinnedProfile = voiceProfile,
+                route = StageRoute.parse(book.optJSONObject("route")),
+                localScope = bookId,
+            )
+        val audioRef =
+            outputs.firstOrNull { it.getString("schema_id") == "whisperbook.audio_bytes" }
+                ?: error("Audiobook export did not produce an audio file.")
+        return objectFile(audioRef)
+    }
+
+    internal fun voiceSupportsOpus(): Boolean {
+        val caps = voiceCapabilities(store.path) as? Map<*, *> ?: return false
+        val ops = caps["operations"] as? List<*> ?: return false
+        return ops.any { op ->
+            val features = (op as? Map<*, *>)?.get("features") as? List<*>
+            features?.contains("audio.opus") == true
+        }
     }
 
     private fun requireFeature(feature: String) {
@@ -1759,7 +2006,7 @@ class NativeComposition(val context: Context) {
             collection = request.optString("collection"),
         ) {
             NativeBridge.conductorRoundTrip {
-                request.put("schema_version", 1).put("store_path", store.path)
+                request.put("schema_version", 2).put("store_path", store.path)
                 if (request.optString("action") in setOf("command", "command_bounded"))
                     presentationChanges.incrementAndGet()
                 onConductorAction?.invoke(
@@ -1775,7 +2022,7 @@ class NativeComposition(val context: Context) {
                         action = request.optString("action"),
                         collection = request.optString("collection"),
                     ) {
-                        NativeBridge.call("conductor", database, request.toString())
+                        NativeBridge.conductorCall(database, request.toString())
                     }
                 if (bounded) WindowReader.requireWireBound(response)
                 val result =
@@ -1803,8 +2050,22 @@ class NativeComposition(val context: Context) {
             ModelPacks(context).profile(module, settings)
         else baselineProfile(module, settings)
 
-    /** The Cast profile for a new book in [language]: see [CastRouting.module]. */
+    /**
+     * The Cast profile for a new book in [language]: prefers a ready, accepted external hardware
+     * plugin APK (ADR 0024: Hexagon v73 HTP on SM8735, then Adreno GPU on Qualcomm SoCs) before
+     * falling back to Core's pure-permissive CPU packs ([CastRouting.module]).
+     */
     fun castProfile(language: String): JSONObject {
+        if (language == "en") {
+            val preferred =
+                buildList {
+                    if (CastRouting.npuDevice(CastRouting.deviceSoc())) add(CastRouting.NPU_PROFILE)
+                    if (CastRouting.gpuDevice(CastRouting.deviceSocManufacturer())) add(CastRouting.GPU_PROFILE)
+                }
+            runCatching { PluginDiscovery(context).findReadyProfile("cast.attribute", preferred) }
+                .getOrNull()
+                ?.let { return it }
+        }
         val packs = ModelPacks(context)
         val module =
             CastRouting.module(
@@ -1819,8 +2080,19 @@ class NativeComposition(val context: Context) {
     }
 
     private fun baselineProfile(module: String, settings: JSONObject): JSONObject {
-        val actualSettings = JSONObject(settings.toString())
-        val profileId = if (module == "voice") "android-system-tts-v1" else "default"
+        val actualSettings = JSONObject()
+        settings.keys().forEach { key ->
+            if (key != "num_threads" && key != "accelerator") {
+                actualSettings.put(key, settings.get(key))
+            }
+        }
+        val profileId =
+            when (module) {
+                "voice" -> VoiceRouting.SYSTEM_TTS_PROFILE
+                "conductor" -> "conductor-v2"
+                "cast" -> CastRouting.RULES_PROFILE
+                else -> "default"
+            }
         val adapterVersion = VoiceRouting.defaultAdapterVersion(module)
         if (module == "voice")
             actualSettings.put(
@@ -1832,11 +2104,64 @@ class NativeComposition(val context: Context) {
             .put("adapter_id", "whisperbook-$module")
             .put("adapter_version", adapterVersion)
             .put("model_assets", JSONArray())
-            .put("settings", actualSettings)
+            .put("semantic_settings", actualSettings)
+            .apply {
+                if (module in setOf("voice", "cast")) {
+                    put("runtime_hints", PipelineGovernor.of(context).runtimeHints())
+                }
+            }
     }
 
     fun importText(name: String, text: String, language: String): JSONObject =
         importDocument(name, text.toByteArray(), "text/plain", language)
+
+    /**
+     * Streams a staged book file from disk without loading large EPUB/PDFs into a heap ByteArray.
+     */
+    fun importDocumentFile(
+        name: String,
+        sourceFile: File,
+        mediaType: String,
+        language: String,
+        importAttempt: String? = null,
+        chosenRoute: StageRoute = StageRoute.LOCAL,
+        restartOf: String? = null,
+    ): JSONObject {
+        if (mediaType == "text/plain") {
+            return importDocument(
+                name,
+                sourceFile.readBytes(),
+                mediaType,
+                language,
+                importAttempt,
+                chosenRoute,
+                restartOf,
+            )
+        }
+        var owed = false
+        val attempt = importAttempt ?: "direct"
+        try {
+            val book =
+                importDocumentRun(
+                    name = name,
+                    bytes = null,
+                    sourceFile = sourceFile,
+                    mediaType = mediaType,
+                    language = language,
+                    importAttempt = importAttempt,
+                    chosenRoute = chosenRoute,
+                    restartOf = restartOf,
+                ) { id, pairing ->
+                    deletion.owe(id, pairing, attempt)
+                    owed = true
+                }
+            if (owed) runCatching { deletion.settle(book.getString("id")) }
+            return book
+        } catch (e: Exception) {
+            if (owed) runCatching { deletion.endAttempt(attempt) }
+            throw e
+        }
+    }
 
     fun importDocument(
         name: String,
@@ -1854,23 +2179,19 @@ class NativeComposition(val context: Context) {
                 importDocumentRun(
                     name,
                     bytes,
+                    null,
                     mediaType,
                     language,
                     importAttempt,
                     chosenRoute,
                     restartOf,
                 ) { id, pairing ->
-                    // Before the first stage that can reach the server: the copy it makes is owed
-                    // from now on, and not sent while this attempt works.
                     deletion.owe(id, pairing, attempt)
                     owed = true
                 }
             if (owed) runCatching { deletion.settle(book.getString("id")) }
             return book
         } catch (e: Exception) {
-            // A failed or cancelled import leaves a copy on the server and no record here to delete
-            // it by: the owed deletion is released to the background sender. (A kill or a timeout
-            // never gets here: the import's caller and the next resume release it.)
             if (owed) runCatching { deletion.endAttempt(attempt) }
             throw e
         }
@@ -1878,7 +2199,8 @@ class NativeComposition(val context: Context) {
 
     private fun importDocumentRun(
         name: String,
-        bytes: ByteArray,
+        bytes: ByteArray?,
+        sourceFile: File?,
         mediaType: String,
         language: String,
         importAttempt: String?,
@@ -1886,25 +2208,22 @@ class NativeComposition(val context: Context) {
         restartOf: String?,
         remoteBook: (bookId: String, pairingId: String) -> Unit,
     ): JSONObject {
-        // What the listener chose, less what the server cannot run now; nothing is sent before
-        // this.
         val (route, remoteCast) = settleRoute(chosenRoute, language)
         RemoteProfiles.requireUnheldSupport(route) {
             supportsFeature(RemoteProfiles.UNHELD_MODELS_FEATURE)
         }
-        requireStorage(bytes.size.toLong() * 2)
+        val sourceSize = bytes?.size?.toLong() ?: sourceFile!!.length()
+        requireStorage(sourceSize * 2)
+        val sourceDigest = bytes?.let { digest(it) } ?: digest(sourceFile!!)
         val attemptFile = File(home, "pending-import.json")
         val fingerprint =
             digest(
                 canonical(
                         JSONObject()
-                            .put("source_digest", digest(bytes))
+                            .put("source_digest", sourceDigest)
                             .put("name", name)
                             .put("language", language)
                             .apply {
-                                // A local import keeps 1.5.x's key ("target": null), so an import
-                                // cut
-                                // short before the update resumes the same book id (check 1).
                                 if (chosenRoute.remote.isEmpty()) put("target", JSONObject.NULL)
                                 else put("route", chosenRoute.json())
                             }
@@ -1912,7 +2231,6 @@ class NativeComposition(val context: Context) {
                     .toByteArray()
             )
         val pending = runCatching { JSONObject(attemptFile.readText()) }.getOrNull()
-        // A restart (ADR 0021) rebuilds the same book: its id stays.
         val bookId =
             restartOf
                 ?: if (pending?.optString("fingerprint") == fingerprint)
@@ -1935,13 +2253,6 @@ class NativeComposition(val context: Context) {
             if (importAttempt != null)
                 check(importAttemptActive(importAttempt)) { "This import request has ended." }
         }
-        // Candidates with genders (cast.candidate_gender.v1), so voices follow them, whenever this
-        // app's own Cast reconciles; a companion's Cast may not know the feature.
-        val gendered =
-            VoiceGenders.castRunsLocally(
-                castProfile.getString("profile_id"),
-                Stage.CAST in route.remote,
-            )
         fun run(
             module: String,
             operation: String,
@@ -1950,18 +2261,17 @@ class NativeComposition(val context: Context) {
         ): JSONObject {
             requireActiveImport()
             importAttempt?.let { reportDocumentImport(it, operation, chapter = chapter) }
+            val stepGrants = DereferencedGrants.resolve(operation, payload, ::artifact) { all }
             val outputs =
                 invoke(
                     module,
                     operation,
                     payload,
-                    all,
+                    stepGrants,
                     route = route,
                     localScope = bookId,
                     pinnedProfile = if (module == "cast") castProfile else null,
-                    requiredFeatures =
-                        if (operation == "cast.reconcile" && gendered) listOf(VoiceGenders.FEATURE)
-                        else emptyList(),
+                    requiredFeatures = emptyList(),
                     documentObserver =
                         if (module == "document" && importAttempt != null)
                             object : NativeDocumentObserver {
@@ -1996,12 +2306,13 @@ class NativeComposition(val context: Context) {
                 .put("media_type", mediaType)
                 .put("language", language)
         if (mediaType == "text/plain") {
+            val rawBytes = bytes ?: sourceFile!!.readBytes()
             val text =
                 runCatching {
                         Charsets.UTF_8.newDecoder()
                             .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
                             .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
-                            .decode(java.nio.ByteBuffer.wrap(bytes))
+                            .decode(java.nio.ByteBuffer.wrap(rawBytes))
                             .toString()
                     }
                     .getOrElse {
@@ -2009,7 +2320,10 @@ class NativeComposition(val context: Context) {
                     }
             capture.put("content_utf8", text)
         } else {
-            val sourceBytes = put(bytes, "whisperbook.source_bytes", mediaType)
+            val sourceBytes =
+                if (sourceFile != null)
+                    putStream(sourceFile.inputStream(), "whisperbook.source_bytes", mediaType)
+                else put(bytes!!, "whisperbook.source_bytes", mediaType)
             all.add(sourceBytes)
             capture.put("content_artifact", sourceBytes)
         }
@@ -2034,16 +2348,20 @@ class NativeComposition(val context: Context) {
                     SessionPlanner.policy(this),
                 )
             else null
+        val chapterSlices = mutableListOf<JSONObject>()
         val segments = mutableListOf<JSONObject>()
         val mentionSets = mutableListOf<JSONObject>()
         for (i in 0 until chapters.length()) {
             val chapter = chapters.getJSONObject(i).getString("chapter_id")
             val place = (i + 1) to chapters.length()
+            val sliceRef = chapterSlice(readingData, chapter)
+            all.add(sliceRef)
+            chapterSlices.add(sliceRef)
             val segmentation =
                 run(
                     "cast",
                     "cast.segment",
-                    JSONObject().put("reading_book", reading).put("chapter_id", chapter),
+                    JSONObject().put("chapter_slice", sliceRef).put("chapter_id", chapter),
                     place,
                 )
             segments.add(segmentation)
@@ -2051,7 +2369,7 @@ class NativeComposition(val context: Context) {
                 run(
                     "cast",
                     "cast.mentions",
-                    JSONObject().put("reading_book", reading).put("segmentation", segmentation),
+                    JSONObject().put("chapter_slice", sliceRef).put("segmentation", segmentation),
                     place,
                 )
             )
@@ -2063,6 +2381,7 @@ class NativeComposition(val context: Context) {
                 segments.mapIndexed { index, ref ->
                     JSONObject()
                         .put("chapter_id", chapters.getJSONObject(index).getString("chapter_id"))
+                        .put("chapter_slice", chapterSlices[index])
                         .put("segmentation", ref)
                 }
             )
@@ -2071,7 +2390,8 @@ class NativeComposition(val context: Context) {
         // A ranker attributes only the first chapter here; the rules path, every chapter of a book
         // that is not long, and the chosen session of a long one. The rest wait for their turn.
         val rankerProgressive =
-            castProfile.getString("profile_id") != "default" && segments.size > 1
+            castProfile.getString("profile_id") !in setOf("default", CastRouting.RULES_PROFILE) &&
+                segments.size > 1
         val sessionProgressive =
             !rankerProgressive && session != null && session.size < segments.size
         val progressive = rankerProgressive || sessionProgressive
@@ -2085,19 +2405,21 @@ class NativeComposition(val context: Context) {
         val chapterPlans =
             JSONArray(
                 attributed.mapIndexed { place, index ->
+                    val sliceRef = chapterSlices[index]
                     val segmentation = segments[index]
                     val attribution =
                         run(
                             "cast",
                             "cast.attribute",
                             JSONObject()
-                                .put("reading_book", reading)
+                                .put("chapter_slice", sliceRef)
                                 .put("segmentation", segmentation)
                                 .put("cast_candidates", candidates),
                             if (attributed.size > 1) (place + 1) to attributed.size else null,
                         )
                     JSONObject()
                         .put("chapter_id", chapterIds[index])
+                        .put("chapter_slice", sliceRef)
                         .put("segmentation", segmentation)
                         .put("attribution", attribution)
                 }
@@ -2435,23 +2757,40 @@ class NativeComposition(val context: Context) {
                 it.getString("chapter_id") == chapterId
             }
         val profile = book.getJSONObject("cast_profile")
-        val pack = CastRouting.moduleForProfile(profile.getString("profile_id"))
+        val profileId = profile.getString("profile_id")
+        val pack = CastRouting.moduleForProfile(profileId)
         val route = StageRoute.parse(book.optJSONObject("route"))
-        // A remote-Cast book's pack is on the server; if the server cannot be reached, invoke
-        // waits.
-        check(pack == null || Stage.CAST in route.remote || ModelPacks(context).installed(pack)) {
-            "Install this book’s pinned character-understanding pack in Models before continuing."
+        val pluginReady =
+            pack != null &&
+                pack !in ModelPacks.MODULES &&
+                PluginDiscovery(context).findUsablePluginFor("cast.attribute", profileId) != null
+        // A remote-Cast book's pack is on the server; an external plugin holds its own weights.
+        check(
+            pack == null ||
+                Stage.CAST in route.remote ||
+                pluginReady ||
+                (pack in ModelPacks.MODULES && ModelPacks(context).installed(pack))
+        ) {
+            "Install this book’s pinned character-understanding pack in Models or its external plugin before continuing."
         }
         val grants = ReaderLibrary.objects(book.getJSONArray("grants")).toMutableList()
+        val sliceRef =
+            chapter.optJSONObject("chapter_slice")
+                ?: chapterSlice(artifact(book.getJSONObject("reading_ref")), chapterId).also {
+                    grants.add(it)
+                }
+        val attrPayload =
+            JSONObject()
+                .put("chapter_slice", sliceRef)
+                .put("segmentation", chapter.getJSONObject("segmentation"))
+                .put("cast_candidates", book.getJSONObject("candidates"))
+        val attrGrants = operationGrants("cast.attribute", attrPayload)
         val output =
             invoke(
                 "cast",
                 "cast.attribute",
-                JSONObject()
-                    .put("reading_book", book.getJSONObject("reading_ref"))
-                    .put("segmentation", chapter.getJSONObject("segmentation"))
-                    .put("cast_candidates", book.getJSONObject("candidates")),
-                grants,
+                attrPayload,
+                attrGrants,
                 pinnedProfile = profile,
                 route = route,
                 localScope = bookId,
@@ -2514,15 +2853,8 @@ class NativeComposition(val context: Context) {
             if (!voiceCapabilitiesLoaded) {
                 voiceCapabilities =
                     runCatching {
-                            val request =
-                                JSONObject().put("schema_version", 1).put("action", "describe")
-                            val response =
-                                JSONObject(NativeBridge.call("voice", path, request.toString()))
-                            when {
-                                response.optBoolean("ok") -> response.getJSONObject("result")
-                                response.has("operations") -> response
-                                else -> null
-                            }?.let { plain(it) }
+                            val response = JSONObject(NativeBridge.describe("voice"))
+                            if (response.has("operations")) plain(response) else null
                         }
                         .getOrNull()
                 voiceCapabilitiesLoaded = true
@@ -2558,7 +2890,7 @@ class NativeComposition(val context: Context) {
                 ReaderLibrary.objects(capabilities.optJSONArray("operations")).firstOrNull {
                     it.optString("operation_id") == operation &&
                         it.optJSONArray("operation_versions")?.let { versions ->
-                            (0 until versions.length()).any { index -> versions.optInt(index) == 1 }
+                            (0 until versions.length()).any { index -> versions.optInt(index) == 2 }
                         } == true
                 } ?: return false
             fun hasFeature(value: JSONObject) =
@@ -2593,18 +2925,16 @@ class NativeComposition(val context: Context) {
             }
 
         fun envelope(schema: String) =
-            JSONObject().put("schema_id", "whisperbook.$schema").put("schema_version", 1)
+            JSONObject().put("schema_id", "whisperbook.$schema").put("schema_version", 2)
 
         /**
-         * The version a JSON artifact states, 1 when it states none. Its reference must name the
-         * same one: a processor refuses a version-2 voice library behind a version-1 reference
-         * ("Schema envelope mismatch", seen on the phone with 1.5.31).
+         * The version a JSON artifact states, 2 when it states none (Contracts v2.0).
          */
         fun jsonVersion(value: JSONObject): Int = statedVersion(value.opt("schema_version"))
 
         /** [jsonVersion] of the `schema_version` member's value, null when there is none. */
         fun statedVersion(stated: Any?): Int {
-            if (stated == null) return 1
+            if (stated == null) return 2
             require(stated is Int && stated >= 1) {
                 "An artifact's schema_version must be a positive integer"
             }

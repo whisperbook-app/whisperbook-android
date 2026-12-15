@@ -32,6 +32,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.PathOperation
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -41,10 +42,12 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.Placeable
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
@@ -87,22 +90,39 @@ internal fun BackButton(description: String, onClick: () -> Unit, modifier: Modi
     }
 }
 
-/** The top row of Contents, the people and Settings: back, with its words beside it. */
+/** The top row of Contents, the people and Settings: full-row clickable back bar for TalkBack & touch. */
 @Composable
 internal fun BackRow(label: String, onBack: () -> Unit) {
     Row(
         Modifier.fillMaxWidth()
             .heightIn(min = Measure.TopBar)
-            .padding(horizontal = Measure.TopBarStart),
+            .clickable(role = Role.Button, onClick = onBack)
+            .padding(horizontal = Measure.TopBarStart)
+            .clearAndSetSemantics { contentDescription = label },
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Measure.GapHair),
     ) {
-        BackButton(label, onBack)
+        Box(Modifier.size(Measure.Touch), contentAlignment = Alignment.Center) {
+            val color = wb.soft
+            Canvas(Modifier.size(Measure.Icon)) {
+                val unit = size.width / 24f
+                val path =
+                    Path().apply {
+                        moveTo(15 * unit, 5 * unit)
+                        lineTo(8 * unit, 12 * unit)
+                        lineTo(15 * unit, 19 * unit)
+                    }
+                drawPath(
+                    path,
+                    color,
+                    style = Stroke(1.6f * unit, cap = StrokeCap.Round, join = StrokeJoin.Round),
+                )
+            }
+        }
         Text(
             label,
             style = Type.Label,
             color = wb.soft,
-            modifier = Modifier.clearAndSetSemantics {},
         )
     }
 }
@@ -506,6 +526,7 @@ internal fun NoticeBar(notice: Notice, onDismiss: () -> Unit, modifier: Modifier
             .clip(Shapes.Card)
             .background(colors.surface)
             .border(Measure.Hairline, colors.hair, Shapes.Card)
+            .semantics { liveRegion = LiveRegionMode.Polite }
             .padding(start = Measure.NoticePadStart, end = Measure.NoticePadEnd),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Measure.GapSmall),
@@ -629,6 +650,39 @@ internal fun HeadphonesGlyph(color: Color, modifier: Modifier = Modifier) {
         val radius = CornerRadius(1.6f * unit)
         drawRoundRect(color, Offset(3 * unit, 12.5f * unit), Size(4.2f * unit, 7 * unit), radius)
         drawRoundRect(color, Offset(16.8f * unit, 12.5f * unit), Size(4.2f * unit, 7 * unit), radius)
+    }
+}
+
+/**
+ * Back or forward one line: a bar and a triangle, the skip of every player, drawn in the weight of
+ * the play triangle. [forward] points it the other way.
+ */
+@Composable
+internal fun LineSkipGlyph(color: Color, forward: Boolean, modifier: Modifier = Modifier) {
+    Canvas(modifier) {
+        val unit = size.width / 24f
+        fun x(value: Float) = if (forward) size.width - value * unit else value * unit
+        val radius = CornerRadius(1.2f * unit)
+        drawRoundRect(color, Offset(if (forward) size.width - 8.5f * unit else 6f * unit, 6 * unit), Size(2.5f * unit, 12 * unit), radius)
+        val path =
+            Path().apply {
+                moveTo(x(18.5f), 6 * unit)
+                lineTo(x(18.5f), 18 * unit)
+                lineTo(x(9.5f), 12 * unit)
+                close()
+            }
+        drawPath(path, color)
+    }
+}
+
+/** A crescent moon, for the sleep timer. */
+@Composable
+internal fun MoonGlyph(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier) {
+        val unit = size.width / 24f
+        val disc = Path().apply { addOval(androidx.compose.ui.geometry.Rect(Offset(4.5f * unit, 4.5f * unit), Size(15 * unit, 15 * unit))) }
+        val bite = Path().apply { addOval(androidx.compose.ui.geometry.Rect(Offset(9.5f * unit, 2.5f * unit), Size(13 * unit, 13 * unit))) }
+        drawPath(Path.combine(PathOperation.Difference, disc, bite), color)
     }
 }
 

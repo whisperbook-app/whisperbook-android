@@ -14,15 +14,19 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.foundation.layout.Row
 import com.whisperbook.modular.R
 
 /**
@@ -33,6 +37,10 @@ internal data class SettingsModel(
     /** A story is open, so Settings offers its tab, "This story", beside the app's. */
     val storyOpen: Boolean,
     val offload: OffloadNote?,
+    /** How the book looks: day, sepia, or night, text size, typeface, and line spacing. */
+    val look: ReadingLook = ReadingLook(),
+    /** Whether ExoPlayer compresses long silent gaps during narration playback. */
+    val skipSilence: Boolean = false,
 )
 
 /** The server chosen for the next import, and the stages it runs. */
@@ -48,6 +56,8 @@ internal class SettingsActions(
     val onBenchmark: () -> Unit,
     val onCompanion: () -> Unit,
     val onKeepLocal: () -> Unit,
+    val onLook: (ReadingLook) -> Unit = {},
+    val onSkipSilence: (Boolean) -> Unit = {},
 )
 
 @Composable
@@ -76,6 +86,7 @@ internal fun SettingsScreen(
                     Modifier.padding(start = Measure.TextStart, end = Measure.TextEnd),
                     verticalArrangement = Arrangement.spacedBy(Measure.GapSection),
                 ) {
+                    ReadingSection(model.look, model.skipSilence, actions.onLook, actions.onSkipSilence)
                     Section(null) {
                         SettingRow(
                             stringResource(R.string.settings_models),
@@ -103,6 +114,125 @@ internal fun SettingsScreen(
         ) {
             notice()
         }
+    }
+}
+
+/**
+ * "Reading", first in Settings (UX review, 2026-12-02): day or night, and the size of the book's
+ * text, shown on a sentence of a book as it changes.
+ */
+@Composable
+private fun ReadingSection(
+    look: ReadingLook,
+    skipSilence: Boolean,
+    onLook: (ReadingLook) -> Unit,
+    onSkipSilence: (Boolean) -> Unit,
+) {
+    Section(stringResource(R.string.settings_reading)) {
+        Text(stringResource(R.string.reading_theme), style = Type.Secondary, color = wb.soft)
+        Column {
+            LookTheme.entries.forEach { theme ->
+                val label =
+                    when (theme) {
+                        LookTheme.Automatic -> stringResource(R.string.theme_automatic)
+                        LookTheme.Day -> stringResource(R.string.theme_day)
+                        LookTheme.Sepia -> "Sepia"
+                        LookTheme.Night -> stringResource(R.string.theme_night)
+                    }
+                val note =
+                    when (theme) {
+                        LookTheme.Automatic -> stringResource(R.string.theme_automatic_note)
+                        LookTheme.Sepia -> "Warm low-glare parchment"
+                        else -> null
+                    }
+                ChoiceRow(
+                    label,
+                    look.theme == theme,
+                    { onLook(look.copy(theme = theme)) },
+                    note = note,
+                )
+            }
+            Hairline()
+        }
+        Text(
+            stringResource(R.string.reading_size),
+            style = Type.Secondary,
+            color = wb.soft,
+            modifier = Modifier.padding(top = Measure.GapItem),
+        )
+        Text(stringResource(R.string.reading_preview), style = Type.Reading.readingStyled(look), color = wb.text)
+        Column {
+            TextSize.entries.forEach { size ->
+                ChoiceRow(
+                    stringResource(
+                        when (size) {
+                            TextSize.Smaller -> R.string.size_smaller
+                            TextSize.Normal -> R.string.size_normal
+                            TextSize.Larger -> R.string.size_larger
+                            TextSize.Largest -> R.string.size_largest
+                        }
+                    ),
+                    look.size == size,
+                    { onLook(look.copy(size = size)) },
+                )
+            }
+            Hairline()
+        }
+        Text(
+            "Typeface",
+            style = Type.Secondary,
+            color = wb.soft,
+            modifier = Modifier.padding(top = Measure.GapItem),
+        )
+        Column {
+            ReadingFont.entries.forEach { font ->
+                ChoiceRow(
+                    font.label,
+                    look.font == font,
+                    { onLook(look.copy(font = font)) },
+                )
+            }
+            Hairline()
+        }
+        Text(
+            "Line spacing",
+            style = Type.Secondary,
+            color = wb.soft,
+            modifier = Modifier.padding(top = Measure.GapItem),
+        )
+        Column {
+            LineSpacing.entries.forEach { spacing ->
+                ChoiceRow(
+                    spacing.label,
+                    look.lineSpacing == spacing,
+                    { onLook(look.copy(lineSpacing = spacing)) },
+                )
+            }
+            Hairline()
+        }
+        Row(
+            Modifier.fillMaxWidth()
+                .heightIn(min = Measure.Row)
+                .toggleable(value = skipSilence, role = Role.Switch, onValueChange = onSkipSilence)
+                .semantics(mergeDescendants = true) {},
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Measure.GapItem),
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("Skip silence", style = Type.Row, color = wb.ink)
+                Text(
+                    "Shorten long silent gaps during narration playback.",
+                    style = Type.Secondary,
+                    color = wb.soft,
+                )
+            }
+            Switch(
+                checked = skipSilence,
+                onCheckedChange = null,
+                modifier = Modifier.clearAndSetSemantics {},
+            )
+        }
+        Hairline()
     }
 }
 

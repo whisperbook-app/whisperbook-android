@@ -72,7 +72,41 @@ class PreparationService : Service() {
             .getOrNull()
     }
 
-    override fun onBind(intent: Intent?) = null
+    private val statusChannel by lazy {
+        WorkerStatusChannel("preparation") { bookId ->
+            if (bookId.isNotEmpty()) GenerationPause.hold(composition.home, bookId)
+            job?.cancel()
+            stopSelf()
+        }
+    }
+
+    override fun onBind(intent: Intent?): IBinder = statusChannel.binder
+
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        // Android 15/16 dataSync FGS timeout compliance (ADR 0027): checkpoint, schedule overnight, stop cleanly.
+        val bookId = preparingBookId
+        status("paused", "Preparation paused due to Android background limit. Ready passages are saved.")
+        if (bookId != null) runCatching { PipelineGovernor.scheduleOvernightPreparation(this, bookId) }
+        job?.cancel()
+        runCatching { NativeBridge.releaseModels("voice") }
+        keepAwake.release()
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf(startId)
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        val shouldTrim =
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                level >= TRIM_MEMORY_UI_HIDDEN
+            } else {
+                @Suppress("DEPRECATION")
+                level >= TRIM_MEMORY_RUNNING_LOW
+            }
+        if (shouldTrim) {
+            runCatching { NativeBridge.releaseModels("voice") }
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -226,8 +260,7 @@ class PreparationService : Service() {
         // Paused: the pause writes the status, and a run that is ending says nothing after it.
         if (GenerationPause.paused(composition.home, preparingBookId)) return
         val file = File(composition.home, "preparation.json")
-        NativeComposition.atomic(
-            file,
+        val statusPayload =
             JSONObject()
                 .put("state", state)
                 .put("book_id", preparingBookId)
@@ -242,9 +275,7 @@ class PreparationService : Service() {
                 .put("grants_count", grantsCount)
                 .put("synthesis_ms", synthesisMs.get())
                 .put("audio_ms", audioMs.get())
-                // The server a waiting preparation waits for; absent otherwise.
                 .put("server", server)
-                // The reader's count is the notice's: the chapter among the chosen ones.
                 .apply {
                     if (state == "preparing")
                         ChapterPipeline.putCount(
@@ -255,9 +286,8 @@ class PreparationService : Service() {
                         )
                 }
                 .put("updated_at", System.currentTimeMillis())
-                .toString()
-                .toByteArray(),
-        )
+        NativeComposition.atomic(file, statusPayload.toString().toByteArray())
+        statusChannel.publish(statusPayload)
         if (state == "preparing") keepAwake.renew()
         if (state == "waiting") notice.update(WorkProgress.step(message))
         if (state == "preparing")
@@ -324,6 +354,7 @@ class PreparationService : Service() {
             }
             val params =
                 Bundle().apply {
+                    @Suppress("DEPRECATION")
                     putString(TextToSpeech.Engine.KEY_FEATURE_NETWORK_SYNTHESIS, "false")
                 }
             val result = engine.synthesizeToFile(text, params, file, id)
@@ -376,7 +407,7 @@ class PreparationService : Service() {
         val pinned = initialSnapshot.getJSONObject("profile")
         val voiceModule = VoiceRouting.moduleForProfile(pinned.getString("profile_id"))
         val neural = voiceModule != null
-        val voiceCatalog = voiceModule?.let { packs.catalog(it) }
+        val voiceCatalog = voiceModule?.takeIf { it in ModelPacks.MODULES }?.let { packs.catalog(it) }
         status(
             "preparing",
             if (neural) "Loading neural voices…" else "Finding an offline system voice…",
@@ -395,47 +426,38 @@ class PreparationService : Service() {
         val settings: JSONObject
         val remoteVoice = Stage.VOICE in StageRoute.parse(book.optJSONObject("route")).remote
         if (neural) {
-            // A server renders this book's voice: its pack is not on the phone.
-            check(remoteVoice || packs.installed(voiceModule!!)) {
+            val isPluginVoice = voiceModule == "voice-plugin-piper"
+            // A server or external plugin renders this book's voice: its pack is not in Core catalogs.
+            check(remoteVoice || isPluginVoice || packs.installed(voiceModule!!)) {
                 "This story needs ${voiceCatalog!!.getString("title")} before more of it can be read aloud. You will find it in Settings, under Offline models. Choosing other voices there changes only the stories you add later."
             }
             voices =
-                if (voiceModule == "voice-fr")
-                    ReaderLibrary.objects(voiceCatalog!!.getJSONArray("voices")).map {
-                        Choice(
-                            it.getString("preset_id"),
-                            "fr",
-                            "Piper ${it.getString("label")}",
-                            it.getString("license"),
-                        )
-                    }
-                else
-                    (0..9).map {
-                        Choice(
-                            it.toString(),
-                            language,
-                            if (it < 5) "Supertonic F${it + 1}" else "Supertonic M${it - 4}",
-                            voiceCatalog!!.getString("license"),
-                            VoiceGenders.supertonic(it.toString()),
-                        )
-                    }
-            if (voiceModule == "voice-fr" && !remoteVoice)
-                composition.requireStorage(
-                    voiceCatalog!!.getLong("expanded_bytes") + 8L * 1024 * 1024
-                )
-            val availableProfile =
-                // Only where the pack is absent: profile() also names the voice runtime's library
-                // folder, which a remote-Voice book that falls back to local needs after an update.
-                if (remoteVoice && !packs.installed(voiceModule!!))
-                    packs.pinnedProfile(voiceModule, JSONObject())
-                else packs.profile(voiceModule!!, JSONObject())
-            check(
-                NativeComposition.canonical(availableProfile.getJSONArray("model_assets")) ==
-                    NativeComposition.canonical(pinned.getJSONArray("model_assets"))
-            ) {
-                "This book uses a different pinned neural voice pack. Restore that pack before preparing more audio."
+                (0..9).map {
+                    Choice(
+                        it.toString(),
+                        language,
+                        if (it < 5) "Supertonic F${it + 1}" else "Supertonic M${it - 4}",
+                        voiceCatalog?.optString("license").orEmpty(),
+                        VoiceGenders.supertonic(it.toString()),
+                    )
+                }
+            if (!isPluginVoice) {
+                val availableProfile =
+                    if (remoteVoice && !packs.installed(voiceModule!!))
+                        packs.pinnedProfile(voiceModule, JSONObject())
+                    else packs.profile(voiceModule!!, JSONObject())
+                check(
+                    NativeComposition.canonical(availableProfile.getJSONArray("model_assets")) ==
+                        NativeComposition.canonical(pinned.getJSONArray("model_assets"))
+                ) {
+                    "This book uses a different pinned neural voice pack. Restore that pack before preparing more audio."
+                }
             }
-            settings = JSONObject(pinned.getJSONObject("settings").toString())
+            val pinnedSem =
+                pinned.optJSONObject("semantic_settings")
+                    ?: pinned.optJSONObject("settings")
+                    ?: JSONObject()
+            settings = JSONObject(pinnedSem.toString())
         } else {
             check(
                 engine!!.setSpeechRate(1.0f) == TextToSpeech.SUCCESS &&
@@ -496,7 +518,10 @@ class PreparationService : Service() {
                     .put("voice_binding_version", "android-${PlatformAudio.NORMALIZATION_VERSION}")
                     .put("platform_voice_fingerprint", fingerprint)
                     .put("system_engine_version", "${engine.defaultEngine}:${engineVersion}")
-            val pinnedSettings = pinned.getJSONObject("settings")
+            val pinnedSettings =
+                pinned.optJSONObject("semantic_settings")
+                    ?: pinned.optJSONObject("settings")
+                    ?: JSONObject()
             check(
                 !pinnedSettings.has("platform_voice_fingerprint") ||
                     pinnedSettings.getString("platform_voice_fingerprint") == fingerprint
@@ -513,7 +538,10 @@ class PreparationService : Service() {
         }
         // An unprepared legacy/system book binds its exact installed engine once.
         val executionProfile =
-            JSONObject(pinned.toString()).put("settings", JSONObject(settings.toString()))
+            JSONObject(pinned.toString()).apply {
+                remove("settings")
+                put("semantic_settings", JSONObject(settings.toString()))
+            }
         if (NativeComposition.canonical(executionProfile) != NativeComposition.canonical(pinned))
             composition.command(
                 book.getString("id"),
@@ -551,7 +579,7 @@ class PreparationService : Service() {
                                 .put("voice_id", it.name)
                                 .put(
                                     "engine_id",
-                                    if (neural) voiceCatalog!!.getString("engine_id")
+                                    if (neural) voiceCatalog?.optString("engine_id")?.ifEmpty { "supertonic3" } ?: "supertonic3"
                                     else "android-system-tts",
                                 )
                                 .put("preset_id", it.name)
@@ -577,7 +605,7 @@ class PreparationService : Service() {
                 place: PassagePlace? = null): List<JSONObject> {
             val message = when (operation) {
                 "voice.prepare" -> "Preparing the next passage"
-                "voice.synthesize" -> "Creating the next recording"
+                "voice.synthesize", "voice.render" -> "Creating the next recording"
                 "voice.timing" -> "Finishing the next recording"
                 else -> null
             }
@@ -594,8 +622,15 @@ class PreparationService : Service() {
             // grants.dereferenced.v1 is an advertised capability, never a required feature.
             val features = PlanSemantics.requiredFeatures(operation)
             if (windowPath) operationStatus("Checking saved inputs", "host.grants.$operation")
-            val inputs = if (directWindowGrants) listOf("reading_book", "segmentation", "attribution", "voice_assignment").map { payload.getJSONObject(it) }
-                else if (windowPath) composition.operationGrants(payload, unheld) else all
+            val inputs =
+                if (directWindowGrants) {
+                    listOf("reading_book", "segmentation", "attribution", "voice_assignment")
+                        .map { payload.getJSONObject(it) }
+                } else if (windowPath) {
+                    composition.operationGrants(operation, payload, unheld)
+                } else {
+                    DereferencedGrants.resolve(operation, payload, composition::artifact) { all }
+                }
             val output =
                 composition.invoke(
                     module,
@@ -614,7 +649,7 @@ class PreparationService : Service() {
             return output
         }
         fun prepareVoice(operation: String, payload: JSONObject, voiceSettings: JSONObject = settings): () -> List<JSONObject> =
-            composition.preparedInvocation("voice", operation, payload, composition.operationGrants(payload, unheld), voiceSettings, executionProfile, bookRoute, book.getString("id"))
+            composition.preparedInvocation("voice", operation, payload, composition.operationGrants(operation, payload, unheld), voiceSettings, executionProfile, bookRoute, book.getString("id"))
         if (windowPath) {
             book.put("voices", JSONArray(voices.map {
                 JSONObject().put("name", it.name).put("language", it.language).put("label", it.label)
@@ -932,8 +967,11 @@ class PreparationService : Service() {
                 UnspeakablePassages.leaveOut(composition, book, currentSnapshot, target)
                 continue@preparation
             }
+            val requestedProfile = requested.getJSONObject("execution_profile")
             val requestedSettings =
-                requested.getJSONObject("execution_profile").getJSONObject("settings")
+                requestedProfile.optJSONObject("semantic_settings")
+                    ?: requestedProfile.optJSONObject("settings")
+                    ?: JSONObject()
             if (requestedSettings.has("seed")) settings.put("seed", requestedSettings.get("seed"))
             if (requestedSettings.has("variant_id"))
                 settings.put("variant_id", requestedSettings.getString("variant_id"))
@@ -944,44 +982,45 @@ class PreparationService : Service() {
                 "Preparing the next passage",
                 publishPlaylist().length(),
                 utterances.length(),
-                operation = "voice.prepare",
+                operation = if (neural) "voice.render" else "voice.prepare",
                 chapterIndex = readingOrder.indexOf(target.getString("chapter_id")) + 1,
                 chapterCount = readingOrder.size,
             )
             val renderRef: JSONObject
             val takeRef: JSONObject
+            var precomputedTimingRef: JSONObject? = null
             try {
-                // Synthesis runs where the render request was made: a passage the server prepared
-                // that must now be voiced on this phone is prepared again here first.
-                val (madeRender, synthesized) =
-                    PassagePlace.voiced(onMoved = { moved ->
-                        android.util.Log.i("WhisperbookPreparation", "Preparing a passage again: it was prepared at ${moved.madeAt} and is voiced at ${moved.now}")
-                    }) { place ->
-                        val ref =
-                            run("voice", "voice.prepare", JSONObject().put("script", scriptRef).put("utterance_id", id), settings, place)
-                                .first { it.getString("schema_id") == "whisperbook.render_request" }
-                        ref to (if (neural) timedSynthesis { run("voice", "voice.synthesize", JSONObject().put("render_request", ref), settings, place) } else null)
-                    }
-                renderRef = madeRender
-                val render = composition.artifact(renderRef)
                 if (neural) {
-                    takeRef = synthesized!!.first { it.getString("schema_id") == "whisperbook.take" }
+                    val outputs =
+                        PassagePlace.voiced(onMoved = { moved ->
+                            android.util.Log.i("WhisperbookPreparation", "Re-rendering passage moved from ${moved.madeAt} to ${moved.now}")
+                        }) { place ->
+                            timedSynthesis {
+                                run(
+                                    "voice",
+                                    "voice.render",
+                                    JSONObject()
+                                        .put("script", scriptRef)
+                                        .put("utterance_id", id)
+                                        .put("return_timing", true),
+                                    settings,
+                                    place,
+                                )
+                            }
+                        }
+                    renderRef = outputs.first { it.getString("schema_id") == "whisperbook.render_request" }
+                    takeRef = outputs.first { it.getString("schema_id") == "whisperbook.take" }
+                    precomputedTimingRef = outputs.firstOrNull { it.getString("schema_id") == "whisperbook.timing" }
+                    val render = composition.artifact(renderRef)
                     val take = composition.artifact(takeRef)
-                    val info =
-                        WavInfo.parse(
-                            composition.objectFile(take.getJSONObject("audio")).readBytes()
-                        )
-                    check(info.sampleRate == settings.getInt("sample_rate") && info.frames > 0) {
-                        "Neural speech returned an incompatible WAV."
-                    }
-                    madeAudio(info)
-                    AudioScreening.requireAcceptable(
-                        composition.objectFile(take.getJSONObject("audio")).readBytes(),
-                        render.getString("engine_text"),
-                        AudioScreening.speedFactor(render.optJSONObject("settings")),
-                    )
-                    sourceRates.put(info.sampleRate)
+                    val audioBytes = composition.objectFile(take.getJSONObject("audio")).readBytes()
+                    verifyAndRecordTakeAudio(audioBytes, settings, render, sourceRates)
                 } else {
+                    val ref =
+                        run("voice", "voice.prepare", JSONObject().put("script", scriptRef).put("utterance_id", id), settings, null)
+                            .first { it.getString("schema_id") == "whisperbook.render_request" }
+                    renderRef = ref
+                    val render = composition.artifact(renderRef)
                     val wav = File(composition.cacheDir(), "${UUID.randomUUID()}.wav")
                     val effectiveVoice =
                         engine!!.voices.firstOrNull { it.name == render.getString("preset_id") }
@@ -1070,12 +1109,13 @@ class PreparationService : Service() {
                     .put("input_artifacts", JSONArray(all)),
             )
             val timingRef =
-                run(
-                        "voice",
-                        "voice.timing",
-                        JSONObject().put("take", takeRef).put("render_request", renderRef),
-                    )
-                    .first()
+                precomputedTimingRef
+                    ?: run(
+                            "voice",
+                            "voice.timing",
+                            JSONObject().put("take", takeRef).put("render_request", renderRef),
+                        )
+                        .first()
             val currentLogical =
                 composition
                     .observeForUi(book.getString("id"))
@@ -1239,21 +1279,40 @@ class PreparationService : Service() {
             fun synthesizeNeural(ref: JSONObject, at: PassagePlace) =
                 timedSynthesis { run("voice", "voice.synthesize", JSONObject().put("render_request", ref), itemSettings, at) }
                     .first { it.getString("schema_id") == "whisperbook.take" }
-            // A render request the Conductor already holds was made earlier, where is not known: it is
-            // voiced where its synthesis runs now, or prepared again there ([PassagePlace.voiceHeld]).
             val held = if (work.getString("operation_id") == "voice.synthesize") work.getJSONObject("payload").getJSONObject("render_request") else null
+            if (neural && held == null) {
+                // Single-trip voice.render (prepare + synthesize + timing in 1 IPC/HTTP call, ADR 0025).
+                val outputs =
+                    timedSynthesis {
+                        run(
+                            "voice",
+                            "voice.render",
+                            JSONObject()
+                                .put("script", scriptRef)
+                                .put("utterance_id", utterance.getString("utterance_id"))
+                                .put("return_timing", true),
+                            itemSettings,
+                            place,
+                        )
+                    }
+                val renderRef = outputs.first { it.getString("schema_id") == "whisperbook.render_request" }
+                val takeRef = outputs.first { it.getString("schema_id") == "whisperbook.take" }
+                val timingRef =
+                    outputs.firstOrNull { it.getString("schema_id") == "whisperbook.timing" }
+                        ?: prepareVoice("voice.timing", JSONObject().put("take", takeRef).put("render_request", renderRef), itemSettings)().first()
+                val render = composition.artifact(renderRef)
+                val audioBytes = composition.objectFile(composition.artifact(takeRef).getJSONObject("audio")).readBytes()
+                verifyAndRecordTakeAudio(audioBytes, itemSettings, render, null)
+                return Voiced(renderRef, takeRef, timingRef)
+            }
             val (renderRef, neuralTake) =
                 if (!neural) (held ?: prepare(place)) to null
-                else if (held != null) PassagePlace.voiceHeld(place, held, ::prepare, ::synthesizeNeural)
-                else prepare(place).let { it to synthesizeNeural(it, place) }
+                else PassagePlace.voiceHeld(place, held!!, ::prepare, ::synthesizeNeural)
             val render = composition.artifact(renderRef)
             val takeRef = if (neural) {
                 val take = neuralTake!!
                 val audio = composition.objectFile(composition.artifact(take).getJSONObject("audio")).readBytes()
-                val info = WavInfo.parse(audio)
-                check(info.sampleRate == itemSettings.getInt("sample_rate") && info.frames > 0) { "Neural speech returned an incompatible WAV." }
-                madeAudio(info)
-                AudioScreening.requireAcceptable(audio, render.getString("engine_text"), AudioScreening.speedFactor(render.optJSONObject("settings")))
+                verifyAndRecordTakeAudio(audio, itemSettings, render, null)
                 take
             } else {
                 val wav = File(composition.cacheDir(), "${UUID.randomUUID()}.wav")
@@ -1364,9 +1423,10 @@ class PreparationService : Service() {
                             val chapterId = nextChapter.getString("chapter_id")
                             val chapter = ReaderLibrary.objects(fresh.getJSONArray("chapter_plans")).firstOrNull { it.getString("chapter_id") == chapterId }
                             if (chapter == null) {
-                                // The import worker attributes the chapter while this worker waits in its process, its
-                                // voices and caches kept; then it starts this run again here, from the saved book.
-                                val attempt = ChapterPipeline.attemptNext(composition, id, preparationStays = true)
+                                val allowParallel = PipelineGovernor.of(this@PreparationService).allowParallelLocal()
+                                val attempt =
+                                    if (allowParallel) ChapterPipeline.attemptNext(composition, id, preparationStays = true)
+                                    else null
                                 if (attempt != null) {
                                     placeOf(fresh, chapterId)?.let { noticePlace = it }
                                     status("preparing", "Understanding who speaks in the next chosen chapter", operation = "host.chapter_import")
@@ -1613,9 +1673,39 @@ class PreparationService : Service() {
     /** One passage's Voice work, done on the voice lane: what its Conductor commands need. */
     private class Voiced(val renderRef: JSONObject, val takeRef: JSONObject, val timing: JSONObject)
 
+    /** Validates both Ogg/Opus (`audio/ogg`) and PCM16 WAV (`audio/wav`) takes cleanly. */
+    private fun verifyAndRecordTakeAudio(
+        audioBytes: ByteArray,
+        itemSettings: JSONObject,
+        render: JSONObject,
+        sourceRates: JSONArray?,
+    ) {
+        val sem = render.optJSONObject("semantic_settings") ?: render.optJSONObject("settings")
+        if (AudioScreening.isOggOpus(audioBytes)) {
+            val (rate, frames) = AudioScreening.parseOggOpusDuration(audioBytes)
+            check(frames > 0) { "Neural speech returned an empty Ogg/Opus take." }
+            audioMs.addAndGet(frames * 1000 / rate)
+            sourceRates?.put(rate)
+        } else {
+            val info = WavInfo.parse(audioBytes)
+            check(info.sampleRate == itemSettings.getInt("sample_rate") && info.frames > 0) {
+                "Neural speech returned an incompatible WAV."
+            }
+            madeAudio(info)
+            sourceRates?.put(info.sampleRate)
+        }
+        AudioScreening.requireAcceptable(
+            audioBytes,
+            render.getString("engine_text"),
+            AudioScreening.speedFactor(sem),
+        )
+    }
+
     override fun onDestroy() {
         scope.cancel()
         keepAwake.release()
+        statusChannel.kill()
+        runCatching { NativeBridge.releaseModels("voice") }
         tts?.stop()
         tts?.shutdown()
         pending.clear()

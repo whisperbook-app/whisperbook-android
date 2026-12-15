@@ -1,19 +1,23 @@
 {
-  "pack_id": "en-speaker-ranker-v1-cpu-2026-11-20",
-  "profile_id": "en-speaker-ranker-v1",
+  "pack_id": "en-speaker-ranker-v2-cpu-2026-11-20",
+  "profile_id": "en-speaker-ranker-v2",
   "module": "cast-ranker",
   "title": "English speaker ranker",
   "description": "Ettin 150M fine-tuned on PDNC \u00b7 English \u00b7 rules first, then the ranker names the speakers it is sure of",
   "license": "MIT (Ettin 150M); trained on PDNC labels, CC BY 4.0",
   "license_url": "https://huggingface.co/chakibmed/literary-speaker-attribution-ettin-150m",
-  "settings": {},
+  "semantic_settings": {},
+  "runtime_hints": {
+    "num_threads": 4,
+    "accelerator": "cpu"
+  },
   "files": [
     {
       "filename": "ranker-fp32.onnx",
       "url": "https://huggingface.co/chakibmed/literary-speaker-attribution-ettin-150m/resolve/12b88f90cf2f0d66618c09d291b0455181719b12/cpu/ranker-fp32.onnx",
       "artifact": {
         "schema_id": "whisperbook.model_asset",
-        "schema_version": 1,
+        "schema_version": 2,
         "sha256": "2168a69e5267283c0bea760a79fad98686d74f07542eb4719d4348dbd6062b04",
         "media_type": "application/vnd.onnx",
         "byte_length": 603161133
@@ -24,7 +28,7 @@
       "url": "https://huggingface.co/chakibmed/literary-speaker-attribution-ettin-150m/resolve/12b88f90cf2f0d66618c09d291b0455181719b12/cpu/tokenizer.json",
       "artifact": {
         "schema_id": "whisperbook.model_asset",
-        "schema_version": 1,
+        "schema_version": 2,
         "sha256": "9fd55248d51d33976b324fc11592e28071da7d41e0e9401dfb7082e30574b7b1",
         "media_type": "application/json",
         "byte_length": 2132967

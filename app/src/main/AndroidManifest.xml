@@ -1,25 +1,96 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- The preparation and import workers keep the CPU running with the screen off (KeepAwake). -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
-    <queries><intent><action android:name="android.intent.action.TTS_SERVICE" /></intent></queries>
-    <application android:label="Whisperbook · Modular" android:icon="@mipmap/app_icon" android:roundIcon="@mipmap/app_icon_round" android:dataExtractionRules="@xml/data_extraction_rules" android:theme="@style/AppTheme" android:allowBackup="false" android:supportsRtl="true">
-        <!-- Cast's NPU path: QNN reaches the Hexagon DSP through the vendor's FastRPC library. -->
-        <uses-native-library android:name="libcdsprpc.so" android:required="false" />
-        <!-- Cast's GPU path: QNN's GPU backend (libQnnGpu.so) opens the vendor's OpenCL driver. -->
-        <uses-native-library android:name="libOpenCL.so" android:required="false" />
-        <activity android:name=".MainActivity" android:exported="true"><intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter></activity>
-        <service android:name=".ImportService" android:process=":import" android:exported="false" android:foregroundServiceType="dataSync" />
+    <queries>
+        <intent><action android:name="android.intent.action.TTS_SERVICE" /></intent>
+        <!-- Optional signed Whisperbook processor plugin APKs (ADR 0024). -->
+        <intent><action android:name="com.whisperbook.action.PROCESSOR_PLUGIN" /></intent>
+        <intent><action android:name="com.whisperbook.action.MANAGE_PLUGIN_MODELS" /></intent>
+    </queries>
+    <application
+        android:name=".WhisperbookApplication"
+        android:label="Whisperbook"
+        android:icon="@mipmap/app_icon"
+        android:roundIcon="@mipmap/app_icon_round"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:networkSecurityConfig="@xml/network_security_config"
+        android:usesCleartextTraffic="false"
+        android:theme="@style/AppTheme"
+        android:allowBackup="false"
+        android:supportsRtl="true">
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:launchMode="singleTop">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <!-- Open EPUB, PDF, or plain-text books directly from Files / Downloads. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="content" android:mimeType="application/epub+zip" />
+                <data android:scheme="content" android:mimeType="application/pdf" />
+                <data android:scheme="content" android:mimeType="text/plain" />
+            </intent-filter>
+            <!-- Share a book file into Whisperbook via the Android share sheet. -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="application/epub+zip" />
+                <data android:mimeType="application/pdf" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+            <!-- QR / deep-link pairing URI: whisperbook://pair?host=...&port=...&spki=...&token=... -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="whisperbook" android:host="pair" />
+            </intent-filter>
+        </activity>
+        <service
+            android:name=".ImportService"
+            android:process=":import"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
         <!-- The quick estimate's probes, in the import worker's process (ProbeService). -->
-        <service android:name=".ProbeService" android:process=":import" android:exported="false" />
-        <service android:name=".ModelSetupService" android:process=":modelsetup" android:exported="false" android:foregroundServiceType="dataSync" />
-        <service android:name=".PreparationService" android:process=":preparation" android:exported="false" android:foregroundServiceType="dataSync" />
+        <service
+            android:name=".ProbeService"
+            android:process=":import"
+            android:exported="false" />
+        <service
+            android:name=".ModelSetupService"
+            android:process=":modelsetup"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+        <service
+            android:name=".PreparationService"
+            android:process=":preparation"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+        <service
+            android:name=".OvernightPreparationJobService"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
         <!-- The preparation notices' Pause button (GenerationPause): runs in the app's own process. -->
         <receiver android:name=".GenerationPauseReceiver" android:exported="false" />
-        <service android:name=".PlaybackService" android:exported="true" android:foregroundServiceType="mediaPlayback"><intent-filter><action android:name="androidx.media3.session.MediaSessionService"/></intent-filter></service>
+        <service
+            android:name=".PlaybackService"
+            android:exported="true"
+            android:foregroundServiceType="mediaPlayback">
+            <intent-filter>
+                <action android:name="androidx.media3.session.MediaLibraryService" />
+                <action android:name="androidx.media3.session.MediaSessionService" />
+            </intent-filter>
+        </service>
     </application>
 </manifest>

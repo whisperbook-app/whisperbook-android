@@ -1,0 +1,5 @@
+cmake_minimum_required(VERSION 3.22.1)
+project(whisperbook_qairt_bridge)
+add_library(whisperbook_qairt_bridge SHARED qairt_bridge.cpp)
+target_link_libraries(whisperbook_qairt_bridge dl)
+target_link_options(whisperbook_qairt_bridge PRIVATE "-Wl,-z,max-page-size=16384" "-Wl,-z,common-page-size=16384")

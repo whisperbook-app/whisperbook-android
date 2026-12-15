@@ -14,7 +14,7 @@ internal object SharedReadingView {
         if (ref == null || ref.keys().asSequence().toSet() != fields ||
             ref.optString("schema_id") != "whisperbook.reading_book" ||
             ref.optString("media_type") != "application/json" ||
-            !integer(ref.opt("schema_version")) || ref.optLong("schema_version") != 1L ||
+            !integer(ref.opt("schema_version")) || ref.optLong("schema_version") != 2L ||
             !integer(ref.opt("byte_length")) || ref.optLong("byte_length", -1) < 0 ||
             !ref.optString("sha256").matches(Regex("[a-f0-9]{64}"))) return null
         val key = NativeComposition.canonical(ref)

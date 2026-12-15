@@ -199,6 +199,8 @@ internal class VoiceActions(
     val onChoose: (VoiceChoice) -> Unit,
     val onPrepare: () -> Unit,
     val onDismiss: () -> Unit,
+    /** Auditions a voice with a short ephemeral `voice.preview` sample (Contracts v2.0). */
+    val onPreview: ((VoiceChoice) -> Unit)? = null,
 )
 
 /** One of the book's offline voices. */
@@ -216,7 +218,12 @@ internal data class VoiceChoice(
 
 /** The voices a person (or one line) can speak in: the book's own offline voices. */
 @Composable
-internal fun VoiceSheet(title: String, voices: List<VoiceChoice>, actions: VoiceActions) {
+internal fun VoiceSheet(
+    title: String,
+    voices: List<VoiceChoice>,
+    actions: VoiceActions,
+    previewingVoiceId: String? = null,
+) {
     WbSheet(actions.onDismiss) {
         SheetHead(title, stringResource(R.string.voice_note))
         if (voices.isEmpty()) {
@@ -229,17 +236,33 @@ internal fun VoiceSheet(title: String, voices: List<VoiceChoice>, actions: Voice
         } else
             Column {
                 voices.forEach { voice ->
-                    ChoiceRow(
-                        voice.name,
-                        voice.selected,
-                        { actions.onChoose(voice) },
-                        note =
-                            voice.named?.let { Wording.voiceTraits(it) }
-                                ?: stringResource(
-                                    R.string.voice_offline,
-                                    voice.engine ?: stringResource(R.string.voice_numbered, voice.number),
-                                ),
-                    )
+                    val note =
+                        voice.named?.let { Wording.voiceTraits(it) }
+                            ?: stringResource(
+                                R.string.voice_offline,
+                                voice.engine ?: stringResource(R.string.voice_numbered, voice.number),
+                            )
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(Measure.GapSmall),
+                    ) {
+                        Box(Modifier.weight(1f)) {
+                            ChoiceRow(
+                                voice.name,
+                                voice.selected,
+                                { actions.onChoose(voice) },
+                                note = note,
+                            )
+                        }
+                        if (actions.onPreview != null) {
+                            val busyThis = previewingVoiceId == voice.id
+                            PlainLink(
+                                text = if (busyThis) "…" else "Hear",
+                                onClick = { if (previewingVoiceId == null) actions.onPreview.invoke(voice) },
+                            )
+                        }
+                    }
                 }
                 Hairline()
             }

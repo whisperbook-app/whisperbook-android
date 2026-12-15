@@ -122,8 +122,8 @@ internal data class BenchmarkResult(
  * and how often each agreed with the CPU pack (design: rune `docs/plan/2026-11-25-benchmark-design.md`).
  */
 internal object Benchmark {
-    /** The CPU pack first: it is the reference the others are compared with. */
-    val ORDER = listOf(CastRouting.RANKER, CastRouting.RANKER_GPU, CastRouting.RANKER_NPU)
+    /** Pure permissive Core APK ranker order (CPU ONNX; GPU/NPU via optional QAIRT plugin). */
+    val ORDER = listOf(CastRouting.RANKER)
 
     /**
      * One entry per pack in [ORDER]. The NPU pack runs only on a measured NPU, never on another
@@ -159,7 +159,10 @@ internal object Benchmark {
     fun recommend(results: List<PackResult>): String? =
         results
             .filter { it.state == PackState.Done && it.seconds != null }
-            .minWithOrNull(compareBy<PackResult> { it.seconds }.thenBy { ORDER.indexOf(it.module) })
+            .minWithOrNull(
+                compareBy<PackResult> { it.seconds }
+                    .thenBy { ORDER.indexOf(it.module).takeIf { i -> i >= 0 } ?: Int.MAX_VALUE }
+            )
             ?.module
 
     /**

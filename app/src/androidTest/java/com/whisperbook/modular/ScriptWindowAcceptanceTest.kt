@@ -634,10 +634,10 @@ class ScriptWindowAcceptanceTest {
     }
 
     private fun raw(host: NativeComposition, request: JSONObject): JSONObject {
-        request.put("schema_version", 1).put("store_path", host.store.path)
+        request.put("schema_version", 2).put("store_path", host.store.path)
         val response =
             NativeBridge.conductorRoundTrip {
-                NativeBridge.call("conductor", host.database, request.toString())
+                NativeBridge.conductorCall(host.database, request.toString())
             }
         if (request.getString("action") in listOf("head", "page", "command_bounded")) {
             WindowReader.requireWireBound(response)

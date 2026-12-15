@@ -104,15 +104,9 @@ class RankerAcceptanceTest {
                 when (path) {
                     "npu" -> CastRouting.NPU_PROFILE
                     "gpu" -> CastRouting.GPU_PROFILE
-                    else -> "en-speaker-ranker-v1"
+                    else -> CastRouting.RANKER_PROFILE
                 },
                 profile.getString("profile_id"),
-            )
-            // The import worker set this for itself; the remaining chapters run in this process.
-            android.system.Os.setenv(
-                "ADSP_LIBRARY_PATH",
-                CastRouting.adspLibraryPath(context.applicationInfo.nativeLibraryDir),
-                true,
             )
             val chapters = JSONArray()
             while (true) {

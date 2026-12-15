@@ -29,7 +29,7 @@ internal data class VoiceRow(
 
 internal object VoiceRows {
     /** The English neural voice, the French voices, and the phone's own. */
-    val ORDER = listOf("voice", "voice-fr", Estimates.SYSTEM_VOICE)
+    val ORDER = listOf("voice", Estimates.SYSTEM_VOICE)
 
     /** One row per voice once there is an estimate or a measurement; none before. */
     fun build(estimate: EstimateResult?, measured: List<Estimate> = emptyList()): List<VoiceRow> {
@@ -93,7 +93,7 @@ internal object BenchmarkSuggestions {
                 out += Suggest.Download(it.module, downloads[it.module] ?: 0L, it.aboutTheSameAs)
             }
         val byModule = rows.associateBy { it.module }
-        for (voice in listOf("voice", "voice-fr")) {
+        for (voice in listOf("voice")) {
             val row =
                 byModule[voice]?.takeIf {
                     it.source == Source.Estimated || it.source == Source.Measured

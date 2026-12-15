@@ -22,7 +22,7 @@ class BenchmarkScreenTest {
     @Test
     fun rows_before_any_run() {
         val rows = BenchmarkRows.build(plan, null)
-        assertEquals(Benchmark.ORDER, rows.map { it.module })
+        assertEquals(listOf(RANKER, RANKER_GPU, RANKER_NPU), rows.map { it.module })
         assertEquals(listOf(RowValue.NotRun, RowValue.NotInstalled, RowValue.NotOnThisPhone), rows.map { it.value })
         assertEquals(listOf(true, false, false), rows.map { it.reference })
     }

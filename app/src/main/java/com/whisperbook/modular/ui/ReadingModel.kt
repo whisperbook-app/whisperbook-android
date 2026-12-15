@@ -70,6 +70,16 @@ internal data class PlayerModel(
     val lineId: String?,
     /** While narration is being prepared: which chapter, of how many. */
     val progress: Progress? = null,
+    /** How much of the current chapter was heard; null when it cannot be known (ChapterTime). */
+    val heardMs: Long? = null,
+    /** A line to go back to, or the held line to start again. */
+    val canBack: Boolean = false,
+    /** A recorded line follows the current one. */
+    val canForward: Boolean = false,
+    /** Minutes until the sleep timer stops the reading; null when it is off. */
+    val sleepMinutes: Int? = null,
+    /** The same, in milliseconds, for the small dial's wedge. */
+    val sleepMs: Long? = null,
 )
 
 internal enum class PlayerButton { Pause, Play, Prepare }
@@ -223,7 +233,7 @@ internal object Reading {
                     lines.subList(start, end).map { line ->
                         Sentence(
                             id = line.id?.takeIf { it.isNotEmpty() },
-                            text = line.text.trim(),
+                            text = tidyText(line.text),
                             leftOut = !line.included && !setAside,
                             pendingChapterId = line.chapterId.takeIf { line.pending },
                         )
@@ -240,6 +250,11 @@ internal object Reading {
         line: Line?,
         names: Map<String, String>,
         progress: Progress? = null,
+        heardMs: Long? = null,
+        canBack: Boolean = false,
+        canForward: Boolean = false,
+        sleepMinutes: Int? = null,
+        sleepMs: Long? = null,
     ): PlayerModel {
         val who = line?.let { Speaker.of(it.speakerId, names) }
         return PlayerModel(
@@ -267,6 +282,11 @@ internal object Reading {
             pace = facts.pace,
             lineId = line?.id.takeUnless { facts.finished && !facts.playing },
             progress = progress.takeIf { facts.preparing },
+            heardMs = heardMs.takeUnless { facts.finished && !facts.playing },
+            canBack = canBack && !facts.finished,
+            canForward = canForward && !facts.finished,
+            sleepMinutes = sleepMinutes,
+            sleepMs = sleepMs,
         )
     }
 

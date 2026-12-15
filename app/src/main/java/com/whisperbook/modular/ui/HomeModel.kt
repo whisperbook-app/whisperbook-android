@@ -15,6 +15,8 @@ internal data class HomeModel(
 internal data class CurrentStory(
     val id: String,
     val title: String,
+    /** The author the file name gives apart, when it gives one (bookName). */
+    val author: String? = null,
     val cloth: Int,
     /** True once the listener has a place in the story: the cover then carries its ribbon. */
     val started: Boolean,
@@ -119,7 +121,7 @@ internal object Home {
             }
         return ArrivingStory(
             attemptId = fact.attemptId,
-            title = displayTitle(fact.name),
+            title = storyTitle(fact.name, null),
             happening = fact.message.ifBlank { "Starting local import" },
             state =
                 when {
@@ -156,6 +158,7 @@ internal object Home {
                     CurrentStory(
                         id = currentId,
                         title = storyTitle(currentName, currentTitle),
+                        author = storyAuthor(currentName, currentTitle),
                         cloth = clothFor(currentId),
                         started = started && !finished,
                         chapter = chapter.takeUnless { finished },

@@ -99,16 +99,13 @@ class BenchmarkEstimateRowsTest {
                             rtf = 0.6,
                             source = Source.Estimated,
                         ),
-                        Estimate("voice-fr", source = Source.NotCalibrated),
                         Estimates.systemVoice(0.3, 41.9),
                     )
                 )
                 .associateBy { it.module }
-        assertEquals(listOf("voice", "voice-fr", Estimates.SYSTEM_VOICE), VoiceRows.ORDER)
+        assertEquals(listOf("voice", Estimates.SYSTEM_VOICE), VoiceRows.ORDER)
         assertEquals(VoiceValue.Rtf(0.6, measured = false), rows.getValue("voice").value)
         assertEquals(VoiceAdvice.NeuralPrepareAhead, rows.getValue("voice").advice)
-        assertEquals(VoiceValue.NotCalibrated, rows.getValue("voice-fr").value)
-        assertNull(rows.getValue("voice-fr").advice)
         val system = rows.getValue(Estimates.SYSTEM_VOICE)
         assertTrue(system.value is VoiceValue.Rtf && (system.value as VoiceValue.Rtf).measured)
         assertEquals(VoiceAdvice.Neural, system.advice)
@@ -123,23 +120,20 @@ class BenchmarkEstimateRowsTest {
         mapOf(RANKER to 605_300_000L, RANKER_GPU to 325_300_000L, RANKER_NPU to 589_100_000L)
 
     @Test
-    fun suggestion_offers_download_not_install() {
+    fun suggestion_offers_core_cpu_ranker_when_missing() {
         val got =
             BenchmarkSuggestions.build(
                 estimate(cpu, gpu),
                 null,
-                installed = { it == RANKER || it == "voice" },
+                installed = { it == "voice" },
                 selected = { true },
                 downloads = downloads,
             )
-        // The GPU is fastest and not installed: download it.
-        assertEquals(listOf(Suggest.Download(RANKER_GPU, 325_300_000L, null)), got)
-        // The fastest is installed already: nothing to download.
-        val cpuFastest = gpu.copy(seconds = 40.0, low = 35.0, high = 45.0)
+        assertEquals(listOf(Suggest.Download(RANKER, 605_300_000L, null)), got)
         assertEquals(
             emptyList<Suggest>(),
             BenchmarkSuggestions.build(
-                estimate(cpu, cpuFastest),
+                estimate(cpu, gpu),
                 null,
                 { it == RANKER },
                 { true },
@@ -149,35 +143,29 @@ class BenchmarkEstimateRowsTest {
     }
 
     @Test
-    fun about_the_same_is_said() {
-        val close = gpu.copy(seconds = 26.0, low = 22.0, high = 30.0)
-        val got =
-            BenchmarkSuggestions.build(estimate(cpu, close), null, { false }, { true }, downloads)
-        assertEquals(listOf(Suggest.Download(RANKER_GPU, 325_300_000L, RANKER)), got)
-    }
-
-    @Test
     fun voice_suggestions_follow_the_advice() {
         val slow = Estimate("voice", low = 1.2, high = 1.8, rtf = 1.5, source = Source.Estimated)
-        val fast =
-            Estimate("voice-fr", low = 0.2, high = 0.3, rtf = 0.25, source = Source.Estimated)
-        // Slow English neural voice, in use: offer the phone's voice. Fast French, not installed:
-        // offer it.
+        val fast = Estimate("voice", low = 0.2, high = 0.3, rtf = 0.25, source = Source.Estimated)
         val got =
             BenchmarkSuggestions.build(
-                estimate(slow, fast),
+                estimate(slow),
                 null,
                 { it == "voice" },
                 { true },
-                downloads + ("voice-fr" to 134_400_000L),
+                downloads + ("voice" to 305_000_000L),
             )
-        assertEquals(
-            listOf(Suggest.SystemVoice("voice"), Suggest.Download("voice-fr", 134_400_000L, null)),
-            got,
-        )
-        // Fast, installed but switched off: offer to switch it on.
+        assertEquals(listOf(Suggest.SystemVoice("voice")), got)
+        val missing =
+            BenchmarkSuggestions.build(
+                estimate(fast),
+                null,
+                { false },
+                { true },
+                downloads + ("voice" to 305_000_000L),
+            )
+        assertEquals(listOf(Suggest.Download("voice", 305_000_000L, null)), missing)
         val off = BenchmarkSuggestions.build(estimate(fast), null, { true }, { false }, downloads)
-        assertEquals(listOf(Suggest.NeuralVoice("voice-fr")), off)
+        assertEquals(listOf(Suggest.NeuralVoice("voice")), off)
     }
 
     @Test

@@ -147,12 +147,87 @@ internal fun displayTitle(name: String): String {
     else trimmed
 }
 
+/** A book's title and, when its file name gives one apart, its author. */
+internal data class BookName(val title: String, val author: String?)
+
 /**
- * What a book is called on screen: the title its own text gives when it gives one, else the
- * file name without its extension.
+ * What a book is called on screen. The title its own text gives is shown as written. Without one,
+ * the file name is read as people name downloaded books (UX review, 2026-12-02): download clutter
+ * at the end is left out ("(z-lib.org)", "(1937)", "[EPUB]"); "Title - Author" or "Author - Title"
+ * is split when exactly one side looks like a person's name, so a wrong author is never guessed;
+ * and a trailing article goes back in front ("Chronicles of Amber, The" → "The Chronicles of
+ * Amber"). Anything else stays as the file name without its extension.
  */
-internal fun storyTitle(name: String, title: String?): String =
-    title?.trim()?.takeIf { it.isNotEmpty() } ?: displayTitle(name)
+internal fun bookName(name: String, title: String?): BookName {
+    title?.trim()?.takeIf { it.isNotEmpty() }?.let { return BookName(it, null) }
+    var base = displayTitle(name)
+    if (' ' !in base && '_' in base) base = base.replace('_', ' ')
+    base = base.replace(Regex("\\s+"), " ").trim()
+    while (true) base = clutter.find(base)?.let { base.substring(0, it.range.first).trim() } ?: break
+    val parts = base.split(separator)
+    if (parts.size == 2 && parts.all { it.isNotBlank() }) {
+        val (left, right) = parts.map { it.trim() }
+        val people = listOf(left, right).map(::looksLikePerson)
+        if (people[0] != people[1]) {
+            val (book, author) = if (people[1]) left to right else right to left
+            return BookName(frontArticle(book), author)
+        }
+    }
+    return BookName(frontArticle(base), null)
+}
+
+/** The title [bookName] gives: what every screen calls the book. */
+internal fun storyTitle(name: String, title: String?): String = bookName(name, title).title
+
+/** The author [bookName] gives, when the file name gives one apart. */
+internal fun storyAuthor(name: String, title: String?): String? = bookName(name, title).author
+
+/** " - ", " – " or " — " between a title and an author; a hyphen inside a word is not one. */
+private val separator = Regex("\\s[-–—]\\s")
+
+/** One trailing group added by a download site, a copy or a format: never part of a title. */
+private val clutter =
+    Regex(
+        "\\s*[(\\[](\\d{4}|\\d{1,2}|z-?lib(rary)?(\\.\\w+)?|libgen(\\.\\w+)?|anna'?s archive|" +
+            "epub|pdf|mobi|azw3?|txt|ebook|retail)[)\\]]$",
+        RegexOption.IGNORE_CASE,
+    )
+
+private val leadingArticles =
+    setOf("the", "a", "an", "le", "la", "les", "l'", "un", "une", "der", "die", "das", "el", "los", "las")
+
+/** Capitalised words that make a phrase a title, not a person's name. */
+private val titleWords = leadingArticles + setOf("of", "and", "in", "on", "to", "for", "with", "at", "et")
+
+/** Small words inside a person's name: "Antoine de Saint-Exupéry", "Ludwig van Beethoven". */
+private val particles =
+    setOf("de", "du", "des", "d'", "von", "van", "der", "den", "da", "di", "del", "y", "la", "le")
+
+/**
+ * Two to five words, each an initial ("J.", "J.R.R.") or a capitalised word, with small particles
+ * inside but not at either end; no digits, no comma, no article or "of" anywhere.
+ */
+private fun looksLikePerson(phrase: String): Boolean {
+    val words = phrase.split(' ').filter { it.isNotEmpty() }
+    if (words.size !in 2..5 || phrase.any { it.isDigit() } || ',' in phrase) return false
+    return words.withIndex().all { (index, word) ->
+        val lower = word.lowercase()
+        when {
+            Regex("(\\p{Lu}\\.)+").matches(word) -> true
+            lower in particles && word == lower -> index != 0 && index != words.lastIndex
+            lower in titleWords -> false
+            else -> Regex("\\p{Lu}[\\p{L}'’-]*\\.?").matches(word)
+        }
+    }
+}
+
+/** "Chronicles of Amber, The" → "The Chronicles of Amber"; "Étranger, L'" → "L'Étranger". */
+private fun frontArticle(title: String): String {
+    val match = Regex("^(.+),\\s*(\\p{L}+'?)$").find(title) ?: return title
+    val (rest, article) = match.destructured
+    if (article.lowercase() !in leadingArticles) return title
+    return if (article.endsWith("'")) article + rest else "$article $rest"
+}
 
 /** A stable cover cloth for a book: the same id always gets the same colour. */
 internal fun clothFor(bookId: String, cloths: Int = Palette.Cloth.size): Int {

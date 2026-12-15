@@ -4,25 +4,31 @@ import android.app.*
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import java.io.File
 import java.io.FileOutputStream
 import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.zip.ZipInputStream
 import kotlinx.coroutines.*
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** Host-side pinning, installation and status. Inference stays in each native processor. */
+/**
+ * Host-side model pack pinning, installation, uninstall, and status for the pure permissive Core
+ * APK (ADR 0024). Inference stays in each native processor or optional external plugin APK.
+ */
 class ModelPacks(private val context: Context) {
     private val host = NativeComposition(context)
     private val home = File(host.home, "models").apply { mkdirs() }
     val statusFile = File(home, "setup.json")
 
     fun catalog(module: String): JSONObject {
-        require(module in MODULES)
+        require(module in MODULES) { "Unknown core model pack: $module" }
         return JSONObject(
             context.assets.open("models/$module.json").bufferedReader().use { it.readText() }
         )
@@ -43,23 +49,24 @@ class ModelPacks(private val context: Context) {
 
     fun total(module: String) = refs(module).sumOf { it.getLong("byte_length") }
 
-    fun selected(module: String) =
-        runCatching {
+    fun selected(module: String): Boolean {
+        if (module !in MODULES) return false
+        return runCatching {
                 val value = JSONObject(File(home, "selection.json").readText())
-                value.optBoolean(
-                    module,
-                    if (module == "voice-fr") value.optBoolean("voice", true) else module == "voice",
-                )
+                value.optBoolean(module, module == "voice")
             }
-            .getOrDefault(module == "voice" || module == "voice-fr")
+            .getOrDefault(module == "voice")
+    }
 
     fun select(module: String, neural: Boolean) {
+        if (module !in MODULES) return
         val file = File(home, "selection.json")
         val value = runCatching { JSONObject(file.readText()) }.getOrDefault(JSONObject())
         NativeComposition.atomic(file, value.put(module, neural).toString().toByteArray())
     }
 
     fun installed(module: String): Boolean {
+        if (module !in MODULES) return false
         val pack = catalog(module)
         val marker = File(home, "$module.installed")
         return marker.exists() &&
@@ -71,12 +78,37 @@ class ModelPacks(private val context: Context) {
             }
     }
 
+    /** Uninstalls a downloaded model pack and frees its CAS blobs if no other pack references them. */
+    fun uninstall(module: String): Long {
+        if (module !in MODULES) return 0L
+        File(home, "$module.installed").delete()
+        val otherShas =
+            MODULES.filter { it != module && installed(it) }
+                .flatMap { refs(it) }
+                .map { it.getString("sha256") }
+                .toSet()
+        var freed = 0L
+        refs(module).forEach { ref ->
+            val sha = ref.getString("sha256")
+            File(home, "$sha.part").delete()
+            File(home, "$sha.import").delete()
+            if (sha !in otherShas) {
+                val obj = objectFile(ref)
+                if (obj.isFile) {
+                    val len = obj.length()
+                    if (obj.delete()) freed += len
+                }
+            }
+        }
+        report(module, "removed", "Model pack removed", 0L)
+        return freed
+    }
+
     fun profile(module: String, settings: JSONObject): JSONObject {
         check(installed(module)) {
             "This story needs ${catalog(module).getString("title")} first. You will find it in Settings, under Offline models."
         }
-        if (module.startsWith("voice")) configureVoiceRuntime(module)
-        configureCastRuntime(module)
+        if (module == "voice") configureVoiceRuntime()
         return pinnedProfile(module, settings)
     }
 
@@ -85,18 +117,26 @@ class ModelPacks(private val context: Context) {
 
     /** Whether every file of the pack has a download source; until then it is imported. */
     fun downloadable(module: String): Boolean {
+        if (module !in MODULES) return false
         val files = catalog(module).getJSONArray("files")
         return (0 until files.length()).all {
             files.getJSONObject(it).optString("url").isNotEmpty()
         }
     }
 
+    /**
+     * Builds a Contracts v2.0 `ExecutionProfile` with strict separation between
+     * `semantic_settings` (canonical identity) and advisory `runtime_hints` (`num_threads`,
+     * `accelerator` governed by [PipelineGovernor]).
+     */
     fun pinnedProfile(module: String, settings: JSONObject): JSONObject {
         val pack = catalog(module)
-        val merged = JSONObject(pack.getJSONObject("settings").toString())
-        // Not taken from the pack file (its digest identifies installs): decided from the loaded
-        // voice.
-        if (module.startsWith("voice"))
+        val merged =
+            JSONObject(
+                (pack.optJSONObject("semantic_settings") ?: pack.optJSONObject("settings") ?: JSONObject())
+                    .toString()
+            )
+        if (module == "voice") {
             merged.put(
                 "text_normalization",
                 NativeComposition.voiceTextNormalization(
@@ -105,74 +145,48 @@ class ModelPacks(private val context: Context) {
                     VoiceRouting.defaultAdapterVersion(module),
                 ),
             )
-        settings.keys().forEach { merged.put(it, settings.get(it)) }
+        }
+        settings.keys().forEach { key ->
+            if (key != "num_threads" && key != "accelerator") {
+                merged.put(key, settings.get(key))
+            }
+        }
+        val baseHints = pack.optJSONObject("runtime_hints")
+        val baseThreads = baseHints?.optInt("num_threads", PipelineGovernor.DEFAULT_COOL_THREADS)
+            ?: PipelineGovernor.DEFAULT_COOL_THREADS
+        val accelerator = baseHints?.optString("accelerator")?.takeIf { it.isNotEmpty() } ?: "cpu"
+        val hints = PipelineGovernor.of(context).runtimeHints(accelerator = accelerator, baseThreads = baseThreads)
         return JSONObject()
             .put("profile_id", pack.getString("profile_id"))
             .put(
                 "adapter_id",
-                if (module.startsWith("voice")) "whisperbook-voice"
-                else if (module in CastRouting.MODULES) "whisperbook-cast"
-                else "whisperbook-$module",
+                when {
+                    module == "voice" -> "whisperbook-voice"
+                    module in CastRouting.MODULES -> "whisperbook-cast"
+                    else -> "whisperbook-$module"
+                },
             )
             .put("adapter_version", VoiceRouting.defaultAdapterVersion(module))
             .put("model_assets", JSONArray(refs(module)))
-            .put("settings", merged)
+            .put("semantic_settings", merged)
+            .put("runtime_hints", hints)
     }
 
-    private fun configureVoiceRuntime(module: String) {
-        val piper = module == "voice-fr"
-        val library = if (piper) "libsherpa-onnx-piper.so" else "libsherpa-onnx-c-api.so"
+    private fun configureVoiceRuntime() {
+        val library = "libsherpa-onnx-c-api.so"
         val pins =
             mapOf(
-                library to
-                    if (piper) "c85e2382e2ca12b0513826be926eaccfea896b4cbf568182e287671ba526f80d"
-                    else "0eadae93c4d595a26584d7eebde7b397b9a36d01eee3ebc7262e0d34df2fce10",
+                library to "0eadae93c4d595a26584d7eebde7b397b9a36d01eee3ebc7262e0d34df2fce10",
                 "libonnxruntime.so" to
                     "33847ad43bffe204699fd4a27f7f3603452a8cdaf2f9a44983a0bc31ffcf2da1",
             )
         writeRuntime(
-            catalog(module).getString("profile_id"),
-            if (piper) "1.13.8" else "2.0.1",
+            catalog("voice").getString("profile_id"),
+            "2.0.1",
             library,
             pins,
             "The neural speech runtime is missing or incompatible. Reinstall this app.",
         )
-    }
-
-    /**
-     * The QNN ranker packs' runtimes, shipped in this app, checked against their pins and named in
-     * `profiles/<profile>.json`, where Cast reads and checks them again: for the NPU pack QAIRT
-     * 2.44's HTP libraries with 2.52's System library, for the GPU pack QAIRT 2.52's GPU and System
-     * libraries. Written again whenever the app's library folder may have moved. Other packs: none.
-     */
-    fun configureCastRuntime(module: String) {
-        when (module) {
-            CastRouting.RANKER_NPU ->
-                writeRuntime(
-                    CastRouting.NPU_PROFILE,
-                    QAIRT_VERSION,
-                    "libQnnHtp.so",
-                    QAIRT_LIBRARIES,
-                    "The NPU runtime is missing or incompatible. Reinstall this app, or use the English speaker ranker.",
-                )
-            CastRouting.RANKER_GPU ->
-                writeRuntime(
-                    CastRouting.GPU_PROFILE,
-                    QAIRT_GPU_VERSION,
-                    "libQnnGpu.so",
-                    QAIRT_GPU_LIBRARIES,
-                    "The GPU runtime is missing or incompatible. Reinstall this app, or use the English speaker ranker.",
-                )
-        }
-    }
-
-    /** [configureCastRuntime] for the pack of [profileId], once per process and profile. */
-    fun ensureCastRuntime(profileId: String) {
-        val module = CastRouting.moduleForProfile(profileId) ?: return
-        if (!castRuntimeWritten.add(module)) return
-        runCatching { configureCastRuntime(module) }
-            .onFailure { castRuntimeWritten.remove(module) }
-            .getOrThrow()
     }
 
     private fun writeRuntime(
@@ -203,37 +217,9 @@ class ModelPacks(private val context: Context) {
     }
 
     companion object {
-        val MODULES = listOf("voice", "voice-fr") + CastRouting.MODULES
-        private val castRuntimeWritten = java.util.Collections.synchronizedSet(mutableSetOf<String>())
-        const val QAIRT_VERSION = "2.44.0.260225"
-        /**
-         * The same pins as whisperbook-cast's src/ranker/npu.rs and scripts/install-qairt.py: QAIRT
-         * [QAIRT_VERSION]'s HTP libraries and 2.52.0.261104's libQnnSystem.so, which Cast's GPU path
-         * needs too (Cast 1.5.1 on).
-         */
-        val QAIRT_LIBRARIES =
-            mapOf(
-                "libQnnHtp.so" to
-                    "090e993822564851eab1405aff171643b21e644e3f696c95c96f2732aaed813a",
-                "libQnnSystem.so" to
-                    "a727710c45e3c8d92e555475c2476a7d68c5470a06103a2a32971632c2b88dff",
-                "libQnnHtpV73Stub.so" to
-                    "ef0d0cbbdd423a81c19fb0f60d1451b602bcd60c08b3564f1c82e632fb59f157",
-                "libQnnHtpV73Skel.so" to
-                    "11c76e1d9bcc8a3168e47f73e48baba0da8e1ca03b7c429e4a5777eab5d20c5a",
-            )
-        const val QAIRT_GPU_VERSION = "2.52.0.261104"
-        /**
-         * The GPU ranker's runtime, the same pins as whisperbook-cast's src/ranker/gpu.rs and
-         * scripts/install-qairt.py: QAIRT [QAIRT_GPU_VERSION]'s GPU backend and the System library
-         * both paths share.
-         */
-        val QAIRT_GPU_LIBRARIES =
-            mapOf(
-                "libQnnGpu.so" to
-                    "9fa4e72580d73f5c4a46d8f021f68b752d784524c335832edcece6439e22903c",
-                "libQnnSystem.so" to QAIRT_LIBRARIES.getValue("libQnnSystem.so"),
-            )
+        /** Pure MIT/Apache-2.0 Core APK model packs (ADR 0024). */
+        val MODULES = listOf("voice") + CastRouting.MODULES
+        private const val MAX_IMPORT_ZIP_ENTRIES = 1024
     }
 
     fun setupRunning(): Boolean =
@@ -245,19 +231,23 @@ class ModelPacks(private val context: Context) {
 
     fun status() = runCatching { JSONObject(statusFile.readText()) }.getOrDefault(JSONObject())
 
-    fun report(module: String, state: String, message: String, done: Long = 0) {
-        NativeComposition.atomic(
-            statusFile,
+    fun report(
+        module: String,
+        state: String,
+        message: String,
+        done: Long = 0,
+        onStatus: ((JSONObject) -> Unit)? = null,
+    ) {
+        val payload =
             JSONObject()
                 .put("module", module)
                 .put("state", state)
                 .put("message", message)
                 .put("bytes", done)
-                .put("total", total(module))
+                .put("total", if (module in MODULES) total(module) else 0L)
                 .put("updated_at", System.currentTimeMillis())
-                .toString()
-                .toByteArray(),
-        )
+        NativeComposition.atomic(statusFile, payload.toString().toByteArray())
+        onStatus?.invoke(payload)
     }
 
     private fun objectFile(ref: JSONObject) = File(host.store, "objects/${ref.getString("sha256")}")
@@ -275,31 +265,32 @@ class ModelPacks(private val context: Context) {
         check(file.renameTo(destination)) { "The verified model could not be installed." }
     }
 
-    fun verifyAndActivate(module: String) {
+    fun verifyAndActivate(module: String, onStatus: ((JSONObject) -> Unit)? = null) {
         refs(module).forEach {
             check(valid(objectFile(it), it)) {
                 "The model pack is incomplete. Import every file or resume the download."
             }
         }
-        if (module.startsWith("voice")) configureVoiceRuntime(module)
-        configureCastRuntime(module)
+        if (module == "voice") configureVoiceRuntime()
         NativeComposition.atomic(
             File(home, "$module.installed"),
             NativeComposition.digest(NativeComposition.canonical(catalog(module)).toByteArray())
                 .toByteArray(),
         )
-        report(module, "ready", "Installed and verified · ready offline", total(module))
+        report(module, "ready", "Installed and verified · ready offline", total(module), onStatus)
     }
 
     private fun copyBounded(
         input: InputStream,
         output: FileOutputStream,
         limit: Long,
+        isCancelled: () -> Boolean,
         progress: (Long) -> Unit,
     ) {
         val buffer = ByteArray(256 * 1024)
         var count = 0L
         while (true) {
+            if (isCancelled()) throw CancellationException("Model download cancelled.")
             val n = input.read(buffer)
             if (n < 0) break
             check(count + n <= limit) { "The model source returned more bytes than expected." }
@@ -314,11 +305,16 @@ class ModelPacks(private val context: Context) {
     /**
      * Exact hashes pin bytes, HTTPS pins transport; partial files are retained for explicit resume.
      */
-    fun download(module: String) {
+    fun download(
+        module: String,
+        isCancelled: () -> Boolean = { false },
+        onStatus: ((JSONObject) -> Unit)? = null,
+    ) {
         val files = catalog(module).getJSONArray("files")
         var completed = 0L
         var lastUpdate = 0L
         for (i in 0 until files.length()) {
+            if (isCancelled()) throw CancellationException("Model download cancelled.")
             val file = files.getJSONObject(i)
             val ref = file.getJSONObject("artifact")
             val size = ref.getLong("byte_length")
@@ -366,10 +362,6 @@ class ModelPacks(private val context: Context) {
                 }
                 val c = connection!!
                 val resumed = start > 0 && c.responseCode == 206
-                android.util.Log.i(
-                    "ModelPacks",
-                    "MODEL_DOWNLOAD module=$module file=${file.getString("filename")} start=$start response=${c.responseCode} resumed=$resumed",
-                )
                 check(c.responseCode == 200 || resumed) {
                     "Download unavailable (${c.responseCode}). Retry when connected."
                 }
@@ -380,7 +372,7 @@ class ModelPacks(private val context: Context) {
                 val offset = if (resumed) start else 0L
                 c.inputStream.use { input ->
                     FileOutputStream(part, resumed).use { output ->
-                        copyBounded(input, output, size - offset) { read ->
+                        copyBounded(input, output, size - offset, isCancelled) { read ->
                             if (System.currentTimeMillis() - lastUpdate > 300) {
                                 lastUpdate = System.currentTimeMillis()
                                 report(
@@ -388,6 +380,7 @@ class ModelPacks(private val context: Context) {
                                     "downloading",
                                     "Downloading ${file.getString("filename")}",
                                     completed + offset + read,
+                                    onStatus,
                                 )
                             }
                         }
@@ -399,13 +392,10 @@ class ModelPacks(private val context: Context) {
                 connection?.disconnect()
             }
         }
-        verifyAndActivate(module)
+        verifyAndActivate(module, onStatus)
     }
 
-    /**
-     * Host provisioning for tests: the exact catalog files in a folder under `model-provision`,
-     * moved into the store through the same verifier as an import.
-     */
+    /** Host provisioning for tests: verifies exact catalog files under `model-provision`. */
     fun provision(module: String, directory: File) {
         check(
             directory.canonicalPath.startsWith(
@@ -428,13 +418,18 @@ class ModelPacks(private val context: Context) {
         verifyAndActivate(module)
     }
 
-    /** Import exact catalog files, or a ZIP containing them. Voice owns archive extraction. */
-    fun import(module: String, uri: Uri) {
+    /** Import exact catalog files, or a ZIP containing them. */
+    fun import(
+        module: String,
+        uri: Uri,
+        isCancelled: () -> Boolean = { false },
+        onStatus: ((JSONObject) -> Unit)? = null,
+    ) {
         var lastProgress = 0L
         fun progress(bytes: Long) {
             if (System.currentTimeMillis() - lastProgress > 300) {
                 lastProgress = System.currentTimeMillis()
-                report(module, "importing", "Importing and verifying model pack", bytes)
+                report(module, "importing", "Importing and verifying model pack", bytes, onStatus)
             }
         }
         val files = catalog(module).getJSONArray("files")
@@ -443,41 +438,18 @@ class ModelPacks(private val context: Context) {
                 val f = files.getJSONObject(it)
                 f.getString("filename") to f.getJSONObject("artifact")
             }
-        val displayName =
-            runCatching {
-                    context.contentResolver
-                        .query(
-                            uri,
-                            arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),
-                            null,
-                            null,
-                            null,
-                        )
-                        ?.use { if (it.moveToFirst()) it.getString(0) else null }
-                }
-                .getOrNull() ?: uri.lastPathSegment.orEmpty()
-        val directFrench = module == "voice-fr" && displayName.endsWith(".tar.bz2", true)
-        val frenchRef =
-            if (directFrench)
-                expected[displayName]
-                    ?: error(
-                        "Choose one of the exact Siwis or Tom archive filenames listed in Models."
-                    )
-            else null
         val input =
             context.contentResolver.openInputStream(uri)
                 ?: error("This model pack could not be opened.")
         if (
-            directFrench ||
-                (module == "cast" &&
-                    context.contentResolver.getType(uri) !in
-                        listOf("application/zip", "application/x-zip-compressed"))
+            module == "cast" &&
+                context.contentResolver.getType(uri) !in
+                    listOf("application/zip", "application/x-zip-compressed")
         ) {
-            val ref = frenchRef ?: expected.values.single()
+            val ref = expected.values.single()
             val privateSource = uri.path?.let { File(it) }
             if (
-                module == "cast" &&
-                    uri.scheme == "file" &&
+                uri.scheme == "file" &&
                     privateSource != null &&
                     privateSource.canonicalPath.startsWith(
                         File(context.filesDir, "model-provision").canonicalPath + "/"
@@ -485,58 +457,92 @@ class ModelPacks(private val context: Context) {
             ) {
                 input.close()
                 publish(privateSource, ref)
-                verifyAndActivate(module)
+                verifyAndActivate(module, onStatus)
                 return
             }
             val part = File(home, "${ref.getString("sha256")}.import")
             host.requireStorage(ref.getLong("byte_length"))
             input.use { source ->
                 FileOutputStream(part).use {
-                    copyBounded(source, it, ref.getLong("byte_length")) { n -> progress(n) }
+                    copyBounded(source, it, ref.getLong("byte_length"), isCancelled) { n -> progress(n) }
                 }
             }
             publish(part, ref)
-        } else
+        } else {
             ZipInputStream(input).use { zip ->
+                var entries = 0
                 while (true) {
                     val entry = zip.nextEntry ?: break
+                    check(++entries <= MAX_IMPORT_ZIP_ENTRIES) {
+                        "This model pack archive contains too many entries."
+                    }
                     val ref = expected[entry.name.substringAfterLast('/')] ?: continue
                     if (entry.isDirectory) continue
                     if (valid(objectFile(ref), ref)) continue
                     host.requireStorage(ref.getLong("byte_length"))
                     val part = File(home, "${ref.getString("sha256")}.import")
                     FileOutputStream(part).use { output ->
-                        copyBounded(zip, output, ref.getLong("byte_length")) { progress(it) }
+                        copyBounded(zip, output, ref.getLong("byte_length"), isCancelled) { progress(it) }
                     }
                     publish(part, ref)
                 }
             }
-        if (module == "voice-fr" && refs(module).any { !valid(objectFile(it), it) }) {
-            report(
-                module,
-                "partial",
-                "Archive verified. Import the remaining Siwis or Tom archive, or resume the download.",
-                refs(module)
-                    .filter { valid(objectFile(it), it) }
-                    .sumOf { it.getLong("byte_length") },
-            )
-            return
         }
-        verifyAndActivate(module)
+        verifyAndActivate(module, onStatus)
     }
 }
 
 class ModelSetupService : Service() {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private var running = false
+    private data class Request(val module: String, val uri: String?)
 
-    override fun onBind(intent: Intent?) = null
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val queue = ConcurrentLinkedQueue<Request>()
+    private val running = AtomicBoolean(false)
+    private val cancelled = AtomicBoolean(false)
+    @Volatile private var activeModule: String? = null
+    private val statusChannel by lazy {
+        WorkerStatusChannel("modelsetup") { _ ->
+            cancelled.set(true)
+            queue.clear()
+            scope.coroutineContext.cancelChildren()
+        }
+    }
+
+    override fun onBind(intent: Intent?): IBinder = statusChannel.binder
+
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        // Android 15/16 dataSync FGS timeout compliance (ADR 0027): keep partial files for resume.
+        cancelled.set(true)
+        queue.clear()
+        activeModule?.let { mod ->
+            runCatching {
+                ModelPacks(this).report(
+                    mod,
+                    "paused",
+                    "Download paused due to Android background limit. Tap Resume to continue.",
+                    onStatus = statusChannel::publish,
+                )
+            }
+        }
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf(startId)
+    }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (running) return START_NOT_STICKY
+        if (intent?.action == ACTION_CANCEL) {
+            cancelled.set(true)
+            queue.clear()
+            scope.coroutineContext.cancelChildren()
+            return START_NOT_STICKY
+        }
         val module = intent?.getStringExtra("module") ?: return START_NOT_STICKY
         if (module !in ModelPacks.MODULES) return START_NOT_STICKY
-        running = true
+        val uri = intent.getStringExtra("uri")
+        if (queue.none { it.module == module } && activeModule != module) {
+            queue.add(Request(module, uri))
+        }
+        if (!running.compareAndSet(false, true)) return START_NOT_STICKY
+        cancelled.set(false)
         getSystemService(NotificationManager::class.java)
             .createNotificationChannel(
                 NotificationChannel(
@@ -557,17 +563,52 @@ class ModelSetupService : Service() {
         scope.launch {
             val packs = ModelPacks(this@ModelSetupService)
             try {
-                packs.report(module, "downloading", "Starting model setup")
-                val uri = intent.getStringExtra("uri")
-                if (uri == null) packs.download(module) else packs.import(module, Uri.parse(uri))
-            } catch (e: Exception) {
-                packs.report(
-                    module,
-                    "error",
-                    e.message ?: "Model setup stopped. Resume to keep verified files.",
-                )
+                while (true) {
+                    val req = queue.poll() ?: break
+                    if (cancelled.get()) break
+                    activeModule = req.module
+                    try {
+                        packs.report(
+                            req.module,
+                            "downloading",
+                            "Starting model setup",
+                            onStatus = statusChannel::publish,
+                        )
+                        if (req.uri == null) {
+                            packs.download(
+                                req.module,
+                                isCancelled = { cancelled.get() },
+                                onStatus = statusChannel::publish,
+                            )
+                        } else {
+                            packs.import(
+                                req.module,
+                                Uri.parse(req.uri),
+                                isCancelled = { cancelled.get() },
+                                onStatus = statusChannel::publish,
+                            )
+                        }
+                    } catch (_: CancellationException) {
+                        packs.report(
+                            req.module,
+                            "paused",
+                            "Download paused. Resume to continue from saved bytes.",
+                            onStatus = statusChannel::publish,
+                        )
+                        break
+                    } catch (e: Exception) {
+                        packs.report(
+                            req.module,
+                            "error",
+                            e.message ?: "Model setup stopped. Resume to keep verified files.",
+                            onStatus = statusChannel::publish,
+                        )
+                    } finally {
+                        activeModule = null
+                    }
+                }
             } finally {
-                running = false
+                running.set(false)
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
             }
@@ -576,10 +617,12 @@ class ModelSetupService : Service() {
     }
 
     override fun onDestroy() {
+        cancelled.set(true)
         scope.cancel()
-        if (running) {
+        statusChannel.kill()
+        if (running.get()) {
             val packs = ModelPacks(this)
-            val module = packs.status().optString("module")
+            val module = activeModule ?: packs.status().optString("module")
             if (module in ModelPacks.MODULES)
                 packs.report(
                     module,
@@ -589,5 +632,9 @@ class ModelSetupService : Service() {
         }
         super.onDestroy()
         android.os.Process.killProcess(android.os.Process.myPid())
+    }
+
+    companion object {
+        const val ACTION_CANCEL = "com.whisperbook.modular.ACTION_CANCEL_MODEL_SETUP"
     }
 }

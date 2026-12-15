@@ -135,12 +135,8 @@ class NeuralIntegrationTest {
                             .put("required_features", JSONArray())
                             .put("execution_profile", profile),
                     )
-            val events =
-                NativeBridge.call("cast", host.store.path, invocation.toString())
-                    .lineSequence()
-                    .filter { it.isNotBlank() }
-                    .map { JSONObject(it) }
-                    .toList()
+            val rawEvents = JSONArray(NativeBridge.callProcessor("cast", host.store.path, invocation.toString()))
+            val events = (0 until rawEvents.length()).map { rawEvents.getJSONObject(it) }
             val failed = events.last { it.optString("type") == "failed" }.getJSONObject("error")
             assertEquals("unavailable", failed.getString("code"))
             assertTrue(failed.getString("message").startsWith("artifact_io:"))

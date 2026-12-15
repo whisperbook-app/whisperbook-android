@@ -58,7 +58,6 @@ class ReadingModelTest {
             when (it) {
                 is ChapterOpener -> "opener: ${it.title}"
                 is Paragraph -> (if (it.heading) "heading: " else "text: ") + it.text
-                else -> it.toString()
             }
         }
 

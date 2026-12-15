@@ -17,6 +17,11 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -119,6 +124,8 @@ internal fun ChoiceRow(
     note: String? = null,
 ) {
     val chosen = stringResource(R.string.choice_selected, label)
+    val fullDescription =
+        listOfNotNull(if (selected) chosen else label, note, tag).joinToString(". ")
     Column {
         Hairline()
         Row(
@@ -126,7 +133,7 @@ internal fun ChoiceRow(
                 .heightIn(min = Measure.Row)
                 .clickable(role = Role.RadioButton, onClick = onClick)
                 .clearAndSetSemantics {
-                    contentDescription = if (selected) chosen else label
+                    contentDescription = fullDescription
                     this.selected = selected
                 }
                 .padding(vertical = Measure.GapText),
@@ -143,6 +150,54 @@ internal fun ChoiceRow(
                 if (note != null) Text(note, style = Type.Secondary, color = wb.soft)
             }
             if (tag != null) Text(tag, style = Type.Secondary, color = wb.soft)
+        }
+    }
+}
+
+/** What the listener can do in the sleep timer sheet. */
+internal class SleepActions(
+    /** Minutes chosen on the dial; 0 keeps reading. */
+    val onSet: (Int) -> Unit,
+    val onKeepReading: () -> Unit,
+    val onDismiss: () -> Unit,
+)
+
+/**
+ * "Stop reading after": the analog dial (SleepDialFace), turned up to an hour and let go to start.
+ * The note says what letting go will do, or how long is left; the wedge shrinks as it runs.
+ */
+@Composable
+internal fun SleepSheet(remainingMs: Long?, actions: SleepActions) {
+    var turning by remember { mutableStateOf<Int?>(null) }
+    // The dial consumes its own drags before the sheet's scrolling sees them.
+    WbSheet(actions.onDismiss) {
+        val left = remainingMs?.let { ((it + 59_999) / 60_000).toInt().coerceAtLeast(1) }
+        val running = left?.let { stringResource(R.string.sleep_running, Wording.sleepSpan(it)) }
+        val turned = turning
+        SheetHead(
+            stringResource(R.string.sleep_title),
+            when {
+                turned != null && turned > 0 -> stringResource(R.string.sleep_let_go, Wording.sleepSpan(turned))
+                running != null -> running
+                else -> stringResource(R.string.sleep_note)
+            },
+        )
+        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            SleepDialFace(
+                shownMinutes = (remainingMs ?: 0L) / 60_000f,
+                label = stringResource(R.string.sleep_dial),
+                state = running ?: stringResource(R.string.sleep_dial_off),
+                onTurning = { turning = it },
+                onSet = actions.onSet,
+            )
+        }
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            QuietLink(stringResource(R.string.sleep_keep_reading), actions.onKeepReading)
+            PlainLink(stringResource(R.string.sleep_done), actions.onDismiss)
         }
     }
 }

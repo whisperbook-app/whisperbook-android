@@ -460,4 +460,44 @@
     <string name="benchmark_voice_used">New %1$s books use %2$s.</string>
     <string name="benchmark_language_en">English</string>
     <string name="benchmark_language_fr">French</string>
+    <!-- The player's place, line skip and sleep timer (UX review, 2026-12-02). -->
+    <plurals name="player_heard">
+        <item quantity="one">%1$s minute in</item>
+        <item quantity="other">%1$s minutes in</item>
+    </plurals>
+    <string name="player_heard_under">Less than a minute in</string>
+    <string name="player_heard_and_ready">%1$s · %2$s</string>
+    <string name="back_one_line">Back one line</string>
+    <string name="forward_one_line">Forward one line</string>
+    <string name="sleep_timer_off">Sleep timer</string>
+    <string name="sleep_title">Stop reading after</string>
+    <string name="sleep_note">Turn the dial. The voice fades out, and the story waits where it stopped.</string>
+    <!-- A length of time on the sleep dial, said in words: "twenty minutes", "an hour". -->
+    <plurals name="sleep_span">
+        <item quantity="one">%1$s minute</item>
+        <item quantity="other">%1$s minutes</item>
+    </plurals>
+    <string name="sleep_span_hour">an hour</string>
+    <string name="sleep_timer_on">Sleep timer: reading stops in %1$s</string>
+    <string name="sleep_running">Reading stops in %1$s.</string>
+    <string name="sleep_started">Reading stops in %1$s</string>
+    <string name="sleep_let_go">Let go to stop reading in %1$s.</string>
+    <string name="sleep_dial">Sleep timer dial</string>
+    <string name="sleep_dial_off">Off</string>
+    <string name="sleep_done">Done</string>
+    <string name="sleep_keep_reading">Keep reading</string>
+    <string name="sleep_stopped">Reading will not stop on its own</string>
+    <!-- Reading settings (UX review, 2026-12-02). -->
+    <string name="settings_reading">Reading</string>
+    <string name="reading_theme">Day or night</string>
+    <string name="theme_automatic">As the phone is</string>
+    <string name="theme_automatic_note">Light by day and black at night, with the phone’s dark mode.</string>
+    <string name="theme_day">Day</string>
+    <string name="theme_night">Night</string>
+    <string name="reading_size">Size of the text</string>
+    <string name="reading_preview">It was the evening on which the managers of the Opera were giving a last gala performance.</string>
+    <string name="size_smaller">Smaller</string>
+    <string name="size_normal">As it is</string>
+    <string name="size_larger">Larger</string>
+    <string name="size_largest">Largest</string>
 </resources>

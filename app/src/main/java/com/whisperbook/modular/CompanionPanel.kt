@@ -1,5 +1,6 @@
 package com.whisperbook.modular
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -15,6 +16,7 @@ import com.whisperbook.modular.ui.ServerChoices
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
 
 /** What the paired server can do for the next import, as the panel tells the listener. */
 private sealed interface ServerStatus {
@@ -61,17 +63,31 @@ internal fun CompanionPanel(
     onOpenLicence: () -> Unit,
     /** Whether Supertonic 3's use restrictions are accepted for this pairing id. */
     licenceAccepted: (String) -> Boolean,
+    initialPairUri: String? = null,
     onDismiss: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
+    val panelContext = LocalContext.current
+    val discovery = remember { CompanionDiscovery(panelContext) }
+    val discoveredHosts by discovery.hosts.collectAsState()
+    DisposableEffect(discovery) {
+        discovery.start()
+        onDispose { discovery.stop() }
+    }
     var summary by remember {
         mutableStateOf(runCatching { client.connectionSummary() }.getOrNull())
     }
-    var endpoint by remember { mutableStateOf(summary?.endpoint.orEmpty()) }
-    var pin by remember { mutableStateOf(summary?.certificateSha256.orEmpty()) }
-    var token by remember { mutableStateOf("") }
-    var clientId by remember { mutableStateOf(summary?.clientId ?: "android-reader") }
+    val parsedInitial = remember(initialPairUri) { initialPairUri?.let { runCatching { PairingUri.parse(it) }.getOrNull() } }
+    var pairUriInput by remember { mutableStateOf(initialPairUri.orEmpty()) }
+    var endpoint by remember { mutableStateOf(parsedInitial?.endpoint ?: summary?.endpoint.orEmpty()) }
+    var pin by remember { mutableStateOf(parsedInitial?.pinSha256 ?: summary?.certificateSha256.orEmpty()) }
+    var token by remember { mutableStateOf(parsedInitial?.token.orEmpty()) }
+    var clientId by remember { mutableStateOf(parsedInitial?.clientId ?: summary?.clientId ?: "android-reader") }
     var error by remember { mutableStateOf<String?>(null) }
+    var syncConfig by remember { mutableStateOf(runCatching { client.syncConfig() }.getOrDefault(CompanionClient.SyncConfig())) }
+    var syncVaultId by remember { mutableStateOf(syncConfig.vaultId.ifEmpty { "my-library" }) }
+    var syncPassphrase by remember { mutableStateOf("") }
+    var syncNote by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     // Successful pairings while the panel is open; the server's status is asked again after each.
     var pairings by remember { mutableIntStateOf(0) }
@@ -152,11 +168,51 @@ internal fun CompanionPanel(
             Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text("Companion server", style = MaterialTheme.typography.headlineSmall)
+            Text("Companion v2 server", style = MaterialTheme.typography.headlineSmall)
             Text(
-                "Pair a server to run the character and voice models of new imports. Nothing is sent to it until you turn it on for an import.",
+                "Pair a Companion v2 server over Wi-Fi to run character and Opus voice models. Nothing is sent until you turn it on.",
                 fontSize = 16.sp,
                 lineHeight = 24.sp,
+            )
+            if (discoveredHosts.isNotEmpty()) {
+                Text("Discovered on local Wi-Fi (_whisperbook._tcp):", style = MaterialTheme.typography.titleSmall)
+                discoveredHosts.forEach { host ->
+                    Surface(
+                        tonalElevation = 2.dp,
+                        shape = MaterialTheme.shapes.medium,
+                        modifier =
+                            Modifier.fillMaxWidth().clickable {
+                                endpoint = host.endpoint
+                                host.spkiSha256?.let { pin = it }
+                                error = null
+                            },
+                    ) {
+                        Column(Modifier.padding(12.dp)) {
+                            Text(host.serviceName, style = MaterialTheme.typography.bodyLarge)
+                            Text(
+                                "${host.endpoint}${host.version?.let { " · v$it" }.orEmpty()}${if (host.syncEnabled) " · E2EE sync" else ""}",
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                    }
+                }
+            }
+            OutlinedTextField(
+                pairUriInput,
+                { raw ->
+                    pairUriInput = raw
+                    runCatching { PairingUri.parse(raw) }.onSuccess { parsed ->
+                        endpoint = parsed.endpoint
+                        pin = parsed.pinSha256
+                        clientId = parsed.clientId
+                        token = parsed.token
+                        error = null
+                    }
+                },
+                label = { Text("Paste whisperbook://pair URI (from QR/CLI)") },
+                singleLine = true,
+                enabled = !busy,
+                modifier = Modifier.fillMaxWidth(),
             )
             OutlinedTextField(
                 endpoint,
@@ -169,7 +225,7 @@ internal fun CompanionPanel(
             OutlinedTextField(
                 pin,
                 { pin = it },
-                label = { Text("Certificate SHA-256 fingerprint") },
+                label = { Text("SPKI or Certificate SHA-256 fingerprint") },
                 singleLine = true,
                 enabled = !busy,
                 modifier = Modifier.fillMaxWidth(),
@@ -330,6 +386,91 @@ internal fun CompanionPanel(
                         "How long each step takes, waits for the server and restarts, never a story's text, title, names or files. Off unless you turn it on.",
                         style = MaterialTheme.typography.bodySmall,
                     )
+                }
+                val syncSupported by
+                    produceState(false, status) {
+                        value = withContext(Dispatchers.IO) { runCatching { client.supportsSyncPlane() }.getOrDefault(false) }
+                    }
+                if (syncSupported || syncConfig.enabled) {
+                    HorizontalDivider()
+                    Text("Encrypted Sync (Opt-in E2EE)", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        "Syncs reading positions and bookmarks as AES-256-GCM ciphertext. Your passphrase never leaves this phone.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    OutlinedTextField(
+                        syncVaultId,
+                        { syncVaultId = it },
+                        label = { Text("Vault ID") },
+                        singleLine = true,
+                        enabled = !busy,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        syncPassphrase,
+                        { syncPassphrase = it },
+                        label = { Text("Vault passphrase (min 8 chars)") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        enabled = !busy,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    syncNote?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            enabled = !busy && syncVaultId.isNotBlank() && syncPassphrase.length >= 8,
+                            onClick = {
+                                busy = true
+                                syncNote = null
+                                scope.launch {
+                                    runCatching {
+                                            withContext(Dispatchers.IO) {
+                                                val pulled = client.syncPullDeltas(syncVaultId, syncPassphrase, syncConfig.lastCursor)
+                                                val nextCursor =
+                                                    client.syncPushDelta(
+                                                        syncVaultId,
+                                                        syncPassphrase,
+                                                        JSONObject()
+                                                            .put("type", "heartbeat")
+                                                            .put("at", System.currentTimeMillis()),
+                                                        pulled.lastOrNull()?.cursor ?: syncConfig.lastCursor,
+                                                    )
+                                                val updated = CompanionClient.SyncConfig(true, syncVaultId, nextCursor)
+                                                client.saveSyncConfig(updated)
+                                                updated to pulled.size
+                                            }
+                                        }
+                                        .onSuccess { (updated, pulledCount) ->
+                                            syncConfig = updated
+                                            syncNote = "Synced E2EE vault (${pulledCount} remote delta(s), cursor ${updated.lastCursor})."
+                                        }
+                                        .onFailure { syncNote = it.message ?: "Encrypted sync failed." }
+                                    busy = false
+                                }
+                            },
+                        ) {
+                            Text("Sync now")
+                        }
+                        if (syncConfig.enabled) {
+                            TextButton(
+                                enabled = !busy,
+                                onClick = {
+                                    busy = true
+                                    scope.launch {
+                                        runCatching { withContext(Dispatchers.IO) { client.syncDeleteVault(syncVaultId) } }
+                                            .onSuccess {
+                                                syncConfig = CompanionClient.SyncConfig()
+                                                syncNote = "Vault deleted from companion."
+                                            }
+                                            .onFailure { syncNote = it.message }
+                                        busy = false
+                                    }
+                                },
+                            ) {
+                                Text("Delete vault")
+                            }
+                        }
+                    }
                 }
                 TextButton(
                     enabled = !busy && leaving == null,

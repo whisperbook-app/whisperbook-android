@@ -6,7 +6,6 @@ import com.whisperbook.modular.CastRouting.RANKER_NPU
 import com.whisperbook.modular.PackState.Done
 import com.whisperbook.modular.PackState.Failed
 import com.whisperbook.modular.PackState.NotInstalled
-import com.whisperbook.modular.PackState.NotOnThisPhone
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -14,30 +13,29 @@ class BenchmarkTest {
     private val all: (String) -> Boolean = { true }
 
     @Test
-    fun plan_on_sm8735_runs_all_installed() {
+    fun plan_on_sm8735_runs_core_cpu_ranker() {
         val plan = Benchmark.plan("SM8735", "QTI", all)
-        assertEquals(listOf(Done, Done, Done), plan.map { it.state })
+        assertEquals(listOf(Done), plan.map { it.state })
         assertEquals(Benchmark.ORDER, Benchmark.toRun(plan))
     }
 
     @Test
-    fun plan_on_other_qualcomm_skips_npu() {
+    fun plan_on_other_qualcomm_runs_core_cpu_ranker() {
         val plan = Benchmark.plan("SM8650", "QTI", all).associate { it.module to it.state }
-        assertEquals(Done, plan[RANKER_GPU])
-        assertEquals(NotOnThisPhone, plan[RANKER_NPU])
+        assertEquals(mapOf(RANKER to Done), plan)
     }
 
     @Test
     fun plan_before_android_12_is_cpu_only() {
         val plan = Benchmark.plan(null, null, all).associate { it.module to it.state }
-        assertEquals(mapOf(RANKER to Done, RANKER_GPU to NotOnThisPhone, RANKER_NPU to NotOnThisPhone), plan)
+        assertEquals(mapOf(RANKER to Done), plan)
     }
 
     @Test
     fun plan_marks_missing_packs() {
-        val plan = Benchmark.plan("SM8735", "QTI") { it == RANKER }
-        assertEquals(listOf(Done, NotInstalled, NotInstalled), plan.map { it.state })
-        assertEquals(listOf(RANKER), Benchmark.toRun(plan))
+        val plan = Benchmark.plan("SM8735", "QTI") { false }
+        assertEquals(listOf(NotInstalled), plan.map { it.state })
+        assertEquals(emptyList<String>(), Benchmark.toRun(plan))
     }
 
     @Test
@@ -68,17 +66,11 @@ class BenchmarkTest {
     fun recommendation_skips_failed() {
         val results = Benchmark.ORDER.map { PackResult(it, Failed, error = "x") }
         assertNull(Benchmark.recommend(results))
-        // Planned packs that never ran (no seconds) are not a recommendation either.
         assertNull(Benchmark.recommend(Benchmark.plan("SM8735", "QTI", all)))
     }
 
     @Test
-    fun selection_keeps_slower_fallbacks() {
-        assertEquals(mapOf(RANKER_GPU to true, RANKER_NPU to false), Benchmark.selectionFor(RANKER_GPU))
-        assertEquals(
-            mapOf(RANKER to true, RANKER_GPU to false, RANKER_NPU to false),
-            Benchmark.selectionFor(RANKER),
-        )
-        assertEquals(mapOf(RANKER_NPU to true), Benchmark.selectionFor(RANKER_NPU))
+    fun selection_enables_core_ranker() {
+        assertEquals(mapOf(RANKER to true), Benchmark.selectionFor(RANKER))
     }
 }

@@ -1,6 +1,9 @@
 package com.whisperbook.modular.ui
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -284,7 +287,10 @@ internal fun FieldDialog(
 internal fun ServerSwitch(choice: ServerChoice, onChange: (Boolean) -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(Measure.GapTight)) {
         Row(
-            Modifier.fillMaxWidth(),
+            Modifier.fillMaxWidth()
+                .heightIn(min = Measure.Touch)
+                .toggleable(value = choice.chosen, role = Role.Switch, onValueChange = onChange)
+                .semantics(mergeDescendants = true) {},
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -301,7 +307,11 @@ internal fun ServerSwitch(choice: ServerChoice, onChange: (Boolean) -> Unit) {
                 color = wb.ink,
                 modifier = Modifier.weight(1f),
             )
-            Switch(checked = choice.chosen, onCheckedChange = onChange)
+            Switch(
+                checked = choice.chosen,
+                onCheckedChange = null,
+                modifier = Modifier.clearAndSetSemantics {},
+            )
         }
         Text(
             stringResource(

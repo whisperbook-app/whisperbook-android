@@ -5,12 +5,13 @@ import android.content.ComponentName
 import android.content.Intent
 import android.media.AudioAttributes
 import android.media.MediaPlayer
+import android.net.Uri
 import android.os.Bundle
-import android.provider.OpenableColumns
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -20,9 +21,12 @@ import androidx.core.content.edit
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.session.MediaController
+import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionToken
 import com.whisperbook.modular.ui.ReaderHost
+import com.whisperbook.modular.ui.ReadingLooks
 import com.whisperbook.modular.ui.WhisperbookTheme
+import com.whisperbook.modular.ui.storyAuthor
 import com.whisperbook.modular.ui.storyTitle
 import java.io.File
 import java.time.Instant
@@ -34,8 +38,13 @@ import org.json.JSONObject
 /**
  * The activity holds what talks to the plumbing: imports, preparation, the playback queue,
  * corrections and the library. What is drawn lives in the `ui` package; [ReaderHost] joins the two.
+ *
+ * Wave 5 (ADR 0027): long-running imports and restarts execute inside [WhisperbookAppGraph.appScope]
+ * so screen rotation never cancels active work, and startup disk reads execute off the main thread.
  */
 class MainActivity : ComponentActivity() {
+    internal val appGraph: WhisperbookAppGraph
+        get() = (application as WhisperbookApplication).appGraph
     internal lateinit var composition: NativeComposition
     internal val activityScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     internal var book by mutableStateOf<JSONObject?>(null)
@@ -44,12 +53,46 @@ class MainActivity : ComponentActivity() {
     internal var language by mutableStateOf("en")
     internal var controller by mutableStateOf<MediaController?>(null)
 
+    /** Deep-linked `whisperbook://pair?...` URI awaiting user confirmation in CompanionPanel. */
+    internal var pendingPairUri by mutableStateOf<String?>(null)
+
     /** Counts the times a story was opened or brought in, so the interface can turn to it. */
     internal var storyOpened by mutableIntStateOf(0)
         private set
 
     /** Said once on the next page: the story left behind stopped getting ready. */
     internal var pausedNote by mutableStateOf<String?>(null)
+
+    private var pendingExportFile: File? = null
+    private var pendingExportCallback: ((String) -> Unit)? = null
+    private val createExportDocument =
+        registerForActivityResult(ActivityResultContracts.CreateDocument("*/*")) { uri ->
+            val src = pendingExportFile
+            val cb = pendingExportCallback
+            pendingExportFile = null
+            pendingExportCallback = null
+            if (uri == null || src == null) return@registerForActivityResult
+            activityScope.launch {
+                val msg =
+                    withContext(Dispatchers.IO) {
+                        runCatching {
+                                contentResolver.openOutputStream(uri)?.use { out ->
+                                    src.inputStream().use { inp -> inp.copyTo(out) }
+                                } ?: error("Could not open export destination.")
+                                src.delete()
+                                "Saved audiobook."
+                            }
+                            .getOrElse { it.message ?: "Could not save exported audiobook." }
+                    }
+                cb?.invoke(msg)
+            }
+        }
+
+    internal fun saveExportedFile(file: File, suggestedName: String, onDone: (String) -> Unit) {
+        pendingExportFile = file
+        pendingExportCallback = onDone
+        createExportDocument.launch(suggestedName)
+    }
 
     private var modelImportModule = "voice"
     private val importModelPack =
@@ -74,6 +117,27 @@ class MainActivity : ComponentActivity() {
         )
     }
 
+    internal fun cancelModelSetup() {
+        runCatching {
+            startService(Intent(this, ModelSetupService::class.java).setAction(ModelSetupService.ACTION_CANCEL))
+        }
+    }
+
+    internal fun uninstallModelPack(module: String, onDone: () -> Unit = {}) {
+        activityScope.launch {
+            withContext(Dispatchers.IO) { runCatching { ModelPacks(this@MainActivity).uninstall(module) } }
+            onDone()
+        }
+    }
+
+    internal fun setSkipSilence(enabled: Boolean) {
+        appGraph.setSkipSilence(enabled)
+        controller?.sendCustomCommand(
+            SessionCommand(PlaybackService.CMD_SET_SKIP_SILENCE, Bundle.EMPTY),
+            Bundle().apply { putBoolean(PlaybackService.ARG_ENABLED, enabled) },
+        )
+    }
+
     internal fun importModel(module: String) {
         modelImportModule = module
         importModelPack.launch(arrayOf("*/*"))
@@ -84,65 +148,17 @@ class MainActivity : ComponentActivity() {
 
     private val importDocument =
         registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-            if (uri != null)
-                activityScope.launch {
-                    importing = true
-                    askForNotices()
-                    val route = nextImportRoute
-                    message = null
-                    stopService(Intent(this@MainActivity, PreparationService::class.java))
-                    controller?.stop()
-                    runCatching {
-                            withContext(Dispatchers.IO) {
-                                val name =
-                                    contentResolver
-                                        .query(
-                                            uri,
-                                            arrayOf(OpenableColumns.DISPLAY_NAME),
-                                            null,
-                                            null,
-                                            null,
-                                        )
-                                        ?.use {
-                                            if (it.moveToFirst()) it.getString(0)
-                                            else "Imported text"
-                                        } ?: "Imported text"
-                                val bytes =
-                                    contentResolver.openInputStream(uri)?.use { stream ->
-                                        val output = java.io.ByteArrayOutputStream()
-                                        val buffer = ByteArray(8192)
-                                        while (true) {
-                                            val n = stream.read(buffer)
-                                            if (n < 0) break
-                                            require(output.size() + n <= 20_000_000) {
-                                                "Choose a book smaller than 20 MB."
-                                            }
-                                            output.write(buffer, 0, n)
-                                        }
-                                        output.toByteArray()
-                                    } ?: error("This document could not be opened.")
-                                val type =
-                                    contentResolver.getType(uri)
-                                        ?: if (name.endsWith(".epub", true)) "application/epub+zip"
-                                        else if (name.endsWith(".pdf", true)) "application/pdf"
-                                        else "text/plain"
-                                check(!BenchmarkSession.running) { "Wait for the benchmark to finish." }
-                                composition.importOnWorker(name, bytes, type, language, route)
-                            }
-                        }
-                        .onSuccess {
-                            book = it
-                            storyOpened++
-                            nextImportRoute = null
-                            File(composition.home, "playlist.json").delete()
-                            File(composition.home, "preparation.json").delete()
-                        }
-                        .onFailure {
-                            message = it.message ?: "Import failed. Choose a UTF-8 text file."
-                        }
-                    importing = false
-                }
+            if (uri != null) startImportFromUri(uri)
         }
+
+    internal fun startImportFromUri(uri: Uri) {
+        askForNotices()
+        message = null
+        controller?.stop()
+        val route = nextImportRoute
+        nextImportRoute = null
+        appGraph.importFromUri(uri, language, route)
+    }
 
     /**
      * Restarts [bookId] with [route] (ADR 0021): the import worker rebuilds it from its own source
@@ -150,34 +166,9 @@ class MainActivity : ComponentActivity() {
      */
     internal fun restartStory(bookId: String, route: StageRoute) {
         if (importing) return
-        importing = true
-        // The story is rebuilt from nothing: the reader lets go of it until the rebuild ends.
         if (book?.optString("id") == bookId) book = null
-        activityScope.launch {
-            runCatching {
-                    withContext(Dispatchers.IO) {
-                        val saved = composition.savedBook(bookId)
-                        val snapshot = composition.artifact(saved.getJSONObject("source"))
-                        check(!BenchmarkSession.running) { "Wait for the benchmark to finish." }
-                        composition.importOnWorker(
-                            saved.getString("name"),
-                            composition.objectFile(snapshot.getJSONObject("content")).readBytes(),
-                            snapshot.getString("media_type"),
-                            saved.getString("language"),
-                            route,
-                            restartOf = bookId,
-                        )
-                    }
-                }
-                .onSuccess {
-                    book = it
-                    storyOpened++
-                    File(composition.home, "playlist.json").delete()
-                    File(composition.home, "preparation.json").delete()
-                }
-                .onFailure { message = it.message ?: "The story could not be started again." }
-            importing = false
-        }
+        controller?.stop()
+        appGraph.restartStory(bookId, route)
     }
 
     /** Opens the system file picker for a text, EPUB or text-based PDF. */
@@ -187,76 +178,54 @@ class MainActivity : ComponentActivity() {
 
     /** Imports the page behind an HTTPS link, as the earlier link dialog did. */
     internal fun importFromLink(address: String, onDone: () -> Unit) {
-        importing = true
         askForNotices()
         val route = nextImportRoute
+        nextImportRoute = null
         message = null
-        stopService(Intent(this@MainActivity, PreparationService::class.java))
         controller?.stop()
-        activityScope.launch {
-            runCatching {
-                    withContext(Dispatchers.IO) {
-                        val captured = UrlCapture.fetch(address)
-                        check(!BenchmarkSession.running) { "Wait for the benchmark to finish." }
-                        composition.importOnWorker(
-                            captured.name,
-                            captured.bytes,
-                            captured.mediaType,
-                            language,
-                            route,
-                        )
-                    }
-                }
-                .onSuccess {
-                    book = it
-                    storyOpened++
-                    nextImportRoute = null
-                    File(composition.home, "playlist.json").delete()
-                    File(composition.home, "preparation.json").delete()
-                }
-                .onFailure { message = it.message }
-            onDone()
-            importing = false
+        appGraph.importFromLink(address, language, route) {
+            activityScope.launch { onDone() }
         }
     }
 
     /** Debug builds only: imports the short authored sample in the chosen language. */
     internal fun importSample() {
-        activityScope.launch {
-            importing = true
-            stopService(Intent(this@MainActivity, PreparationService::class.java))
-            controller?.stop()
-            runCatching {
-                    withContext(Dispatchers.IO) {
-                        check(!BenchmarkSession.running) { "Wait for the benchmark to finish." }
-                        composition.importOnWorker(
-                            if (language == "fr") "La fenêtre ouverte" else "The open window",
-                            (if (language == "fr") SAMPLE_FR else SAMPLE_EN).toByteArray(),
-                            "text/plain",
-                            language,
-                        )
-                    }
-                }
-                .onSuccess {
-                    book = it
-                    storyOpened++
-                    File(composition.home, "playlist.json").delete()
-                    File(composition.home, "preparation.json").delete()
-                }
-                .onFailure { message = it.message }
-            importing = false
-        }
+        controller?.stop()
+        appGraph.importSample(language)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        composition = NativeComposition(this)
-        // A benchmark cut short may have left its sample open: recovery opens the right story.
-        book =
-            if (BenchmarkRunner.pending(this)) null
-            else runCatching { composition.current() }.getOrNull()
-        composition.bookSummaries()
+        composition = appGraph.composition
+        // Zero main-thread disk I/O at launch (ADR 0027): hydrate current book & summaries on IO.
+        activityScope.launch {
+            val loaded =
+                withContext(Dispatchers.IO) {
+                    val current =
+                        if (BenchmarkRunner.pending(this@MainActivity)) null
+                        else runCatching { composition.current() }.getOrNull()
+                    runCatching { composition.bookSummaries() }
+                    current
+                }
+            if (book == null && loaded != null) book = loaded
+        }
+        // Observe app-scoped import state so screen rotation never drops an in-flight import.
+        var lastHandledImportGen = appGraph.importState.value.lastImportedGeneration
+        activityScope.launch {
+            appGraph.importState.collect { st ->
+                importing = st.importing
+                if (st.error != null) {
+                    message = st.error
+                    appGraph.clearImportError()
+                }
+                if (st.lastImportedGeneration > lastHandledImportGen && st.lastImportedBook != null) {
+                    lastHandledImportGen = st.lastImportedGeneration
+                    book = st.lastImportedBook
+                    storyOpened++
+                }
+            }
+        }
         val future =
             MediaController.Builder(
                     this,
@@ -267,22 +236,48 @@ class MainActivity : ComponentActivity() {
             { runCatching { controller = future.get() } },
             ContextCompat.getMainExecutor(this),
         )
-        setContent { WhisperbookTheme { ReaderHost() } }
-        openFromNotice(intent)
+        ReadingLooks.load(this)
+        setContent {
+            val look = ReadingLooks.current
+            WhisperbookTheme(night = look.night(isSystemInDarkTheme()), theme = look.theme) { ReaderHost() }
+        }
+        handleIncomingIntent(intent)
         sweepIfPending()
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        openFromNotice(intent)
+        handleIncomingIntent(intent)
     }
 
-    /** A tap on an import or preparation notice opens the book it names. */
-    private fun openFromNotice(intent: Intent?) {
-        val id = intent?.getStringExtra(EXTRA_BOOK_ID)?.takeIf { it.matches(Regex("[A-Za-z0-9_-]+")) } ?: return
-        intent.removeExtra(EXTRA_BOOK_ID)
-        if (book?.optString("id") == id) storyOpened++ else openLibraryBook(id)
+    /** Handles notification taps, shared/opened EPUB/PDF/TXT files, and `whisperbook://pair` deep links. */
+    private fun handleIncomingIntent(intent: Intent?) {
+        if (intent == null) return
+        val id = intent.getStringExtra(EXTRA_BOOK_ID)?.takeIf { it.matches(Regex("[A-Za-z0-9_-]+")) }
+        if (id != null) {
+            intent.removeExtra(EXTRA_BOOK_ID)
+            if (book?.optString("id") == id) storyOpened++ else openLibraryBook(id)
+            return
+        }
+        val dataUri = intent.data
+        if (intent.action == Intent.ACTION_VIEW && dataUri != null) {
+            if (dataUri.scheme == "whisperbook" && dataUri.host == "pair") {
+                pendingPairUri = dataUri.toString()
+                return
+            }
+            if (dataUri.scheme == "content" || dataUri.scheme == "file") {
+                startImportFromUri(dataUri)
+                return
+            }
+        }
+        if (intent.action == Intent.ACTION_SEND) {
+            @Suppress("DEPRECATION")
+            val sharedUri = intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
+            if (sharedUri != null) {
+                startImportFromUri(sharedUri)
+            }
+        }
     }
 
     /**
@@ -348,13 +343,11 @@ class MainActivity : ComponentActivity() {
         val queueToken = UUID.randomUUID().toString()
         val items =
             ReaderLibrary.objects(playlist).mapIndexed { itemIndex, entry ->
+                val audioRef = entry.getJSONObject("audio")
                 MediaItem.Builder()
                     .setMediaId(entry.getString("logical_id"))
-                    .setUri(
-                        android.net.Uri.fromFile(
-                            composition.objectFile(entry.getJSONObject("audio"))
-                        )
-                    )
+                    .setMimeType(PassagePauseSources.mimeTypeFor(audioRef))
+                    .setUri(android.net.Uri.fromFile(composition.objectFile(audioRef)))
                     .setMediaMetadata(
                         MediaMetadata.Builder()
                             .setTitle(
@@ -363,7 +356,10 @@ class MainActivity : ComponentActivity() {
                                     currentBook.optString("title"),
                                 )
                             )
-                            .setArtist("Whisperbook")
+                            .setArtist(
+                                storyAuthor(currentBook.getString("name"), currentBook.optString("title"))
+                                    ?: "Whisperbook"
+                            )
                             .setExtras(
                                 Bundle().apply {
                                     putString("book_id", currentBook.getString("id"))
@@ -396,7 +392,7 @@ class MainActivity : ComponentActivity() {
             storyOpened++
             return
         }
-        val leavingWasPreparing = leaving != null && preparing(leaving.getString("id"))
+        val pausedBook = leaving?.takeIf { preparing(it.getString("id")) }
         stopService(Intent(this, PreparationService::class.java))
         ChapterPipeline.cancelImport(composition)
         controller?.stop()
@@ -410,15 +406,15 @@ class MainActivity : ComponentActivity() {
                 val resume =
                     runCatching { JSONObject(paused.readText()).getString("book_id") == id }
                         .getOrDefault(false)
-                if (leavingWasPreparing && leaving != null) {
+                if (pausedBook != null) {
                     NativeComposition.atomic(
                         paused,
-                        JSONObject().put("book_id", leaving.getString("id")).toString().toByteArray(),
+                        JSONObject().put("book_id", pausedBook.getString("id")).toString().toByteArray(),
                     )
                     pausedNote =
                         getString(
                             R.string.paused_preparation,
-                            storyTitle(leaving.optString("name"), leaving.optString("title")),
+                            storyTitle(pausedBook.optString("name"), pausedBook.optString("title")),
                         )
                 } else if (resume) paused.delete()
                 // The story that was left while it got ready carries on where it stopped.
@@ -482,21 +478,8 @@ class MainActivity : ComponentActivity() {
 
     internal fun retryDocumentImport(attemptId: String) {
         if (importing) return
-        activityScope.launch {
-            importing = true
-            message = null
-            runCatching {
-                    withContext(Dispatchers.IO) { composition.retryDocumentImport(attemptId) }
-                }
-                .onSuccess {
-                    book = it
-                    storyOpened++
-                    File(composition.home, "playlist.json").delete()
-                    File(composition.home, "preparation.json").delete()
-                }
-                .onFailure { message = it.message }
-            importing = false
-        }
+        message = null
+        appGraph.retryDocumentImport(attemptId)
     }
 
     internal fun refreshAfterChange(bookId: String) {
@@ -782,6 +765,36 @@ class MainActivity : ComponentActivity() {
     }
 
     private var samplePlayer: MediaPlayer? = null
+
+    /**
+     * Plays an ephemeral voice preview file generated by `voice.preview` (Contracts v2.0).
+     */
+    internal fun playPreviewFile(file: File) {
+        controller?.pause()
+        activityScope.launch {
+            runCatching {
+                    samplePlayer?.release()
+                    samplePlayer =
+                        MediaPlayer().apply {
+                            setAudioAttributes(
+                                AudioAttributes.Builder()
+                                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                                    .build()
+                            )
+                            setDataSource(file.path)
+                            setOnCompletionListener {
+                                it.release()
+                                if (samplePlayer === it) samplePlayer = null
+                                file.delete()
+                            }
+                            prepare()
+                            start()
+                        }
+                }
+                .onFailure { message = it.message }
+        }
+    }
 
     /**
      * Plays one accepted recording as a sample of a voice. It is played beside the story's own

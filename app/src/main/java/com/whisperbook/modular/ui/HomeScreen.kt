@@ -200,6 +200,7 @@ private fun CurrentStoryBlock(story: CurrentStory) {
         BookCover(story.title, story.cloth, ribbon = story.started)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Measure.GapTight)) {
             Text(story.title, style = Type.BookTitle, color = wb.ink)
+            story.author?.let { Text(it, style = Type.Note, color = wb.soft) }
             story.chapter?.let {
                 Text(Wording.chapterLine(it), style = Type.Note, color = wb.soft)
             }

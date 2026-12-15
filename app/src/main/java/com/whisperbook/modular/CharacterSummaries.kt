@@ -57,7 +57,7 @@ internal object CharacterSummaries {
                             "Invalid cast snapshot version"
                         }
                         version = input.nextString().toLongOrNull()
-                        require(version == 1L) { "Unsupported cast snapshot version" }
+                        require(version == 2L) { "Unsupported cast snapshot version" }
                     }
                     "characters" -> {
                         require(!foundCharacters) {
@@ -78,8 +78,8 @@ internal object CharacterSummaries {
                 }
             }
             input.endObject()
-            require(schema == SCHEMA && version == 1L && foundCharacters) {
-                "Expected a version 1 cast snapshot with characters"
+            require(schema == SCHEMA && version == 2L && foundCharacters) {
+                "Expected a version 2 cast snapshot with characters"
             }
             require(input.peek() == JsonToken.END_DOCUMENT) { "Cast snapshot has trailing JSON" }
         }
@@ -215,8 +215,8 @@ internal object CharacterSummaries {
         require(ref.length() == referenceFields.size && referenceFields.all { ref.has(it) }) {
             "Expected the complete five-field cast snapshot reference"
         }
-        require(ref.opt("schema_id") == SCHEMA && integer(ref.opt("schema_version")) == 1L) {
-            "Expected a version 1 cast snapshot reference"
+        require(ref.opt("schema_id") == SCHEMA && integer(ref.opt("schema_version")) == 2L) {
+            "Expected a version 2 cast snapshot reference"
         }
         require(
             ref.opt("sha256") is String && ref.getString("sha256").matches(Regex("[a-f0-9]{64}"))

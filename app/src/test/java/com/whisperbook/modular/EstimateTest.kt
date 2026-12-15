@@ -165,18 +165,15 @@ class EstimateTest {
     }
 
     @Test
-    fun overlap_prefers_smaller_download() {
+    fun suggest_ranker_picks_core_cpu_ranker() {
         val rows =
             listOf(
                 Estimate(RANKER, seconds = 10.0, low = 8.0, high = 12.0, source = Estimated),
                 Estimate(RANKER_GPU, seconds = 11.0, low = 9.0, high = 13.0, source = Estimated),
             )
         val s = Estimates.suggestRanker(rows, downloads)!!
-        assertEquals(RANKER_GPU, s.module)
-        assertEquals(RANKER, s.aboutTheSameAs)
-        // Apart, the faster wins whatever its size.
-        val apart = listOf(rows[0], rows[1].copy(seconds = 20.0, low = 18.0, high = 22.0))
-        assertEquals(RankerSuggestion(RANKER, null), Estimates.suggestRanker(apart, downloads))
+        assertEquals(RANKER, s.module)
+        assertNull(s.aboutTheSameAs)
     }
 
     @Test

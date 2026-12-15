@@ -95,6 +95,20 @@ internal object Wording {
             else -> stringResource(R.string.possessive, name(who))
         }
 
+    /** How far into the chapter, in whole minutes and words: "Four minutes in". */
+    @Composable
+    fun heard(milliseconds: Long): String {
+        val minutes = (milliseconds / 60_000).toInt()
+        return if (minutes < 1) stringResource(R.string.player_heard_under)
+        else pluralStringResource(R.plurals.player_heard, minutes, Numbers.sentenceWords(minutes))
+    }
+
+    /** A time on the sleep dial in words: "twenty minutes", and "an hour" for sixty. */
+    @Composable
+    fun sleepSpan(minutes: Int): String =
+        if (minutes == SleepDial.HOUR_MINUTES) stringResource(R.string.sleep_span_hour)
+        else pluralStringResource(R.plurals.sleep_span, minutes, Numbers.words(minutes))
+
     @Composable
     fun playerVoice(voice: PlayerVoice): String =
         when (voice) {

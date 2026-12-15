@@ -28,7 +28,7 @@ internal object ModelPackFacts {
                 title =
                     when (module) {
                         CastRouting.QWEN -> "Character understanding · Experimental"
-                        "voice" -> "English neural voices"
+                        "voice" -> "Supertonic 3 neural voices"
                         else -> catalog.getString("title")
                     },
                 kind =
@@ -39,12 +39,11 @@ internal object ModelPackFacts {
                     },
                 description =
                     if (module == "voice")
-                        "Supertonic 3 · English · ten presets. Older French books retain their original profile with a warning."
+                        "Supertonic 3 · English and French · 10 expressive neural voices"
                     else catalog.getString("description"),
                 languages =
                     when (module) {
-                        "voice-fr" -> listOf("fr")
-                        CastRouting.QWEN -> listOf("en", "fr")
+                        "voice", CastRouting.QWEN -> listOf("en", "fr")
                         else -> listOf("en")
                     },
                 bytes = bytes,

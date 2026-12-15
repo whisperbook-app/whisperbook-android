@@ -13,7 +13,7 @@ internal interface UploadJournal {
 
 /** The decisions of a companion call, in plain Kotlin so they run on the JVM. */
 internal object Offload {
-    const val FRENCH_VOICE_PROFILE = "piper-fr-v1"
+    const val FRENCH_VOICE_PROFILE = "piper-fr-v2"
     const val FRENCH_REFUSAL = "French voices stay on the phone"
 
     private val LOST_CODES = setOf("undeclared_artifact", "forbidden")
