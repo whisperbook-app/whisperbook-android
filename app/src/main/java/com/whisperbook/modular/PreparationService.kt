@@ -405,9 +405,47 @@ class PreparationService : Service() {
             return
         }
         val pinned = initialSnapshot.getJSONObject("profile")
-        val voiceModule = VoiceRouting.moduleForProfile(pinned.getString("profile_id"))
-        val neural = voiceModule != null
-        val voiceCatalog = voiceModule?.takeIf { it in ModelPacks.MODULES }?.let { packs.catalog(it) }
+        val pinnedProfileId = pinned.getString("profile_id")
+        val pluginVoiceProfiles =
+            runCatching {
+                    PluginDiscovery(this)
+                        .discover()
+                        .filter { it.usable && it.operations.any { op -> op.startsWith("voice.") } }
+                        .flatMap { it.profileIds }
+                        .toSet()
+                }
+                .getOrDefault(emptySet())
+        val voiceTarget =
+            VoiceRouting.resolveProfile(pinnedProfileId, packs.modelCatalog, pluginVoiceProfiles)
+        if (voiceTarget is VoiceTarget.Unknown) {
+            error("This book’s narration profile ($pinnedProfileId) requires a newer app or plugin.")
+        }
+        val neural = voiceTarget !is VoiceTarget.SystemTts
+        val voicePack = (voiceTarget as? VoiceTarget.CorePack)?.pack
+        val voiceCatalog = voicePack?.raw
+        val voiceModule =
+            when (voiceTarget) {
+                VoiceTarget.SystemTts -> null
+                is VoiceTarget.CorePack -> voiceTarget.pack.packId
+                is VoiceTarget.ExternalPlugin ->
+                    if (voiceTarget.profileId == VoiceRouting.PIPER_PLUGIN_PROFILE) "voice-plugin-piper"
+                    else "voice-plugin:${voiceTarget.profileId}"
+                is VoiceTarget.Unknown -> null
+            }
+        val voiceEngineLabel =
+            when (voiceTarget) {
+                VoiceTarget.SystemTts -> "Android system"
+                is VoiceTarget.CorePack ->
+                    when (voiceTarget.pack.engineId) {
+                        "supertonic3" -> "Supertonic 3"
+                        "phonon" -> "Phonon"
+                        else -> voiceTarget.pack.title
+                    }
+                is VoiceTarget.ExternalPlugin ->
+                    if (voiceTarget.profileId == VoiceRouting.PIPER_PLUGIN_PROFILE) "Piper"
+                    else voiceTarget.profileId
+                is VoiceTarget.Unknown -> "Unknown"
+            }
         status(
             "preparing",
             if (neural) "Loading neural voices…" else "Finding an offline system voice…",
@@ -426,26 +464,38 @@ class PreparationService : Service() {
         val settings: JSONObject
         val remoteVoice = Stage.VOICE in StageRoute.parse(book.optJSONObject("route")).remote
         if (neural) {
-            val isPluginVoice = voiceModule == "voice-plugin-piper"
+            val isPluginVoice = voiceTarget is VoiceTarget.ExternalPlugin
             // A server or external plugin renders this book's voice: its pack is not in Core catalogs.
-            check(remoteVoice || isPluginVoice || packs.installed(voiceModule!!)) {
-                "This story needs ${voiceCatalog!!.getString("title")} before more of it can be read aloud. You will find it in Settings, under Offline models. Choosing other voices there changes only the stories you add later."
+            check(remoteVoice || isPluginVoice || (voicePack != null && packs.installed(voicePack.packId))) {
+                "This story needs ${voicePack?.title ?: pinnedProfileId} before more of it can be read aloud. You will find it in Settings, under Offline models. Choosing other voices there changes only the stories you add later."
             }
             voices =
-                (0..9).map {
-                    Choice(
-                        it.toString(),
-                        language,
-                        if (it < 5) "Supertonic F${it + 1}" else "Supertonic M${it - 4}",
-                        voiceCatalog?.optString("license").orEmpty(),
-                        VoiceGenders.supertonic(it.toString()),
-                    )
+                if (voicePack != null && voicePack.engineId != "supertonic3" && voicePack.presetIds.isNotEmpty()) {
+                    voicePack.presetIds.map { presetId ->
+                        Choice(
+                            presetId,
+                            language,
+                            voicePack.voiceLabels[presetId] ?: presetId,
+                            voicePack.license,
+                            voicePack.voiceGenders[presetId] ?: "unknown",
+                        )
+                    }
+                } else {
+                    (0..9).map {
+                        Choice(
+                            it.toString(),
+                            language,
+                            if (it < 5) "Supertonic F${it + 1}" else "Supertonic M${it - 4}",
+                            voiceCatalog?.optString("license").orEmpty(),
+                            VoiceGenders.supertonic(it.toString()),
+                        )
+                    }
                 }
-            if (!isPluginVoice) {
+            if (!isPluginVoice && voicePack != null) {
                 val availableProfile =
-                    if (remoteVoice && !packs.installed(voiceModule!!))
-                        packs.pinnedProfile(voiceModule, JSONObject())
-                    else packs.profile(voiceModule!!, JSONObject())
+                    if (remoteVoice && !packs.installed(voicePack.packId))
+                        packs.pinnedProfile(voicePack.packId, JSONObject())
+                    else packs.profile(voicePack.packId, JSONObject())
                 check(
                     NativeComposition.canonical(availableProfile.getJSONArray("model_assets")) ==
                         NativeComposition.canonical(pinned.getJSONArray("model_assets"))
@@ -653,7 +703,7 @@ class PreparationService : Service() {
         if (windowPath) {
             book.put("voices", JSONArray(voices.map {
                 JSONObject().put("name", it.name).put("language", it.language).put("label", it.label)
-                    .put("engine", if (voiceModule == "voice-fr") "Piper" else if (neural) "Supertonic 3" else "Android system")
+                    .put("engine", voiceEngineLabel)
             }))
             prepareWindows(book, libraryRef, selected.name, wantedVoice != null, requestedVoice, settings,
                 neural, engine, voiceModule, voices.map { it.name }, ::run, ::prepareVoice,
@@ -859,11 +909,7 @@ class PreparationService : Service() {
                             .put("name", it.name)
                             .put("language", it.language)
                             .put("label", it.label)
-                            .put(
-                                "engine",
-                                if (voiceModule == "voice-fr") "Piper"
-                                else if (neural) "Supertonic 3" else "Android system",
-                            )
+                            .put("engine", voiceEngineLabel)
                     }
                 ),
             )
@@ -1144,7 +1190,7 @@ class PreparationService : Service() {
                             .put(
                                 "reason",
                                 if (neural)
-                                    "Actual offline ${if (voiceModule == "voice-fr") "Piper French" else "Supertonic 3"} neural speech; app speech quality not reviewed"
+                                    "Actual offline $voiceEngineLabel neural speech; app speech quality not reviewed"
                                 else
                                     "Actual offline Android system voice; speech quality not reviewed",
                             ),
