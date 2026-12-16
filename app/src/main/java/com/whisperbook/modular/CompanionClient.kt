@@ -254,6 +254,43 @@ class CompanionClient(context: Context) {
         return jsonRequest(c.endpoint, c.pin, c.token, "GET", "/v2/capabilities")
     }
 
+    /** Fetch Companion's Model Library catalog (`GET /v2/packs`, ADR 0030). */
+    fun listPacks(): JSONObject {
+        val c = requireConnection(false)
+        return jsonRequest(c.endpoint, c.pin, c.token, "GET", "/v2/packs")
+    }
+
+    /**
+     * Trigger a catalog-ID-only download/install on Companion (`POST /v2/packs/{packId}/install`).
+     * Never sends a URL; requires `packs.allow_remote_management = true` on Companion.
+     */
+    fun installPack(packId: String, acceptLicense: Boolean = false): JSONObject {
+        val c = requireConnection(false)
+        val encoded = URLEncoder.encode(packId, "UTF-8").replace("+", "%20")
+        val body = JSONObject().put("accept_license", acceptLicense)
+        val res =
+            jsonRequest(
+                c.endpoint,
+                c.pin,
+                c.token,
+                "POST",
+                "/v2/packs/$encoded/install",
+                body = body,
+                readTimeoutMs = 300_000,
+            )
+        refreshCapabilities()
+        return res
+    }
+
+    /** Remove an installed pack on Companion (`DELETE /v2/packs/{packId}`). */
+    fun removePack(packId: String): JSONObject {
+        val c = requireConnection(false)
+        val encoded = URLEncoder.encode(packId, "UTF-8").replace("+", "%20")
+        val res = jsonRequest(c.endpoint, c.pin, c.token, "DELETE", "/v2/packs/$encoded")
+        refreshCapabilities()
+        return res
+    }
+
     private class CapabilityCache(
         val key: String,
         val document: JSONObject?,
