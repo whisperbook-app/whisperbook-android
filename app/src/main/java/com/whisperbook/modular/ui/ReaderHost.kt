@@ -20,6 +20,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -232,12 +233,49 @@ internal fun MainActivity.ReaderHost() {
             }
     }
     var openPack by rememberSaveable { mutableStateOf<String?>(null) }
+    var modelsTarget by rememberSaveable { mutableStateOf(ModelsTarget.Phone) }
+    var companionPacksRefresh by remember { mutableIntStateOf(0) }
+    var companionPacksState by remember { mutableStateOf(CompanionPacksState()) }
     var companionPanel by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val companionClient = remember { CompanionClient(this) }
     LaunchedEffect(pendingPairUri) {
         if (pendingPairUri != null) companionPanel = true
     }
-    LaunchedEffect(nav.current) {
-        if (nav.current == Screen.Models) appGraph.refreshPlugins()
+    LaunchedEffect(nav.current, modelsTarget, companionPacksRefresh, companionPanel) {
+        if (nav.current == Screen.Models) {
+            appGraph.refreshPlugins()
+            val paired = withContext(Dispatchers.IO) { companionClient.connectionSummary() != null }
+            if (!paired) {
+                companionPacksState = CompanionPacksState(paired = false)
+            } else if (modelsTarget == ModelsTarget.Companion) {
+                companionPacksState =
+                    companionPacksState.copy(paired = true, loading = true, error = null)
+                companionPacksState =
+                    withContext(Dispatchers.IO) {
+                        runCatching { CompanionPackCatalog.parse(companionClient.listPacks()) }
+                            .fold(
+                                onSuccess = { catalog ->
+                                    companionPacksState.copy(
+                                        paired = true,
+                                        loading = false,
+                                        catalog = catalog,
+                                        error = null,
+                                    )
+                                },
+                                onFailure = { err ->
+                                    companionPacksState.copy(
+                                        paired = true,
+                                        loading = false,
+                                        error = err.message ?: "Could not load Companion model library.",
+                                    )
+                                },
+                            )
+                    }
+            } else {
+                companionPacksState = companionPacksState.copy(paired = true)
+            }
+        }
     }
     // The chosen server's name, read once per choice and off the main thread (it opens the pairing).
     val chosenServer by
@@ -1356,8 +1394,8 @@ internal fun MainActivity.ReaderHost() {
                         openPack = it
                         nav.push(Screen.ModelPack)
                     },
-                    onDownload = { startModelSetup(it) },
-                    onImport = { importModel(it) },
+                    onDownload = { packId, accepted -> startModelSetup(packId, acceptLicense = accepted) },
+                    onImport = ::importModel,
                     onSelect = { id, on ->
                         modelPacks.select(id, on)
                         packsChanged++
@@ -1384,9 +1422,64 @@ internal fun MainActivity.ReaderHost() {
                             say("Could not open plugin model manager.")
                         }
                     },
+                    onSelectTarget = { modelsTarget = it },
+                    onRefreshCompanion = { companionPacksRefresh++ },
+                    onCompanionInstall = { packId, acceptLicense ->
+                        scope.launch {
+                            companionPacksState =
+                                companionPacksState.copy(workingPackId = packId, error = null)
+                            val outcome =
+                                withContext(Dispatchers.IO) {
+                                    runCatching { companionClient.installPack(packId, acceptLicense) }
+                                }
+                            companionPacksState = companionPacksState.copy(workingPackId = null)
+                            outcome.fold(
+                                onSuccess = {
+                                    say("Installed model pack on Companion.")
+                                    companionPacksRefresh++
+                                },
+                                onFailure = { err ->
+                                    val msg = err.message ?: "Could not install pack on Companion."
+                                    companionPacksState = companionPacksState.copy(error = msg)
+                                    say(msg)
+                                },
+                            )
+                        }
+                    },
+                    onCompanionRemove = { packId ->
+                        scope.launch {
+                            companionPacksState =
+                                companionPacksState.copy(workingPackId = packId, error = null)
+                            val outcome =
+                                withContext(Dispatchers.IO) {
+                                    runCatching { companionClient.removePack(packId) }
+                                }
+                            companionPacksState = companionPacksState.copy(workingPackId = null)
+                            outcome.fold(
+                                onSuccess = {
+                                    say("Removed model pack from Companion.")
+                                    companionPacksRefresh++
+                                },
+                                onFailure = { err ->
+                                    val msg = err.message ?: "Could not remove pack from Companion."
+                                    companionPacksState = companionPacksState.copy(error = msg)
+                                    say(msg)
+                                },
+                            )
+                        }
+                    },
+                    onOpenCompanion = { companionPanel = true },
                 )
             val row = models.row(openPack)
-            if (nav.current == Screen.Models) ModelsScreen(models, actions, noticeBar, plugins)
+            if (nav.current == Screen.Models)
+                ModelsScreen(
+                    model = models,
+                    actions = actions,
+                    notice = noticeBar,
+                    plugins = plugins,
+                    target = modelsTarget,
+                    companion = companionPacksState,
+                )
             else if (row != null) ModelPackScreen(row, models.busy, actions, noticeBar)
             // Until the packs' facts are read (after the app was restored on this page).
             else Box(Modifier.fillMaxSize().background(wb.bg))

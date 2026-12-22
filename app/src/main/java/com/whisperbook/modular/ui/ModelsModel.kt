@@ -1,5 +1,100 @@
 package com.whisperbook.modular.ui
 
+import org.json.JSONObject
+
+/** Which host's Model Library the listener is inspecting (ADR 0030). */
+internal enum class ModelsTarget { Phone, Companion }
+
+/** One catalog entry reported by Companion's `GET /v2/packs` endpoint (ADR 0030). */
+internal data class CompanionPackSummary(
+    val packId: String,
+    val adapterId: String,
+    val engineId: String,
+    val profileId: String,
+    val title: String,
+    val description: String,
+    val languages: List<String>,
+    val license: String,
+    val licenseUrl: String?,
+    val requiresAcceptance: Boolean,
+    val commercialUse: Boolean,
+    val distribution: String,
+    val totalBytes: Long,
+    val assetsCount: Int,
+    val installed: Boolean,
+    val installedAt: Long?,
+) {
+    val downloadable: Boolean
+        get() = distribution == "direct_url"
+}
+
+/** Parsed snapshot of Companion's `GET /v2/packs` payload. */
+internal data class CompanionPackCatalog(
+    val remoteManagementEnabled: Boolean,
+    val usedBytes: Long,
+    val maxDiskBytes: Long,
+    val packs: List<CompanionPackSummary>,
+) {
+    val installed: List<CompanionPackSummary>
+        get() = packs.filter { it.installed }
+
+    val available: List<CompanionPackSummary>
+        get() = packs.filter { !it.installed }
+
+    companion object {
+        fun parse(json: JSONObject): CompanionPackCatalog {
+            val arr = json.optJSONArray("packs")
+            val packs =
+                if (arr == null) emptyList()
+                else
+                    (0 until arr.length()).map { idx ->
+                        val item = arr.getJSONObject(idx)
+                        val langsArr = item.optJSONArray("languages")
+                        val langs =
+                            if (langsArr == null) emptyList()
+                            else (0 until langsArr.length()).map { langsArr.getString(it) }
+                        CompanionPackSummary(
+                            packId = item.getString("pack_id"),
+                            adapterId = item.optString("adapter_id", "whisperbook-voice"),
+                            engineId = item.optString("engine_id", ""),
+                            profileId = item.optString("profile_id", ""),
+                            title = item.optString("title", item.getString("pack_id")),
+                            description = item.optString("description", ""),
+                            languages = langs,
+                            license = item.optString("license", ""),
+                            licenseUrl =
+                                if (item.isNull("license_url")) null
+                                else item.optString("license_url").takeIf { it.isNotEmpty() },
+                            requiresAcceptance = item.optBoolean("requires_acceptance", false),
+                            commercialUse = item.optBoolean("commercial_use", true),
+                            distribution = item.optString("distribution", "local_import"),
+                            totalBytes = item.optLong("total_bytes", 0L),
+                            assetsCount = item.optInt("assets_count", 0),
+                            installed = item.optBoolean("installed", false),
+                            installedAt =
+                                if (item.isNull("installed_at")) null
+                                else item.optLong("installed_at", 0L).takeIf { it > 0L },
+                        )
+                    }
+            return CompanionPackCatalog(
+                remoteManagementEnabled = json.optBoolean("remote_management_enabled", false),
+                usedBytes = json.optLong("used_bytes", 0L),
+                maxDiskBytes = json.optLong("max_disk_bytes", 0L),
+                packs = packs,
+            )
+        }
+    }
+}
+
+/** UI state for the Companion tab inside [ModelsScreen]. */
+internal data class CompanionPacksState(
+    val paired: Boolean = false,
+    val loading: Boolean = false,
+    val catalog: CompanionPackCatalog? = null,
+    val workingPackId: String? = null,
+    val error: String? = null,
+)
+
 /**
  * The model packs as a list of extensions (the owner, 2026-11-23: models on their own page, ready
  * for a plugin system like Tachiyomi's). Each pack describes itself with [PackFacts]; the list and
@@ -38,6 +133,8 @@ internal data class PackFacts(
     val fitsPhone: Boolean = true,
     val setup: PackSetup? = null,
     val words: PackWords = PackWords(),
+    val licenseUrl: String? = null,
+    val requiresAcceptance: Boolean = false,
 )
 
 /**

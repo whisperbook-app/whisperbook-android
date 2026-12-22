@@ -5,8 +5,9 @@ import org.junit.Test
 
 class VoiceRoutingTest {
     @Test
-    fun v2AdaptersAllPinVersion210() {
-        assertEquals("2.1.0", VoiceRouting.defaultAdapterVersion("voice"))
+    fun coreVoiceUsesThePhononCapableVoiceAdapter() {
+        assertEquals("2.2.2", VoiceRouting.CORE_VOICE_ADAPTER_VERSION)
+        assertEquals("2.2.2", VoiceRouting.defaultAdapterVersion("voice"))
         assertEquals("2.1.0", VoiceRouting.defaultAdapterVersion("cast"))
         assertEquals("2.1.0", VoiceRouting.defaultAdapterVersion("document"))
         assertEquals("2.1.0", VoiceRouting.defaultAdapterVersion("conductor"))

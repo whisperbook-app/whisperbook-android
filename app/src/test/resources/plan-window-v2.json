@@ -1,0 +1,34 @@
+{
+  "chapter_id": "chapter-1",
+  "inputs": {
+    "attribution": {
+      "byte_length": 1426,
+      "media_type": "application/json",
+      "schema_id": "whisperbook.attribution",
+      "schema_version": 2,
+      "sha256": "dfaf4a2d2bd4ee9b805cf32e2ed7ab7c82351cbb3b7466e06a27969558791cbf"
+    },
+    "reading_book": {
+      "byte_length": 2132,
+      "media_type": "application/json",
+      "schema_id": "whisperbook.reading_book",
+      "schema_version": 2,
+      "sha256": "f7cfdf7a5b7c6ff4429a066758f9edc56de0f280e8d4edd3157dd61ab0195a64"
+    },
+    "segmentation": {
+      "byte_length": 1095,
+      "media_type": "application/json",
+      "schema_id": "whisperbook.segmentation",
+      "schema_version": 2,
+      "sha256": "8ee538cc0b287beb1bdfec0a8b94166cc5ceb9ac6a0b4f3121d43af29f4c3185"
+    },
+    "voice_assignment": {
+      "byte_length": 520,
+      "media_type": "application/json",
+      "schema_id": "whisperbook.voice_assignment",
+      "schema_version": 2,
+      "sha256": "13978c081f8b94adeca5872a7dd4b66679ad207f115b078974d20739dc3b78c1"
+    }
+  },
+  "plan_key": "59724b0376c72a2fcfbd49ac0c20a1dd31b772721ed14042e543af7bab246277"
+}

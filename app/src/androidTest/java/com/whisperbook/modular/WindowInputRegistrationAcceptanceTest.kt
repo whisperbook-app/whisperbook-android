@@ -13,8 +13,13 @@ class WindowInputRegistrationAcceptanceTest {
     private fun inputs() = JSONObject().put("reading_book", ref("reading_book", 'a'))
         .put("segmentation", ref("segmentation", 'b')).put("attribution", ref("attribution", 'c'))
         .put("voice_assignment", ref("voice_assignment", 'd'))
-    private fun key(inputs: JSONObject) = NativeComposition.digest(NativeComposition.canonical(JSONObject()
-        .put("semantics", PlanSemantics.PLAN_WINDOW).put("inputs", inputs)).toByteArray())
+    private fun key(inputs: JSONObject): String {
+        val fields = JSONObject().put("schema_version", 2)
+        listOf("reading_book", "segmentation", "attribution", "voice_assignment").forEach {
+            fields.put(it, inputs.getJSONObject(it))
+        }
+        return NativeComposition.digest(NativeComposition.canonical(fields).toByteArray())
+    }
     private fun manifest(inputs: JSONObject) = JSONObject().put("chapter_id", "chapter")
         .put("inputs", inputs).put("plan_key", key(inputs))
     private fun head(inputs: JSONObject) = JSONObject().put("reading_book", inputs.getJSONObject("reading_book"))

@@ -117,6 +117,9 @@ class ModelPacks(private val context: Context) {
     fun pinnedProfile(module: String, settings: JSONObject): JSONObject {
         val manifest = modelCatalog.require(module)
         val pack = manifest.raw
+        val adapterVersion =
+            if (manifest.isVoice) VoiceRouting.CORE_VOICE_ADAPTER_VERSION
+            else VoiceRouting.defaultAdapterVersion(manifest.module)
         val merged =
             JSONObject(
                 (pack.optJSONObject("semantic_settings") ?: pack.optJSONObject("settings") ?: JSONObject())
@@ -128,7 +131,7 @@ class ModelPacks(private val context: Context) {
                 NativeComposition.voiceTextNormalization(
                     host.store.path,
                     manifest.profileId,
-                    VoiceRouting.defaultAdapterVersion(manifest.module),
+                    adapterVersion,
                 ),
             )
         }
@@ -152,7 +155,7 @@ class ModelPacks(private val context: Context) {
                     else -> "whisperbook-${manifest.module}"
                 },
             )
-            .put("adapter_version", VoiceRouting.defaultAdapterVersion(manifest.module))
+            .put("adapter_version", adapterVersion)
             .put("model_assets", JSONArray(manifest.refs))
             .put("semantic_settings", merged)
             .put("runtime_hints", hints)
@@ -303,8 +306,10 @@ class ModelPacks(private val context: Context) {
         module: String,
         isCancelled: () -> Boolean = { false },
         onStatus: ((JSONObject) -> Unit)? = null,
+        acceptLicense: Boolean = false,
     ) {
         val pack = modelCatalog.require(module)
+        pack.requireLicenseAcceptance(acceptLicense)
         check(pack.downloadable) {
             "This pack is not published for direct download. Import it from local files instead."
         }
@@ -422,7 +427,10 @@ class ModelPacks(private val context: Context) {
         uri: Uri,
         isCancelled: () -> Boolean = { false },
         onStatus: ((JSONObject) -> Unit)? = null,
+        acceptLicense: Boolean = false,
     ) {
+        val pack = modelCatalog.require(module)
+        pack.requireLicenseAcceptance(acceptLicense)
         var lastProgress = 0L
         fun progress(bytes: Long) {
             if (System.currentTimeMillis() - lastProgress > 300) {
@@ -430,7 +438,7 @@ class ModelPacks(private val context: Context) {
                 report(module, "importing", "Importing and verifying model pack", bytes, onStatus)
             }
         }
-        val files = catalog(module).getJSONArray("files")
+        val files = pack.raw.getJSONArray("files")
         val expected =
             (0 until files.length()).associate {
                 val f = files.getJSONObject(it)
@@ -491,7 +499,7 @@ class ModelPacks(private val context: Context) {
 }
 
 class ModelSetupService : Service() {
-    private data class Request(val module: String, val uri: String?)
+    private data class Request(val module: String, val uri: String?, val acceptLicense: Boolean)
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val queue = ConcurrentLinkedQueue<Request>()
@@ -538,7 +546,7 @@ class ModelSetupService : Service() {
         val module = pack.packId
         val uri = intent.getStringExtra("uri")
         if (queue.none { it.module == module } && activeModule != module) {
-            queue.add(Request(module, uri))
+            queue.add(Request(module, uri, intent.getBooleanExtra(EXTRA_ACCEPT_LICENSE, false)))
         }
         if (!running.compareAndSet(false, true)) return START_NOT_STICKY
         cancelled.set(false)
@@ -578,6 +586,7 @@ class ModelSetupService : Service() {
                                 req.module,
                                 isCancelled = { cancelled.get() },
                                 onStatus = statusChannel::publish,
+                                acceptLicense = req.acceptLicense,
                             )
                         } else {
                             packs.import(
@@ -585,6 +594,7 @@ class ModelSetupService : Service() {
                                 Uri.parse(req.uri),
                                 isCancelled = { cancelled.get() },
                                 onStatus = statusChannel::publish,
+                                acceptLicense = req.acceptLicense,
                             )
                         }
                     } catch (_: CancellationException) {
@@ -634,6 +644,7 @@ class ModelSetupService : Service() {
     }
 
     companion object {
+        internal const val EXTRA_ACCEPT_LICENSE = "accept_license"
         const val ACTION_CANCEL = "com.whisperbook.modular.ACTION_CANCEL_MODEL_SETUP"
     }
 }

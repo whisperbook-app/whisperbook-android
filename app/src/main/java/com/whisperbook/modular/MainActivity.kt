@@ -94,25 +94,28 @@ class MainActivity : ComponentActivity() {
         createExportDocument.launch(suggestedName)
     }
 
-    private var modelImportModule = "voice"
+    private var pendingModelImport: Pair<String, Boolean>? = null
     private val importModelPack =
         registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-            if (uri != null) {
+            val request = pendingModelImport
+            pendingModelImport = null
+            if (uri != null && request != null) {
                 runCatching {
                     contentResolver.takePersistableUriPermission(
                         uri,
                         Intent.FLAG_GRANT_READ_URI_PERMISSION,
                     )
                 }
-                startModelSetup(modelImportModule, uri.toString())
+                startModelSetup(request.first, uri.toString(), request.second)
             }
         }
 
-    internal fun startModelSetup(module: String, uri: String? = null) {
+    internal fun startModelSetup(module: String, uri: String? = null, acceptLicense: Boolean = false) {
         ContextCompat.startForegroundService(
             this,
             Intent(this, ModelSetupService::class.java).putExtra("module", module).apply {
                 uri?.let { putExtra("uri", it) }
+                putExtra(ModelSetupService.EXTRA_ACCEPT_LICENSE, acceptLicense)
             },
         )
     }
@@ -138,8 +141,9 @@ class MainActivity : ComponentActivity() {
         )
     }
 
-    internal fun importModel(module: String) {
-        modelImportModule = module
+    internal fun importModel(module: String, acceptLicense: Boolean) {
+        if (pendingModelImport != null) return
+        pendingModelImport = module to acceptLicense
         importModelPack.launch(arrayOf("*/*"))
     }
 
@@ -194,9 +198,20 @@ class MainActivity : ComponentActivity() {
         appGraph.importSample(language)
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        pendingModelImport?.let { (packId, accepted) ->
+            outState.putString(PENDING_MODEL_IMPORT, packId)
+            outState.putBoolean(PENDING_MODEL_LICENSE, accepted)
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        pendingModelImport = savedInstanceState?.getString(PENDING_MODEL_IMPORT)?.let {
+            it to savedInstanceState.getBoolean(PENDING_MODEL_LICENSE)
+        }
         composition = appGraph.composition
         // Zero main-thread disk I/O at launch (ADR 0027): hydrate current book & summaries on IO.
         activityScope.launch {
@@ -910,6 +925,9 @@ class MainActivity : ComponentActivity() {
     }
 
     companion object {
+        private const val PENDING_MODEL_IMPORT = "pending_model_import"
+        private const val PENDING_MODEL_LICENSE = "pending_model_license"
+
         /** A worker's notice names the book it works on; tapping it opens that book. */
         const val EXTRA_BOOK_ID = "book_id"
         /** The story whose preparation stopped when another was opened; it resumes on its return. */

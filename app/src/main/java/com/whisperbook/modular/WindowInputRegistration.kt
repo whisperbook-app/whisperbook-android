@@ -11,8 +11,9 @@ internal object WindowInputRegistration {
         check(head.optJSONObject("reading_book")?.let(::identity) == identity(inputs.getJSONObject("reading_book"))) {
             "The book’s reading changed. Retry preparation."
         }
-        val expected = NativeComposition.digest(NativeComposition.canonical(JSONObject()
-            .put("semantics", PlanSemantics.PLAN_WINDOW).put("inputs", inputs)).toByteArray(Charsets.UTF_8))
+        // Match Conductor's window_plan_key. Bounds and cursors do not identify a plan.
+        val basis = JSONObject(inputs.toString()).put("schema_version", 2)
+        val expected = NativeComposition.digest(identity(basis).toByteArray(Charsets.UTF_8))
         check(manifest.getString("plan_key") == expected) { "The planned input identity changed. Retry preparation." }
         val accepted = chapter.getJSONObject("coverage").optString("plan_key").takeIf { it.isNotEmpty() && it != "null" }
         if (accepted == expected) return emptyList()
