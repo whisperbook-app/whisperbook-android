@@ -133,6 +133,8 @@ internal data class PackFacts(
     val fitsPhone: Boolean = true,
     val setup: PackSetup? = null,
     val words: PackWords = PackWords(),
+    val licenseUrl: String? = null,
+    val requiresAcceptance: Boolean = false,
 )
 
 /**

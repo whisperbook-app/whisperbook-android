@@ -26,6 +26,8 @@ The Kotlin/Compose app calls Document, Cast, Voice and Conductor through JNI and
 
 Requires JDK 17, Android SDK 36, NDK 27.1.12297006, CMake 3.22.1 and the four ARM64 processor libraries in `app/src/main/jniLibs/arm64-v8a/`.
 
+Use Voice 2.2.2 for the ARM64 Voice library in this build. Its Phonon profiles treat the vendor config and tokenizer as opaque model assets. When using Companion for narration, pair with a server built with matching Voice capabilities.
+
 | Task | Command |
 |---|---|
 | Install verified native artifacts | `python3 scripts/install-native.py RELEASE_DIRECTORY/manifest.json --sha256 TRUSTED_MANIFEST_SHA256` |
@@ -37,7 +39,8 @@ The [Gradle file](app/build.gradle.kts) records the app version. The debug packa
 
 ## Models and network access
 
-- Install English Supertonic or French Piper voice packs from Settings. Downloads use pinned HTTPS sources and are checked by SHA-256. Packs can also be imported from a file.
+- In Settings → Offline models, you can download Supertonic 3 and Phonon English over pinned HTTPS. To add Phonon French, get the model files from Gradium, accept the license in the app, and import a ZIP of the pinned files. The app verifies each file by SHA-256. French Piper voices are available through a signed plugin.
+- The Companion tab browses the paired server’s catalog. Installs require server opt-in. The app asks you to accept the license for each gated download. Packs marked CLI import are managed on the server.
 - Optional Cast packs support speaker attribution. Model availability depends on the selected pack and device.
 - An HTTPS link import fetches its source from the network. A paired Companion receives source bytes or book text needed by the stages you enable for that import. Deleting the story on the phone requests deletion there too.
 - Diagnostics stay on the phone unless you enable sending to the paired Companion. The NPU model request opens a draft in your mail app.

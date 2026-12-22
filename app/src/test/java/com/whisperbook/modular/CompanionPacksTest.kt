@@ -8,6 +8,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertThrows
 import org.junit.Test
 
 class CompanionPacksTest {
@@ -122,6 +123,9 @@ class CompanionPacksTest {
         assertEquals(listOf("lucien", "default"), phononFr.presetIds)
         assertEquals("Lucien", phononFr.voiceLabels["lucien"])
         assertEquals(5, phononFr.files.size)
+        assertThrows(IllegalStateException::class.java) { phononFr.requireLicenseAcceptance(false) }
+        phononFr.requireLicenseAcceptance(true)
+        phononEn.requireLicenseAcceptance(false)
 
         // Capability-driven VoiceRouting resolves both Phonon profiles directly to CorePack.
         val enTarget = VoiceRouting.resolveProfile("phonon-31m-en-v2", catalog)

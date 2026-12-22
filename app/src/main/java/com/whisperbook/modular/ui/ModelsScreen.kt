@@ -17,11 +17,18 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -36,8 +43,8 @@ internal class ModelsActions(
     val onBack: () -> Unit,
     /** A pack's own page. */
     val onOpen: (String) -> Unit,
-    val onDownload: (String) -> Unit,
-    val onImport: (String) -> Unit,
+    val onDownload: (packId: String, acceptLicense: Boolean) -> Unit,
+    val onImport: (packId: String, acceptLicense: Boolean) -> Unit,
     /** Switches a pack on or off for new books. */
     val onSelect: (String, Boolean) -> Unit,
     /** Cancels an active model download while preserving partial bytes for resume. */
@@ -201,6 +208,7 @@ private fun CompanionLibrarySection(
                 packs = catalog.installed,
                 remoteEnabled = catalog.remoteManagementEnabled,
                 workingPackId = companion.workingPackId,
+                loading = companion.loading,
                 actions = actions,
             )
             CompanionPackGroup(
@@ -208,6 +216,7 @@ private fun CompanionLibrarySection(
                 packs = catalog.available,
                 remoteEnabled = catalog.remoteManagementEnabled,
                 workingPackId = companion.workingPackId,
+                loading = companion.loading,
                 actions = actions,
             )
         }
@@ -220,6 +229,7 @@ private fun CompanionPackGroup(
     packs: List<CompanionPackSummary>,
     remoteEnabled: Boolean,
     workingPackId: String?,
+    loading: Boolean,
     actions: ModelsActions,
 ) {
     if (packs.isEmpty()) return
@@ -269,13 +279,26 @@ private fun CompanionPackGroup(
                             Text("Installed", style = Type.Secondary, color = wb.ink)
                         !pack.downloadable ->
                             Text("CLI import", style = Type.Secondary, color = wb.soft)
-                        remoteEnabled ->
+                        remoteEnabled -> {
+                            val enabled =
+                                !loading && workingPackId == null &&
+                                    (!pack.requiresAcceptance || pack.license.isNotBlank())
+                            val download = packSetupAction(
+                                packId = pack.packId,
+                                title = pack.title,
+                                license = pack.license,
+                                licenseUrl = pack.licenseUrl,
+                                requiresAcceptance = pack.requiresAcceptance,
+                                enabled = enabled,
+                                confirmation = R.string.pack_accept_download,
+                            ) { accepted -> actions.onCompanionInstall(pack.packId, accepted) }
                             QuietLink(
-                                "Download",
-                                { actions.onCompanionInstall(pack.packId, pack.requiresAcceptance) },
-                                enabled = workingPackId == null,
+                                stringResource(R.string.pack_download),
+                                download,
+                                enabled = enabled,
                                 style = Type.Secondary,
                             )
+                        }
                         else ->
                             Text("Available", style = Type.Secondary, color = wb.soft)
                     }
@@ -451,14 +474,16 @@ private fun PackLine(row: PackRow, busy: Boolean, actions: ModelsActions) {
             }
             val stateLabel = row.state.label()
             when (val state = row.state) {
-                PackState.Download ->
+                PackState.Download -> {
+                    val download = localPackSetupAction(facts, !busy, R.string.pack_accept_download, actions.onDownload)
                     QuietLink(
                         stringResource(R.string.pack_download),
-                        { actions.onDownload(row.id) },
+                        download,
                         Modifier.semantics { contentDescription = "${facts.title}: $stateLabel" },
                         enabled = !busy,
                         style = Type.Secondary,
                     )
+                }
                 else -> Text(stateLabel, style = Type.Secondary, color = if (state == PackState.InUse) wb.ink else wb.soft)
             }
         }
@@ -543,18 +568,21 @@ internal fun ModelPackScreen(row: PackRow, busy: Boolean, actions: ModelsActions
                         Modifier.fillMaxWidth(),
                     )
                 }
-                if (!facts.installed && facts.downloadable && state !is PackState.Working)
+                if (!facts.installed && facts.downloadable && state !is PackState.Working) {
+                    val download = localPackSetupAction(facts, !busy, R.string.pack_accept_download, actions.onDownload)
                     PrimaryButton(
                         stringResource(
                             if (facts.setup != null) R.string.pack_resume else R.string.pack_download
                         ),
-                        { actions.onDownload(facts.id) },
+                        download,
                         Modifier.fillMaxWidth(),
                         enabled = !busy,
                     )
+                }
+                val importPack = localPackSetupAction(facts, !busy, R.string.pack_accept_import, actions.onImport)
                 OutlineButton(
                     stringResource(R.string.pack_import),
-                    { actions.onImport(facts.id) },
+                    importPack,
                     Modifier.fillMaxWidth(),
                     enabled = !busy,
                 )
@@ -569,6 +597,82 @@ internal fun ModelPackScreen(row: PackRow, busy: Boolean, actions: ModelsActions
             }
             Text(stringResource(R.string.pack_license, facts.license), style = Type.Secondary, color = wb.soft)
         }
+    }
+}
+
+@Composable
+private fun localPackSetupAction(
+    pack: PackFacts,
+    enabled: Boolean,
+    confirmation: Int,
+    onProceed: (String, Boolean) -> Unit,
+): () -> Unit =
+    packSetupAction(
+        packId = pack.id,
+        title = pack.title,
+        license = pack.license,
+        licenseUrl = pack.licenseUrl,
+        requiresAcceptance = pack.requiresAcceptance,
+        enabled = enabled,
+        confirmation = confirmation,
+    ) { accepted -> onProceed(pack.id, accepted) }
+
+@Composable
+private fun packSetupAction(
+    packId: String,
+    title: String,
+    license: String,
+    licenseUrl: String?,
+    requiresAcceptance: Boolean,
+    enabled: Boolean,
+    confirmation: Int,
+    onProceed: (Boolean) -> Unit,
+): () -> Unit {
+    var reviewing by remember(packId, license, licenseUrl, requiresAcceptance, enabled) { mutableStateOf(false) }
+    if (enabled && reviewing && requiresAcceptance && license.isNotBlank()) {
+        val uriHandler = LocalUriHandler.current
+        AlertDialog(
+            onDismissRequest = { reviewing = false },
+            containerColor = wb.surface,
+            titleContentColor = wb.ink,
+            textContentColor = wb.soft,
+            title = { Text(stringResource(R.string.pack_review_license, title), style = Type.Heading) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(Measure.GapSmall)) {
+                    Text(
+                        stringResource(R.string.pack_license, license),
+                        style = Type.Note,
+                    )
+                    // A paired catalog supplies this URL. Only open web links, after a separate tap.
+                    if (licenseUrl?.startsWith("https://", ignoreCase = true) == true) {
+                        QuietLink(stringResource(R.string.pack_open_license), {
+                            runCatching { uriHandler.openUri(licenseUrl) }
+                        })
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { reviewing = false }) {
+                    Text(stringResource(R.string.cancel), style = Type.ButtonSmall)
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        if (reviewing) {
+                            reviewing = false
+                            onProceed(true)
+                        }
+                    },
+                ) {
+                    Text(stringResource(confirmation), style = Type.ButtonSmall)
+                }
+            },
+        )
+    }
+    return {
+        if (requiresAcceptance) reviewing = true
+        else onProceed(false)
     }
 }
 

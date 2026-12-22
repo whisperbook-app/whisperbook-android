@@ -46,6 +46,8 @@ internal object ModelPackFacts {
                 languages = pack.languages,
                 bytes = bytes,
                 license = pack.license,
+                licenseUrl = pack.licenseUrl.takeIf { it.isNotBlank() },
+                requiresAcceptance = pack.requiresAcceptance,
                 files = pack.files.size,
                 installed = packs.installed(pack.packId),
                 selected = packs.selected(pack.packId),
@@ -87,7 +89,7 @@ internal object ModelPackFacts {
                     module == CastRouting.RANKER_GPU -> context.getString(R.string.pack_note_gpu)
                     module == CastRouting.RANKER_NPU -> context.getString(R.string.pack_note_npu)
                     ranker -> context.getString(R.string.pack_note_ranker)
-                    pack.requiresAcceptance -> "Requires accepting ${pack.license} terms before use."
+                    pack.requiresAcceptance -> context.getString(R.string.pack_license_required)
                     else -> null
                 },
             use =
@@ -110,8 +112,15 @@ internal object ModelPackFacts {
             missing = context.getString(if (voice) R.string.pack_missing_voice else R.string.pack_missing_cast),
             importHint =
                 when {
-                    voice && pack.languages == listOf("fr") -> context.getString(R.string.pack_import_voice_fr)
-                    voice -> context.getString(R.string.pack_import_voice_en)
+                    pack.engineId == "supertonic3" -> context.getString(R.string.pack_import_voice_en)
+                    voice && files > 1 -> context.getString(
+                        R.string.pack_import_voice_zip,
+                        pack.files.joinToString(", ") { it.getString("filename") },
+                    )
+                    voice -> context.getString(
+                        R.string.pack_import_voice_file,
+                        pack.files.single().getString("filename"),
+                    )
                     ranker -> context.resources.getQuantityString(R.plurals.pack_import_ranker, files, files, Packs.size(bytes))
                     else -> context.getString(R.string.pack_import_cast)
                 },

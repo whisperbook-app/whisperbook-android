@@ -40,6 +40,10 @@ internal data class PackManifest(
                 files.isNotEmpty() &&
                 files.all { it.optString("url").isNotEmpty() }
 
+    fun requireLicenseAcceptance(accepted: Boolean) {
+        check(!requiresAcceptance || accepted) { "Accept the model license before installing $title." }
+    }
+
     companion object {
         const val DISTRIBUTION_DIRECT_URL = "direct_url"
         const val DISTRIBUTION_LOCAL_IMPORT = "local_import"

@@ -1394,8 +1394,8 @@ internal fun MainActivity.ReaderHost() {
                         openPack = it
                         nav.push(Screen.ModelPack)
                     },
-                    onDownload = { startModelSetup(it) },
-                    onImport = { importModel(it) },
+                    onDownload = { packId, accepted -> startModelSetup(packId, acceptLicense = accepted) },
+                    onImport = ::importModel,
                     onSelect = { id, on ->
                         modelPacks.select(id, on)
                         packsChanged++

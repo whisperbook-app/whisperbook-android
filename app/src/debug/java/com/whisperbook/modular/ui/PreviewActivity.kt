@@ -421,7 +421,7 @@ private fun Sample(screen: String) {
     val none: @Composable () -> Unit = {}
     val readingActions = ReadingActions({}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {})
     val libraryActions = LibraryActions({}, {}, {}, {}, {})
-    val modelsActions = ModelsActions({}, {}, {}, {}, { _, _ -> })
+    val modelsActions = ModelsActions({}, {}, { _, _ -> }, { _, _ -> }, { _, _ -> })
     when (screen) {
         "reading", "speaker" -> {
             ReadingScreen(
