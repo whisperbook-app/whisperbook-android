@@ -117,6 +117,9 @@ class ModelPacks(private val context: Context) {
     fun pinnedProfile(module: String, settings: JSONObject): JSONObject {
         val manifest = modelCatalog.require(module)
         val pack = manifest.raw
+        val adapterVersion =
+            if (manifest.isVoice) VoiceRouting.CORE_VOICE_ADAPTER_VERSION
+            else VoiceRouting.defaultAdapterVersion(manifest.module)
         val merged =
             JSONObject(
                 (pack.optJSONObject("semantic_settings") ?: pack.optJSONObject("settings") ?: JSONObject())
@@ -128,7 +131,7 @@ class ModelPacks(private val context: Context) {
                 NativeComposition.voiceTextNormalization(
                     host.store.path,
                     manifest.profileId,
-                    VoiceRouting.defaultAdapterVersion(manifest.module),
+                    adapterVersion,
                 ),
             )
         }
@@ -152,7 +155,7 @@ class ModelPacks(private val context: Context) {
                     else -> "whisperbook-${manifest.module}"
                 },
             )
-            .put("adapter_version", VoiceRouting.defaultAdapterVersion(manifest.module))
+            .put("adapter_version", adapterVersion)
             .put("model_assets", JSONArray(manifest.refs))
             .put("semantic_settings", merged)
             .put("runtime_hints", hints)

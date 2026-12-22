@@ -706,7 +706,7 @@ class PreparationService : Service() {
                     .put("engine", voiceEngineLabel)
             }))
             prepareWindows(book, libraryRef, selected.name, wantedVoice != null, requestedVoice, settings,
-                neural, engine, voiceModule, voices.map { it.name }, ::run, ::prepareVoice,
+                neural, engine, voiceModule, voiceEngineLabel, voices.map { it.name }, ::run, ::prepareVoice,
                 { composition.stageWhere("voice", bookRoute, executionProfile) })
             return
         }
@@ -1232,7 +1232,7 @@ class PreparationService : Service() {
     private suspend fun prepareWindows(
         book: JSONObject, libraryRef: JSONObject, selectedVoice: String, voiceWanted: Boolean, requestedVoice: String?,
         settings: JSONObject, neural: Boolean, engine: TextToSpeech?,
-        voiceModule: String?, available: List<String>, run: (String, String, JSONObject, JSONObject, PassagePlace?) -> List<JSONObject>,
+        voiceModule: String?, voiceEngineLabel: String, available: List<String>, run: (String, String, JSONObject, JSONObject, PassagePlace?) -> List<JSONObject>,
         prepareVoice: (String, JSONObject, JSONObject) -> (() -> List<JSONObject>),
         voiceWhere: () -> Where,
     ) {
@@ -1700,7 +1700,7 @@ class PreparationService : Service() {
                             .put("take", voiced.takeRef).put("derivation_key", target.getString("wanted_key"))
                             .put("input_artifacts", JSONArray(composition.closure(listOf(voiced.takeRef, voiced.timing), unheld)))
                             .put("timing", voiced.timing).put("quality", JSONObject().put("accepted", true).put("diagnostic", false)
-                                .put("reason", if (neural) "Actual offline ${if (voiceModule == "voice-fr") "Piper French" else "Supertonic 3"} neural speech; app speech quality not reviewed"
+                                .put("reason", if (neural) "Actual offline $voiceEngineLabel neural speech; app speech quality not reviewed"
                                     else "Actual offline Android system voice; speech quality not reviewed")))
                         val (ready, readyTotal) = publish(composition.windowHead(id))
                         status("preparing", WorkProgress.passagesReady(ready), ready, readyTotal)

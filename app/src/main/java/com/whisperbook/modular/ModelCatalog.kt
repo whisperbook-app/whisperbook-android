@@ -336,12 +336,34 @@ internal class PackInstallStore(
 
     fun objectFile(ref: JSONObject): File = File(store, "objects/${ref.getString("sha256")}")
 
+    private fun matchesManifest(marker: File, pack: PackManifest, digest: String): Boolean {
+        val saved = runCatching { marker.readText() }.getOrNull() ?: return false
+        if (saved == digest) return true
+        // 2.3 described the vendor config and tokenizer as canonical JSON. Only accept that
+        // precise previous manifest, including every digest, size and download URL.
+        if (pack.engineId != "phonon") return false
+        val previous = JSONObject(pack.raw.toString())
+        if (pack.packId == "phonon-40m-fr-q8-2026-10-20") {
+            // The license link previously opened the model card rather than the CC BY-NC legal text.
+            previous.put("license_url", "https://huggingface.co/gradium/phonon-40m-fr")
+            if (saved == canonicalDigest(previous)) return true
+        }
+        val files = previous.getJSONArray("files")
+        for (i in 0 until files.length()) {
+            val file = files.getJSONObject(i)
+            if (file.optString("role") in setOf("config", "tokenizer")) {
+                file.getJSONObject("artifact").put("media_type", "application/json")
+            }
+        }
+        return saved == canonicalDigest(previous)
+    }
+
     fun isInstalled(idOrAlias: String): Boolean {
         val pack = catalog.find(idOrAlias) ?: return false
         val expectedDigest = canonicalDigest(pack.raw)
         val hasValidMarker =
             listOf(markerFile(pack), legacyMarkerFile(pack)).any { marker ->
-                marker.exists() && runCatching { marker.readText() == expectedDigest }.getOrDefault(false)
+                marker.isFile && matchesManifest(marker, pack, expectedDigest)
             }
         if (!hasValidMarker) return false
         return pack.refs.all { ref ->
@@ -358,7 +380,7 @@ internal class PackInstallStore(
         val pack = catalog.find(idOrAlias) ?: return 0L
         markerFile(pack).delete()
         val legacy = legacyMarkerFile(pack)
-        if (legacy.exists() && runCatching { legacy.readText() == canonicalDigest(pack.raw) }.getOrDefault(false)) {
+        if (legacy.isFile && matchesManifest(legacy, pack, canonicalDigest(pack.raw))) {
             legacy.delete()
         }
         val otherShas =

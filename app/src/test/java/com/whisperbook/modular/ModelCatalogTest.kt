@@ -145,6 +145,10 @@ class ModelCatalogTest {
         assertTrue("Expected bundled manifests in ${modelsDir.absolutePath}", files.size >= 3)
 
         val catalog = ModelCatalog.fromJsonStrings(files.map { it.readText() })
+        for (pack in catalog.packs.filter { it.isVoice }) {
+            // Voice model files can be held by Companion alone. They are never JCS documents.
+            assertTrue(pack.refs.all { it.getString("media_type") != "application/json" })
+        }
         assertEquals("supertonic3-int8-2026-05-11", catalog.require("voice").packId)
         assertEquals("supertonic3-int8-2026-05-11", catalog.require("supertonic3-int8-2026-05-11").packId)
         assertEquals("qwen3-4b-instruct-q4-2026-11-14", catalog.require("cast").packId)
@@ -212,6 +216,42 @@ class ModelCatalogTest {
             assertFalse(store.isSelected("voice"))
         } finally {
             dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun existingPhononDownloadsSurviveTheMediaTypeCorrectionOnlyWithExactPins() {
+        val root = Files.createTempDirectory("wb-upgrade").toFile()
+        try {
+            val catalog = ModelCatalog.fromJsonStrings(
+                File("src/main/assets/models").listFiles()!!.filter { it.extension == "json" }.map { it.readText() }
+            )
+            val installs = PackInstallStore(catalog, root, root, ::sha256)
+            File(root, "objects").mkdirs()
+            for (pack in catalog.packs.filter { it.engineId == "phonon" }) {
+                val previous = JSONObject(pack.raw.toString())
+                if (pack.languages == listOf("fr")) {
+                    previous.put("license_url", "https://huggingface.co/gradium/phonon-40m-fr")
+                }
+                val olderLinkDigest = sha256(previous)
+                val files = previous.getJSONArray("files")
+                for (i in 0 until files.length()) {
+                    val file = files.getJSONObject(i)
+                    val asset = file.getJSONObject("artifact")
+                    if (file.getString("filename").endsWith(".json")) asset.put("media_type", "application/json")
+                    java.io.RandomAccessFile(installs.objectFile(asset), "rw").use { it.setLength(asset.getLong("byte_length")) }
+                }
+                val marker = installs.markerFile(pack)
+                marker.writeText(olderLinkDigest)
+                assertTrue(installs.isInstalled(pack.packId))
+                marker.writeText(sha256(previous))
+                assertTrue(installs.isInstalled(pack.packId))
+                files.getJSONObject(0).getJSONObject("artifact").put("sha256", "0".repeat(64))
+                marker.writeText(sha256(previous))
+                assertFalse(installs.isInstalled(pack.packId))
+            }
+        } finally {
+            root.deleteRecursively()
         }
     }
 

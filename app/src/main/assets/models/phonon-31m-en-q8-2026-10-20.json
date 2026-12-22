@@ -49,7 +49,7 @@
         "schema_id": "whisperbook.model_asset",
         "schema_version": 2,
         "sha256": "b5d0f88353638370d94035b7d73d7d6577c0554d78f8d7ecfd40490aae39ae85",
-        "media_type": "application/json",
+        "media_type": "application/octet-stream",
         "byte_length": 4634
       }
     },
@@ -73,7 +73,7 @@
         "schema_id": "whisperbook.model_asset",
         "schema_version": 2,
         "sha256": "691a00068fa7b989f2f3e5ae5daa2d1a5bb319f2d5360deafcfb19a8bb6e7936",
-        "media_type": "application/json",
+        "media_type": "application/octet-stream",
         "byte_length": 277967
       }
     },

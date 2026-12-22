@@ -22,8 +22,10 @@ internal object VoiceRouting {
     const val PIPER_PLUGIN_PROFILE = "piper-fr-v2"
     const val SYSTEM_TTS_PROFILE = "android-system-tts-v2"
     const val ADAPTER_VERSION = "2.1.0"
+    const val CORE_VOICE_ADAPTER_VERSION = "2.2.2"
 
-    fun defaultAdapterVersion(module: String): String = ADAPTER_VERSION
+    fun defaultAdapterVersion(module: String): String =
+        if (module == "voice") CORE_VOICE_ADAPTER_VERSION else ADAPTER_VERSION
 
     fun moduleForLanguage(language: String): String =
         when (language) {
